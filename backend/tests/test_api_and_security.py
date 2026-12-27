@@ -1,0 +1,416 @@
+"""Security, privacy, and end-to-end API regression tests."""
+
+from __future__ import annotations
+
+import base64
+import io
+
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app.core.config import Settings
+from app.domain.media import MediaService
+from app.domain.privacy import FORBIDDEN_PUBLIC_KEYS
+from app.main import create_app
+
+
+def _make_client() -> TestClient:
+    settings = Settings(
+        env="test",
+        app_secret_key="test-secret-key-for-waymark-unit-tests-1234",
+        log_hash_secret="test-log-hash-secret-for-waymark-1234",
+    )
+    return TestClient(create_app(settings))
+
+
+def _make_jpeg_with_gps_exif() -> str:
+    img = Image.new("RGB", (64, 64), color=(34, 139, 84))
+    exif = Image.Exif()
+    # Tag 274 Orientation + software tag simulating embedded metadata
+    exif[274] = 1
+    exif[305] = "SecretCameraGPS"
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", exif=exif)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def _signup_and_onboard(client: TestClient, email: str = "gaurav@example.com", handle: str = "gaurav_x") -> str:
+    signup = client.post(
+        "/v1/auth/signup",
+        json={"email": email, "password": "StrongPassword123!", "display_name": "Gaurav"},
+    )
+    assert signup.status_code == 200
+    token = signup.json()["data"]["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    check = client.get("/v1/profiles/check-handle", params={"handle": handle}, headers=headers)
+    assert check.status_code == 200
+    assert check.json()["data"]["available"] is True
+
+    onboard = client.post(
+        "/v1/profiles/onboarding",
+        headers=headers,
+        json={
+            "handle": handle,
+            "display_name": "Gaurav",
+            "avatar_preset_id": "amber_summit",
+            "macro_region": "Himachal Pradesh, IN",
+            "terrain_pref": "both",
+            "bio": "Weekend ridges & city coffee hops.",
+            "pulse_visibility": "public_buffered",
+        },
+    )
+    assert onboard.status_code == 200
+    assert onboard.json()["data"]["onboarding_completed"] is True
+    return str(token)
+
+
+def test_health_and_readiness_probes() -> None:
+    client = _make_client()
+    assert client.get("/healthz").status_code == 200
+    ready = client.get("/readyz")
+    assert ready.status_code == 200
+    assert ready.json()["quests_loaded"] >= 4
+    assert ready.json()["badges_loaded"] >= 6
+
+
+def test_privacy_sanitizer_strips_exact_gps_and_timestamps() -> None:
+    client = _make_client()
+    token = _signup_and_onboard(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    pulse = client.get("/v1/pulse", headers=headers)
+    assert pulse.status_code == 200
+    posts = pulse.json()["data"]
+    assert len(posts) >= 3
+    for post in posts:
+        leaked = FORBIDDEN_PUBLIC_KEYS.intersection(post.keys())
+        assert not leaked, f"Leaked forbidden keys in pulse post: {leaked}"
+
+    board = client.get("/v1/me/board", headers=headers)
+    assert board.status_code == 200
+    profile = board.json()["data"]["profile"]
+    leaked_profile = FORBIDDEN_PUBLIC_KEYS.intersection(profile.keys())
+    assert not leaked_profile, f"Leaked forbidden keys in profile: {leaked_profile}"
+    assert profile["show_exact_gps"] is False
+
+
+def test_exif_strip_removes_metadata_on_finalize() -> None:
+    media = MediaService(max_bytes=2 * 1024 * 1024)
+    dirty_jpeg = _make_jpeg_with_gps_exif()
+    clean_webp_url = media.finalize_data_url(dirty_jpeg)
+    assert clean_webp_url.startswith("data:image/webp;base64,")
+
+    raw_clean = base64.b64decode(clean_webp_url.split(",", 1)[1])
+    with Image.open(io.BytesIO(raw_clean)) as out:
+        assert out.format == "WEBP"
+        assert len(out.getexif()) == 0
+
+
+def test_handle_validation_and_duplicate_conflict() -> None:
+    client = _make_client()
+    _signup_and_onboard(client, email="first@example.com", handle="ridge_one")
+
+    second = client.post(
+        "/v1/auth/signup",
+        json={"email": "second@example.com", "password": "StrongPassword123!", "display_name": "Two"},
+    )
+    token2 = second.json()["data"]["access_token"]
+    headers2 = {"Authorization": f"Bearer {token2}"}
+
+    dup = client.post(
+        "/v1/profiles/onboarding",
+        headers=headers2,
+        json={"handle": "ridge_one", "display_name": "Two"},
+    )
+    assert dup.status_code == 409
+    assert dup.json()["error"]["code"] == "handle_taken"
+
+
+def test_check_in_nonce_replay_mock_and_snap_bonus() -> None:
+    client = _make_client()
+    token = _signup_and_onboard(client, email="hiker@example.com", handle="hiker_99")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    intent = client.post(
+        "/v1/check-ins/intent",
+        headers=headers,
+        json={"quest_id": "q_himachal_ridge", "spot_id": "sp_triund_top"},
+    )
+    assert intent.status_code == 200
+    nonce = intent.json()["data"]["nonce"]
+
+    mock_attempt = client.post(
+        "/v1/check-ins/complete",
+        headers=headers,
+        json={
+            "nonce": nonce,
+            "quest_id": "q_himachal_ridge",
+            "spot_id": "sp_triund_top",
+            "is_mock_location": True,
+            "simulate_at_spot": True,
+        },
+    )
+    assert mock_attempt.status_code == 403
+    assert mock_attempt.json()["error"]["code"] == "mock_location_rejected"
+
+    ok = client.post(
+        "/v1/check-ins/complete",
+        headers=headers,
+        json={
+            "nonce": nonce,
+            "quest_id": "q_himachal_ridge",
+            "spot_id": "sp_triund_top",
+            "simulate_at_spot": True,
+            "snap_base64": _make_jpeg_with_gps_exif(),
+            "caption": "Summit unlocked!",
+            "publish_to_pulse": True,
+        },
+    )
+    assert ok.status_code == 200
+    data = ok.json()["data"]
+    assert data["points_awarded"] == 350
+    assert data["snap_bonus_points"] == 52
+    assert data["snap_saved"]["exif_stripped"] is True
+
+    replay = client.post(
+        "/v1/check-ins/complete",
+        headers=headers,
+        json={
+            "nonce": nonce,
+            "quest_id": "q_himachal_ridge",
+            "spot_id": "sp_triund_top",
+            "simulate_at_spot": True,
+        },
+    )
+    assert replay.status_code == 403
+    assert replay.json()["error"]["code"] == "check_in_nonce_invalid"
+
+
+def test_delete_me_soft_deletes_and_revokes_access() -> None:
+    client = _make_client()
+    token = _signup_and_onboard(client, email="bye@example.com", handle="bye_user")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    exported = client.get("/v1/me/export", headers=headers)
+    assert exported.status_code == 200
+
+    deleted = client.delete("/v1/me", headers=headers)
+    assert deleted.status_code == 200
+
+    after = client.get("/v1/me/board", headers=headers)
+    assert after.status_code == 401
+
+
+def test_production_settings_reject_dev_secrets() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="APP_SECRET_KEY"):
+        Settings(env="production", log_hash_secret="real-prod-log-hash-secret-123456")
+
+    with pytest.raises(ValueError, match="LOG_HASH_SECRET"):
+        Settings(env="production", app_secret_key="real-prod-app-secret-key-123456")
+
+
+def test_simulate_at_spot_blocked_in_production() -> None:
+    settings = Settings(
+        env="production",
+        app_secret_key="prod-secret-key-for-atlasquest-unit-tests-1234",
+        log_hash_secret="prod-log-hash-secret-for-atlasquest-1234",
+    )
+    client = TestClient(create_app(settings))
+    token = _signup_and_onboard(client, email="prod@example.com", handle="prod_user")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    intent = client.post(
+        "/v1/check-ins/intent",
+        headers=headers,
+        json={"quest_id": "q_himachal_ridge", "spot_id": "sp_triund_top"},
+    )
+    nonce = intent.json()["data"]["nonce"]
+    res = client.post(
+        "/v1/check-ins/complete",
+        headers=headers,
+        json={
+            "nonce": nonce,
+            "quest_id": "q_himachal_ridge",
+            "spot_id": "sp_triund_top",
+            "simulate_at_spot": True,
+        },
+    )
+    assert res.status_code == 403
+    assert res.json()["error"]["code"] == "simulation_disabled"
+
+
+def test_duplicate_spot_check_in_and_geofence_miss_rejected() -> None:
+    client = _make_client()
+    token = _signup_and_onboard(client, email="farm@example.com", handle="farm_user")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    intent1 = client.post(
+        "/v1/check-ins/intent",
+        headers=headers,
+        json={"quest_id": "q_himachal_ridge", "spot_id": "sp_gallu_gate"},
+    )
+    nonce1 = intent1.json()["data"]["nonce"]
+    far = client.post(
+        "/v1/check-ins/complete",
+        headers=headers,
+        json={
+            "nonce": nonce1,
+            "quest_id": "q_himachal_ridge",
+            "spot_id": "sp_gallu_gate",
+            "lat": 10.0,
+            "lng": 10.0,
+            "simulate_at_spot": False,
+        },
+    )
+    assert far.status_code == 422
+    assert far.json()["error"]["code"] == "geofence_missed"
+
+    first_ok = client.post(
+        "/v1/check-ins/complete",
+        headers=headers,
+        json={
+            "nonce": nonce1,
+            "quest_id": "q_himachal_ridge",
+            "spot_id": "sp_gallu_gate",
+            "simulate_at_spot": True,
+        },
+    )
+    assert first_ok.status_code == 200
+
+    intent2 = client.post(
+        "/v1/check-ins/intent",
+        headers=headers,
+        json={"quest_id": "q_himachal_ridge", "spot_id": "sp_gallu_gate"},
+    )
+    nonce2 = intent2.json()["data"]["nonce"]
+    dup = client.post(
+        "/v1/check-ins/complete",
+        headers=headers,
+        json={
+            "nonce": nonce2,
+            "quest_id": "q_himachal_ridge",
+            "spot_id": "sp_gallu_gate",
+            "simulate_at_spot": True,
+        },
+    )
+    assert dup.status_code == 409
+    assert dup.json()["error"]["code"] == "spot_already_cleared"
+
+
+def test_rate_limiter_returns_429_and_evicts_stale_keys() -> None:
+    import time
+    from app.infra.rate_limit import InMemorySlidingWindowRateLimiter
+
+    limiter = InMemorySlidingWindowRateLimiter(max_requests=2, window_seconds=1)
+    assert limiter.allow("ip-a") is True
+    assert limiter.allow("ip-a") is True
+    assert limiter.allow("ip-a") is False
+    time.sleep(1.05)
+    assert limiter.allow("ip-a") is True
+
+    settings = Settings(
+        env="test",
+        app_secret_key="test-secret-key-for-atlasquest-unit-tests-1234",
+        log_hash_secret="test-log-hash-secret-for-atlasquest-unit-tests-1234",
+        rate_limit_requests=2,
+        rate_limit_window_seconds=60,
+    )
+    client = TestClient(create_app(settings))
+    assert client.get("/v1/quests").status_code == 200
+    assert client.get("/v1/quests").status_code == 200
+    assert client.get("/v1/quests").status_code == 429
+
+
+def test_pulse_empty_filter_kudos_bookmark_and_party_create() -> None:
+    app = create_app(
+        Settings(
+            env="test",
+            app_secret_key="test-secret-key-for-atlasquest-unit-tests-1234",
+            log_hash_secret="test-log-hash-secret-for-atlasquest-unit-tests-1234",
+        )
+    )
+    client = TestClient(app)
+    token = _signup_and_onboard(client, email="soc@example.com", handle="soc_user")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    app.state.store.pulse_posts = [p for p in app.state.store.pulse_posts if p.feed_scope != "following"]
+    empty_following = client.get("/v1/pulse", params={"scope": "following"}, headers=headers)
+    assert empty_following.status_code == 200
+    assert empty_following.json()["data"] == []
+
+    post_id = app.state.store.pulse_posts[0].id
+    kudos = client.post(f"/v1/pulse/{post_id}/kudos", headers=headers)
+    assert kudos.status_code == 200
+    assert kudos.json()["data"]["liked_by_me"] is True
+
+    bm = client.post("/v1/quests/q_himachal_ridge/bookmark", headers=headers)
+    assert bm.status_code == 200
+    assert bm.json()["data"]["bookmarked"] is True
+
+    party = client.post(
+        "/v1/parties",
+        headers=headers,
+        json={"title": "Sunday Peaks", "quest_id": "q_himachal_ridge", "mode": "async_relay"},
+    )
+    assert party.status_code == 200
+    assert party.json()["data"]["invite_code"].startswith("WAYMARK-")
+
+
+def test_expired_nonces_evicted_on_create_intent() -> None:
+    app = create_app(
+        Settings(
+            env="test",
+            app_secret_key="test-secret-key-for-atlasquest-unit-tests-1234",
+            log_hash_secret="test-log-hash-secret-for-atlasquest-unit-tests-1234",
+        )
+    )
+    client = TestClient(app)
+    token = _signup_and_onboard(client, email="nonce@example.com", handle="nonce_user")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    r1 = client.post("/v1/check-ins/intent", headers=headers, json={"quest_id": "q_himachal_ridge", "spot_id": "sp_gallu_gate"})
+    first_nonce = r1.json()["data"]["nonce"]
+    row = app.state.store.nonces[first_nonce]
+    app.state.store.nonces[first_nonce] = row.model_copy(update={"used": True})
+
+    client.post("/v1/check-ins/intent", headers=headers, json={"quest_id": "q_himachal_ridge", "spot_id": "sp_gallu_gate"})
+    assert first_nonce not in app.state.store.nonces
+
+
+def test_multi_snap_check_in_saves_all_three_with_single_bonus() -> None:
+    client = _make_client()
+    token = _signup_and_onboard(client, email="multi@example.com", handle="multi_snap")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    intent = client.post(
+        "/v1/check-ins/intent",
+        headers=headers,
+        json={"quest_id": "q_himachal_ridge", "spot_id": "sp_magic_view"},
+    )
+    nonce = intent.json()["data"]["nonce"]
+    dirty = _make_jpeg_with_gps_exif()
+
+    res = client.post(
+        "/v1/check-ins/complete",
+        headers=headers,
+        json={
+            "nonce": nonce,
+            "quest_id": "q_himachal_ridge",
+            "spot_id": "sp_magic_view",
+            "simulate_at_spot": True,
+            "snap_base64_list": [dirty, dirty, dirty],
+            "caption": "Three views from the ridge",
+            "publish_to_pulse": True,
+        },
+    )
+    assert res.status_code == 200
+    data = res.json()["data"]
+    assert len(data["snaps_saved"]) == 3
+    assert all(s["exif_stripped"] is True for s in data["snaps_saved"])
+    # Single +15% bonus cap even with 3 snaps
+    assert data["snap_bonus_points"] == 30
+    board = client.get("/v1/me/board", headers=headers).json()["data"]
+    assert len(board["gallery"]) == 3

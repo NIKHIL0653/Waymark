@@ -1,0 +1,129 @@
+export type TerrainPref = 'expedition' | 'city' | 'both';
+export type PulseVisibility = 'public_buffered' | 'friends_only' | 'private';
+export type QuestTrack = 'expedition' | 'city_micro' | 'seasonal' | 'anywhere';
+export type TabKey = 'pulse' | 'quests' | 'parties' | 'board';
+
+export interface BadgeModel {
+  id: string;
+  name: string;
+  subtitle: string;
+  icon: string;
+  rarity: 'common' | 'rare' | 'summit' | 'seasonal';
+  accent_color: string;
+  track: QuestTrack;
+}
+
+export interface SpotModel {
+  id: string;
+  name: string;
+  region: string;
+  radius_meters: number;
+  elevation_meters: number;
+  points: number;
+  access_type: string;
+  recommended_hours: string;
+  safety_note: string;
+  cleared: boolean;
+  badge: BadgeModel;
+}
+
+export interface QuestModel {
+  id: string;
+  title: string;
+  subtitle: string;
+  region: string;
+  track: QuestTrack;
+  difficulty: 'Easy' | 'Moderate' | 'Challenging';
+  estimated_time: string;
+  accent_color: string;
+  badge: BadgeModel;
+  cleared_spots: number;
+  total_spots: number;
+  bookmarked: boolean;
+  spots: SpotModel[];
+}
+
+export interface ProfilePublic {
+  id: string;
+  handle: string | null;
+  display_name: string;
+  avatar_preset_id: string;
+  avatar_data_url: string | null;
+  bio: string;
+  macro_region: string;
+  terrain_pref: TerrainPref;
+  pulse_visibility: PulseVisibility;
+  show_exact_gps: false;
+  total_points: number;
+  explorer_level: number;
+  current_streak_weeks: number;
+  member_since_bucket: string;
+}
+
+export interface UserBadgeModel {
+  id: string;
+  user_id: string;
+  badge: BadgeModel;
+  quest_id: string;
+  spot_id: string;
+  earned_at_bucket: string;
+  points_awarded: number;
+}
+
+export interface GallerySnapModel {
+  id: string;
+  user_id: string;
+  quest_id: string;
+  quest_title: string;
+  spot_id: string;
+  spot_name: string;
+  badge_icon: string;
+  badge_name: string;
+  image_data_url: string;
+  exif_stripped: boolean;
+  captured_at_bucket: string;
+}
+
+export interface PulsePostModel {
+  id: string;
+  author_handle: string;
+  author_name: string;
+  author_avatar_preset: string;
+  quest_id: string;
+  quest_title: string;
+  spot_name: string;
+  region: string;
+  badge_icon: string;
+  badge_name: string;
+  points_awarded: number;
+  elevation_label: string;
+  quest_progress: string;
+  caption: string;
+  image_url: string | null;
+  feed_scope: 'global' | 'following' | 'near_you';
+  kudos_count: number;
+  liked_by_me: boolean;
+  bookmarked_by_me: boolean;
+  posted_bucket: string;
+}
+
+export interface PartyQuestModel {
+  id: string;
+  title: string;
+  quest_id: string;
+  region: string;
+  mode: 'async_relay' | 'together';
+  members: string[];
+  cleared_spots: number;
+  total_spots: number;
+  invite_code: string;
+}
+
+export interface ActivityItemModel {
+  id: string;
+  kind: 'check_in' | 'badge' | 'quest_complete' | 'profile' | 'streak';
+  title: string;
+  subtitle: string;
+  points_delta: number;
+  time_bucket: string;
+}

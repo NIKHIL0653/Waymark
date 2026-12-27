@@ -1,0 +1,39 @@
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-waymark}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-waymark_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-waymark}
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-waymark}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  backend:
+    build: ./backend
+    ports:
+      - "8000:8000"
+    environment:
+      ENV: development
+      LOG_LEVEL: INFO
+      APP_SECRET_KEY: ${APP_SECRET_KEY:-dev-change-me-in-production-32-chars}
+      LOG_HASH_SECRET: ${LOG_HASH_SECRET:-dev-log-hash-secret-change-in-prod}
+      DATABASE_URL: postgresql://waymark:waymark_dev@db:5432/waymark
+      CORS_ORIGINS: http://localhost:8081,http://localhost:19006,http://localhost:3000
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')\""]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  pgdata:

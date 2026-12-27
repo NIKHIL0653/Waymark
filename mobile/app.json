@@ -1,0 +1,48 @@
+{
+  "expo": {
+    "name": "Waymark",
+    "slug": "waymark",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "splash": {
+      "backgroundColor": "#090D0B"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.waymark.app",
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Waymark checks your location only when you tap Check In to verify you are at a public quest spot.",
+        "NSCameraUsageDescription": "Waymark uses the camera to capture live in-app quest snaps (EXIF GPS metadata is stripped before storage)."
+      }
+    },
+    "android": {
+      "package": "com.waymark.app",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#090D0B"
+      },
+      "permissions": [
+        "CAMERA"
+      ]
+    },
+    "web": {
+      "bundler": "metro"
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Waymark uses the camera to capture 1-3 live snaps during quest check-in."
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "replace-with-eas-project-id"
+      }
+    }
+  }
+}
