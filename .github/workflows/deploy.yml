@@ -5,24 +5,33 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
+permissions: {}
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
 
 jobs:
   verify-backend:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
       - run: uv run --extra dev pytest -q
 
   verify-mobile:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: mobile
@@ -31,12 +40,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
 
   mobile-ota:
     needs: verify-mobile
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: mobile
@@ -45,6 +59,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
       - name: Check EXPO_TOKEN secret
         id: check_expo
         env:
@@ -64,11 +80,13 @@ jobs:
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           EXPO_PUBLIC_API_URL: ${{ secrets.EXPO_PUBLIC_API_URL }}
-        run: npx eas-cli update --branch preview --non-interactive --message "${{ github.event.head_commit.message || 'Manual OTA deploy' }}"
+          COMMIT_MSG: ${{ github.event.head_commit.message || 'Manual OTA deploy' }}
+        run: npx eas-cli update --branch preview --non-interactive --message "$COMMIT_MSG"
 
   backend-cloudrun:
     needs: verify-backend
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       id-token: write
@@ -102,8 +120,10 @@ jobs:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - name: Build Cloud Run env vars file
+        id: build_env
         if: steps.check_gcp.outputs.mode != 'none'
         env:
+          CORS_ORIGINS_VALUE: ${{ vars.CORS_ORIGINS || 'https://nikhil0653.github.io,http://localhost:8081' }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           EMAIL_FROM_ADDRESS: ${{ secrets.EMAIL_FROM_ADDRESS }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -118,7 +138,7 @@ jobs:
 
           env_map = {
               "ENV": "production",
-              "CORS_ORIGINS": "https://nikhil0653.github.io,http://localhost:8081",
+              "CORS_ORIGINS": os.environ["CORS_ORIGINS_VALUE"],
           }
           for key in (
               "RESEND_API_KEY",
@@ -138,6 +158,9 @@ jobs:
               for k, v in env_map.items():
                   fh.write(f"{k}: {json.dumps(v)}\n")
           os.chmod("cloudrun-env.yaml", 0o600)
+          has_db = "true" if "DATABASE_URL" in env_map else "false"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"has_db={has_db}\n")
           PY
       - name: Clear conflicting Secret Manager bindings for overridden env vars
         if: steps.check_gcp.outputs.mode != 'none'
@@ -157,34 +180,43 @@ jobs:
           service: waymark-api
           region: ${{ vars.GCP_REGION || 'us-central1' }}
           source: ./backend
-          env_vars_file: ./cloudrun-env.yaml
           flags: >-
             --min-instances=0
             --max-instances=2
             --memory=512Mi
             --allow-unauthenticated
+            --env-vars-file=./cloudrun-env.yaml
       - name: Remove temporary env vars file
         if: always() && steps.check_gcp.outputs.mode != 'none'
         run: rm -f ./cloudrun-env.yaml
       - name: Smoke test deployed /readyz
         if: steps.check_gcp.outputs.mode != 'none'
+        env:
+          SERVICE_URL: ${{ steps.deploy_run.outputs.url }}
+          HAS_DB: ${{ steps.build_env.outputs.has_db }}
         run: |
-          SERVICE_URL="${{ steps.deploy_run.outputs.url }}"
           echo "Checking ${SERVICE_URL}/readyz"
-          curl -sf --retry 5 --retry-delay 3 "${SERVICE_URL}/readyz" | tee /dev/stderr | grep -q '"status":"ready"'
+          BODY=$(curl -sf --retry 5 --retry-delay 3 "${SERVICE_URL}/readyz")
+          echo "$BODY"
+          echo "$BODY" | grep -q '"status":"ready"'
+          if [ "$HAS_DB" = "true" ]; then
+            echo "$BODY" | grep -q '"db_status":"ok"'
+          fi
 
-  deploy-web-pages:
-    name: Deploy Web PWA to GitHub Pages
+  build-web:
+    name: Build Web PWA
     needs: verify-mobile
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
       - name: Install mobile dependencies
         working-directory: mobile
         run: npm ci --no-audit --no-fund
@@ -201,9 +233,33 @@ jobs:
           cp dist/index.html dist/404.html
           touch dist/.nojekyll
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
         with:
+          name: github-pages
           path: mobile/dist
+
+  deploy-web:
+    name: Deploy Web PWA to GitHub Pages
+    needs: build-web
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+      - name: Smoke test deployed Web PWA
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          echo "Checking ${PAGE_URL}"
+          curl -sfI --retry 5 --retry-delay 5 "${PAGE_URL}" | head -n 10
