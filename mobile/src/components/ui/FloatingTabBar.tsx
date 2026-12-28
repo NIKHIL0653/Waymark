@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Camera, Home, Map, User, Users } from 'lucide-react-native';
+import { Home, Map, User, Users } from 'lucide-react-native';
 import { theme } from '@/theme/tokens';
 import { TabKey } from '@/types/domain';
 
@@ -71,7 +71,9 @@ export function FloatingTabBar({
                 accessibilityRole="button"
                 accessibilityLabel={isRecording ? 'Open active quest recording' : 'Record quest path'}
               >
-                <Camera size={19} color={theme.colors.textOnAccent} strokeWidth={2.1} />
+                <View style={styles.recordIconRing}>
+                  <View style={[styles.recordIconDot, isRecording && styles.recordIconStop]} />
+                </View>
               </Pressable>
             </Animated.View>
             <Text style={styles.navLabel}>Record</Text>
@@ -141,15 +143,20 @@ const styles = StyleSheet.create({
   recordContent: { alignItems: 'center', gap: 2 },
   recordButton: {
     width: 36,
-    height: 34,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: theme.colors.accent,
   },
+  recordIconRing: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: theme.colors.textOnAccent, alignItems: 'center', justifyContent: 'center' },
+  recordIconDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: theme.colors.textOnAccent },
+  recordIconStop: { width: 8, height: 8, borderRadius: 1 },
   recordPulse: {
     position: 'absolute',
     width: 46,
     height: 46,
+    borderRadius: 23,
     borderWidth: 1.5,
     borderColor: theme.colors.accent,
   },
