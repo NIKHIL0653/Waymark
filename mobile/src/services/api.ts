@@ -1,5 +1,5 @@
 const API_BASE = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8000';
-const REQUEST_TIMEOUT_MS = 6000;
+const REQUEST_TIMEOUT_MS = 15000;
 
 interface ApiEnvelope<T> {
   ok: boolean;
@@ -43,7 +43,17 @@ export async function apiRequest<T>(
       body: options.body ? JSON.stringify(options.body) : undefined,
     });
 
-    const json = (await response.json()) as ApiEnvelope<T>;
+    let json: ApiEnvelope<T>;
+    try {
+      json = (await response.json()) as ApiEnvelope<T>;
+    } catch {
+      throw new ApiError(
+        `Unexpected server response (HTTP ${response.status}).`,
+        'invalid_response',
+        requestId,
+        response.status,
+      );
+    }
     if (!response.ok || !json.ok || json.data === null) {
       throw new ApiError(
         json.error?.message ?? 'Request failed.',
@@ -53,6 +63,20 @@ export async function apiRequest<T>(
       );
     }
     return json.data;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/** Raw readiness probe (unwrapped JSON, unlike /v1/* envelope routes). */
+export async function pingBackend(): Promise<boolean> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${API_BASE}/readyz`, { signal: controller.signal });
+    return res.ok;
+  } catch {
+    return false;
   } finally {
     clearTimeout(timeout);
   }

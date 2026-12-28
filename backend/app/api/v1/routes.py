@@ -9,15 +9,33 @@ from fastapi import APIRouter, Depends, Header, Query, Request
 from app.api.v1.schemas import (
     ApiEnvelope,
     CheckInIntentRequest,
+    CommentCreateRequest,
     CompleteCheckInRequest,
     CreatePartyRequest,
+    EmailOtpSendRequest,
+    EmailOtpVerifyRequest,
+    JoinPartyRequest,
     LoginRequest,
+    MysteryNoteRequest,
+    OAuthLoginRequest,
     OnboardingRequest,
+    PasswordResetRequest,
+    RefreshTokenRequest,
+    RelicStampRequest,
+    ReportCreateRequest,
     SignupRequest,
+    SpotNominationRequest,
 )
 from app.core.errors import AuthenticationError
 from app.domain.constants import AVATAR_PRESETS, MACRO_REGIONS
 from app.domain.models import QuestTrack
+from app.domain.phase2_services import (
+    LeagueService,
+    MysteryBuddyService,
+    NominationService,
+    RelicService,
+)
+from app.domain.social_services import SocialService
 from app.domain.privacy import PrivacySanitizer
 from app.domain.services import (
     AuthService,
@@ -57,6 +75,26 @@ def _pulse_service(request: Request) -> PulseService:
 
 def _party_service(request: Request) -> PartyService:
     return request.app.state.party_service
+
+
+def _mystery_service(request: Request) -> MysteryBuddyService:
+    return request.app.state.mystery_service
+
+
+def _nomination_service(request: Request) -> NominationService:
+    return request.app.state.nomination_service
+
+
+def _relic_service(request: Request) -> RelicService:
+    return request.app.state.relic_service
+
+
+def _league_service(request: Request) -> LeagueService:
+    return request.app.state.league_service
+
+
+def _social_service(request: Request) -> SocialService:
+    return request.app.state.social_service
 
 
 def require_user_id(
@@ -118,6 +156,52 @@ def signup(body: SignupRequest, request: Request) -> ApiEnvelope:
 @router.post("/auth/login", response_model=ApiEnvelope)
 def login(body: LoginRequest, request: Request) -> ApiEnvelope:
     token, profile = _auth_service(request).login(email=body.email, password=body.password)
+    return _ok(
+        request,
+        {
+            "access_token": token,
+            "profile": PrivacySanitizer.sanitize_profile_public(profile),
+            "onboarding_completed": profile.onboarding_completed_at is not None,
+        },
+    )
+
+
+@router.post("/auth/oauth", response_model=ApiEnvelope)
+def oauth_login(body: OAuthLoginRequest, request: Request) -> ApiEnvelope:
+    token, profile = _auth_service(request).oauth_login(
+        provider=body.provider,
+        id_token=body.id_token,
+        display_name=body.display_name,
+        request_id=request.state.request_id,
+    )
+    return _ok(
+        request,
+        {
+            "access_token": token,
+            "profile": PrivacySanitizer.sanitize_profile_public(profile),
+            "onboarding_completed": profile.onboarding_completed_at is not None,
+        },
+    )
+
+
+@router.post("/auth/email-otp/send", response_model=ApiEnvelope)
+def send_email_otp(body: EmailOtpSendRequest, request: Request) -> ApiEnvelope:
+    result = _auth_service(request).send_email_otp(
+        email=body.email,
+        purpose=body.purpose,
+        request_id=request.state.request_id,
+    )
+    return _ok(request, result)
+
+
+@router.post("/auth/email-otp/verify", response_model=ApiEnvelope)
+def verify_email_otp(body: EmailOtpVerifyRequest, request: Request) -> ApiEnvelope:
+    token, profile = _auth_service(request).verify_email_otp(
+        email=body.email,
+        code=body.code,
+        purpose=body.purpose,
+        request_id=request.state.request_id,
+    )
     return _ok(
         request,
         {
@@ -244,6 +328,165 @@ def list_pulse(
     return _ok(request, _pulse_service(request).list_feed(user_id=user_id, scope=scope))
 
 
+@router.get("/pulse/stories", response_model=ApiEnvelope)
+def list_pulse_stories(
+    request: Request,
+    user_id: str | None = Depends(optional_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _pulse_service(request).list_stories(user_id=user_id, max_age_hours=24))
+
+
+@router.post("/auth/refresh", response_model=ApiEnvelope)
+def refresh_session(body: RefreshTokenRequest, request: Request) -> ApiEnvelope:
+    access_token, refresh_token, profile = _auth_service(request).rotate_refresh_token(body.refresh_token)
+    return _ok(
+        request,
+        {
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+            "profile": PrivacySanitizer.sanitize_profile_public(profile),
+        },
+    )
+
+
+@router.post("/auth/logout", response_model=ApiEnvelope)
+def logout_session(body: RefreshTokenRequest, request: Request) -> ApiEnvelope:
+    _auth_service(request).revoke_refresh_token(body.refresh_token)
+    return _ok(request, {"logged_out": True})
+
+
+@router.post("/auth/password/reset", response_model=ApiEnvelope)
+def reset_password(body: PasswordResetRequest, request: Request) -> ApiEnvelope:
+    _auth_service(request).reset_password_with_otp(
+        email=body.email,
+        code=body.code,
+        new_password=body.new_password,
+        request_id=request.state.request_id,
+    )
+    return _ok(request, {"password_reset": True})
+
+
+@router.get("/users/search", response_model=ApiEnvelope)
+def search_users(
+    request: Request,
+    q: str = Query(min_length=1, max_length=40),
+    user_id: str | None = Depends(optional_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _social_service(request).search_users(q, actor_id=user_id))
+
+
+@router.get("/users/{handle}", response_model=ApiEnvelope)
+def get_public_profile(
+    handle: str,
+    request: Request,
+) -> ApiEnvelope:
+    return _ok(request, _profile_service(request).get_public_profile_by_handle(handle))
+
+
+@router.post("/users/{handle}/follow", response_model=ApiEnvelope)
+def follow_user(
+    handle: str,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _social_service(request).follow(user_id, handle))
+
+
+@router.delete("/users/{handle}/follow", response_model=ApiEnvelope)
+def unfollow_user(
+    handle: str,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _social_service(request).unfollow(user_id, handle))
+
+
+@router.post("/users/{handle}/block", response_model=ApiEnvelope)
+def block_user(
+    handle: str,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _social_service(request).block(user_id, handle))
+
+
+@router.delete("/users/{handle}/block", response_model=ApiEnvelope)
+def unblock_user(
+    handle: str,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _social_service(request).unblock(user_id, handle))
+
+
+@router.get("/pulse/{post_id}/comments", response_model=ApiEnvelope)
+def list_comments(
+    post_id: str,
+    request: Request,
+    user_id: str | None = Depends(optional_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _social_service(request).list_comments(post_id, actor_id=user_id))
+
+
+@router.post("/pulse/{post_id}/comments", response_model=ApiEnvelope)
+def add_comment(
+    post_id: str,
+    body: CommentCreateRequest,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _social_service(request).add_comment(user_id, post_id, body.body))
+
+
+@router.delete("/pulse/{post_id}/comments/{comment_id}", response_model=ApiEnvelope)
+def delete_comment(
+    post_id: str,
+    comment_id: str,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _social_service(request).delete_comment(user_id, post_id, comment_id))
+
+
+@router.get("/notifications", response_model=ApiEnvelope)
+def list_notifications(
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _social_service(request).list_notifications(user_id))
+
+
+@router.post("/notifications/read-all", response_model=ApiEnvelope)
+def mark_notifications_read(
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _social_service(request).mark_all_notifications_read(user_id))
+
+
+@router.post("/reports", response_model=ApiEnvelope)
+def submit_report(
+    body: ReportCreateRequest,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(
+        request,
+        _social_service(request).submit_report(
+            user_id, body.target_kind, body.target_id, body.reason, body.details
+        ),
+    )
+
+
+@router.post("/parties/join", response_model=ApiEnvelope)
+def join_party(
+    body: JoinPartyRequest,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _social_service(request).join_party_by_code(user_id, body.invite_code))
+
+
 @router.post("/pulse/{post_id}/kudos", response_model=ApiEnvelope)
 def toggle_kudos(
     post_id: str,
@@ -282,3 +525,74 @@ def create_party(
             mode=body.mode,
         ),
     )
+
+
+# --- Phase 2 Routes: Mystery Buddy, Nominations, Traveling Relics, Shadow Leagues ---
+
+
+@router.get("/mystery", response_model=ApiEnvelope)
+def get_mystery(request: Request, user_id: str = Depends(require_user_id)) -> ApiEnvelope:
+    return _ok(request, _mystery_service(request).get_state(user_id))
+
+
+@router.post("/mystery/notes", response_model=ApiEnvelope)
+def send_mystery_note(
+    body: MysteryNoteRequest,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _mystery_service(request).send_note(user_id, body.body))
+
+
+@router.post("/mystery/advance", response_model=ApiEnvelope)
+def advance_mystery(request: Request, user_id: str = Depends(require_user_id)) -> ApiEnvelope:
+    return _ok(request, _mystery_service(request).advance_stage(user_id))
+
+
+@router.post("/mystery/repair", response_model=ApiEnvelope)
+def repair_mystery(request: Request, user_id: str = Depends(require_user_id)) -> ApiEnvelope:
+    return _ok(request, _mystery_service(request).repair(user_id))
+
+
+@router.get("/nominations", response_model=ApiEnvelope)
+def list_nominations(request: Request, user_id: str = Depends(require_user_id)) -> ApiEnvelope:
+    return _ok(request, _nomination_service(request).list_mine(user_id))
+
+
+@router.post("/nominations", response_model=ApiEnvelope)
+def submit_nomination(
+    body: SpotNominationRequest,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(
+        request,
+        _nomination_service(request).submit(
+            user_id=user_id,
+            name=body.name,
+            region=body.region,
+            access_type=body.access_type,
+            recommended_hours=body.recommended_hours,
+            rationale=body.rationale,
+        ),
+    )
+
+
+@router.get("/relics", response_model=ApiEnvelope)
+def list_relics(request: Request) -> ApiEnvelope:
+    return _ok(request, _relic_service(request).list_relics())
+
+
+@router.post("/relics/{relic_id}/stamp", response_model=ApiEnvelope)
+def stamp_relic(
+    relic_id: str,
+    body: RelicStampRequest,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _relic_service(request).stamp_relic(user_id=user_id, relic_id=relic_id, note=body.note))
+
+
+@router.get("/leagues/me", response_model=ApiEnvelope)
+def get_my_league(request: Request, user_id: str = Depends(require_user_id)) -> ApiEnvelope:
+    return _ok(request, _league_service(request).get_my_league(user_id))

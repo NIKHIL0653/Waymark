@@ -1,0 +1,43 @@
+# Google Cloud Build -> Artifact Registry -> Cloud Run (FastAPI)
+# Run from Waymark/backend: gcloud builds submit --config cloudbuild.yaml .
+
+substitutions:
+  _REGION: us-central1
+  _REPO: waymark
+  _SERVICE: waymark-api
+  _BUCKET: waymark-media-project-f7dbacd9-8e41-418c-8f2
+
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID
+      - .
+
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID
+
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID
+      - --region=${_REGION}
+      - --platform=managed
+      - --allow-unauthenticated
+      - --min-instances=0
+      # Pinned to 1 until services read/write PostgresStore directly instead of InMemoryStore.
+      - --max-instances=1
+      - --memory=512Mi
+      - --port=8000
+      - --add-cloudsql-instances=$PROJECT_ID:${_REGION}:waymark-db
+      - --set-env-vars=ENV=production,LOG_LEVEL=INFO,GCP_PROJECT_ID=$PROJECT_ID,GCP_REGION=${_REGION},GCS_BUCKET_NAME=${_BUCKET}
+      - --set-secrets=APP_SECRET_KEY=waymark-app-secret:latest,LOG_HASH_SECRET=waymark-log-hash-secret:latest,DATABASE_URL=waymark-database-url:latest
+
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID

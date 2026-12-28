@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import math
+import re
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -24,7 +26,7 @@ from app.core.errors import (
     NotFoundError,
     ValidationDomainError,
 )
-from app.core.logging import hash_user_id
+from app.core.logging import get_logger, hash_user_id
 from app.domain.constants import (
     AVATAR_PRESETS,
     EARTH_RADIUS_METERS,
@@ -38,12 +40,14 @@ from app.domain.models import (
     AuthAccount,
     CheckInNonce,
     CheckInRecord,
+    EmailOtpRecord,
     GallerySnap,
     PartyQuest,
     PulsePost,
     PulseVisibility,
     Quest,
     QuestTrack,
+    RefreshTokenRecord,
     Spot,
     TerrainPref,
     UserBadge,
@@ -51,6 +55,9 @@ from app.domain.models import (
 )
 from app.domain.privacy import PrivacySanitizer, bucket_relative_time
 from app.infra.store import InMemoryStore
+
+
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
 
 
 def _utcnow() -> datetime:
@@ -80,14 +87,183 @@ def _haversine_meters(lat1: float, lng1: float, lat2: float, lng2: float) -> flo
     return EARTH_RADIUS_METERS * c
 
 
+LEVEL_XP_STEP = 250
+
+
 def _compute_level(points: int) -> int:
-    return max(1, 1 + points // 250)
+    return max(1, 1 + points // LEVEL_XP_STEP)
+
+
+def compute_level_progress(points: int) -> dict[str, Any]:
+    level = _compute_level(points)
+    xp_in_level = max(0, points % LEVEL_XP_STEP)
+    return {
+        "explorer_level": level,
+        "xp_in_level": xp_in_level,
+        "xp_per_level": LEVEL_XP_STEP,
+        "points_to_next_level": LEVEL_XP_STEP - xp_in_level,
+        "level_progress": round(xp_in_level / LEVEL_XP_STEP, 3),
+    }
+
+
+def _resolve_media_url(value: str | None, object_store: Any | None) -> str | None:
+    """Sign GCS object keys on read so stored URLs never expire."""
+    if not value or value.startswith(("data:", "http://", "https://")) or object_store is None:
+        return value
+    return str(object_store.get_signed_read_url(value))
 
 
 class AuthService:
-    def __init__(self, store: InMemoryStore, settings: Settings) -> None:
+    def __init__(self, store: InMemoryStore, settings: Settings, email_sender: Any | None = None) -> None:
         self._store = store
         self._settings = settings
+        self._email_sender = email_sender
+
+    def _hash_otp(self, email: str, code: str) -> str:
+        msg = f"{email.strip().lower()}:{code}".encode("utf-8")
+        return hmac.new(self._settings.app_secret_key.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+
+    def send_email_otp(self, email: str, purpose: str, request_id: str) -> dict[str, Any]:
+        normalized_email = email.strip().lower()
+        if "@" not in normalized_email or len(normalized_email) < 5:
+            raise ValidationDomainError("Please provide a valid email address.")
+        if purpose not in {"verify_email", "login", "reset_password"}:
+            raise ValidationDomainError("Unsupported OTP purpose.")
+
+        now = _utcnow()
+        with self._store.lock:
+            if normalized_email not in self._store.accounts_by_email:
+                raise NotFoundError("No account found for this email address.")
+            existing = self._store.email_otps.get(normalized_email)
+            if existing is not None:
+                elapsed = (now - existing.last_sent_at).total_seconds()
+                if elapsed < self._settings.email_otp_resend_cooldown_seconds:
+                    wait = int(math.ceil(self._settings.email_otp_resend_cooldown_seconds - elapsed))
+                    raise ValidationDomainError(f"Please wait {wait}s before requesting another code.")
+
+            code = f"{secrets.randbelow(1_000_000):06d}"
+            self._store.email_otps[normalized_email] = EmailOtpRecord(
+                email=normalized_email,
+                code_hash=self._hash_otp(normalized_email, code),
+                purpose=purpose,  # type: ignore[arg-type]
+                expires_at=now + timedelta(seconds=self._settings.email_otp_ttl_seconds),
+                attempts=0,
+                consumed=False,
+                last_sent_at=now,
+            )
+
+        if self._email_sender is not None:
+            self._email_sender.send_otp(normalized_email, code, purpose, request_id)
+
+        payload: dict[str, Any] = {
+            "sent": True,
+            "email": normalized_email,
+            "expires_in_seconds": self._settings.email_otp_ttl_seconds,
+            "cooldown_seconds": self._settings.email_otp_resend_cooldown_seconds,
+        }
+        if self._settings.env == "test" or (
+            self._settings.env == "development" and not self._settings.resend_api_key
+        ):
+            payload["dev_code"] = code
+        return payload
+
+    def verify_email_otp(
+        self,
+        email: str,
+        code: str,
+        purpose: str,
+        request_id: str,
+    ) -> tuple[str, UserProfile]:
+        normalized_email = email.strip().lower()
+        clean_code = code.strip()
+        now = _utcnow()
+        with self._store.lock:
+            record = self._store.email_otps.get(normalized_email)
+            if record is None or record.consumed or record.purpose != purpose:
+                raise AuthenticationError("Invalid or expired verification code.")
+            if now > record.expires_at:
+                raise AuthenticationError("Verification code has expired. Please request a new one.")
+            if record.attempts >= self._settings.email_otp_max_attempts:
+                raise AuthenticationError("Too many failed attempts. Please request a new code.")
+
+            expected = self._hash_otp(normalized_email, clean_code)
+            if not hmac.compare_digest(expected, record.code_hash):
+                record.attempts += 1
+                raise AuthenticationError("Incorrect verification code.")
+
+            record.consumed = True
+            account = self._store.accounts_by_email.get(normalized_email)
+            if account is None:
+                raise AuthenticationError("Account not found.")
+            account.email_verified = True
+            profile = self._store.profiles_by_id.get(account.user_id)
+            if profile is None or profile.deleted_at is not None:
+                raise AuthenticationError("Account is inactive or deleted.")
+            self._store.audit_logs.append(
+                AuditLogEntry(
+                    id=str(uuid.uuid4()),
+                    actor_user_id_hash=hash_user_id(profile.id, self._settings.log_hash_secret),
+                    action=f"email_otp_verified_{purpose}",
+                    request_id=request_id,
+                    created_at=now,
+                )
+            )
+        return self._issue_token(profile.id), profile
+
+    def issue_refresh_token(self, user_id: str, device_label: str = "app") -> str:
+        raw_token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        now = _utcnow()
+        with self._store.lock:
+            self._store.refresh_tokens[token_hash] = RefreshTokenRecord(
+                token_hash=token_hash,
+                user_id=user_id,
+                device_label=device_label[:80],
+                expires_at=now + timedelta(days=30),
+                created_at=now,
+            )
+        return raw_token
+
+    def rotate_refresh_token(self, raw_token: str) -> tuple[str, str, UserProfile]:
+        token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        now = _utcnow()
+        with self._store.lock:
+            rec = self._store.refresh_tokens.get(token_hash)
+            if rec is None or rec.revoked_at is not None or now > rec.expires_at:
+                raise AuthenticationError("Invalid or expired refresh token.")
+            rec.revoked_at = now
+            profile = self._store.profiles_by_id.get(rec.user_id)
+            if profile is None or profile.deleted_at is not None:
+                raise AuthenticationError("Account is inactive or deleted.")
+        new_access = self._issue_token(profile.id)
+        new_refresh = self.issue_refresh_token(profile.id, rec.device_label)
+        return new_access, new_refresh, profile
+
+    def revoke_refresh_token(self, raw_token: str) -> None:
+        token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        with self._store.lock:
+            rec = self._store.refresh_tokens.get(token_hash)
+            if rec is not None:
+                rec.revoked_at = _utcnow()
+
+    def reset_password_with_otp(self, email: str, code: str, new_password: str, request_id: str) -> None:
+        if len(new_password) < 8:
+            raise ValidationDomainError("Password must be at least 8 characters.")
+        _, profile = self.verify_email_otp(email, code, "reset_password", request_id)
+        normalized_email = email.strip().lower()
+        salt = secrets.token_hex(12)
+        with self._store.lock:
+            account = self._store.accounts_by_email.get(normalized_email)
+            if account is None:
+                raise NotFoundError("Account not found.")
+            self._store.accounts_by_email[normalized_email] = account.model_copy(
+                update={"password_hash": _hash_password(new_password, salt)}
+            )
+            # Revoke all existing refresh tokens on password change
+            now = _utcnow()
+            for rec in self._store.refresh_tokens.values():
+                if rec.user_id == profile.id and rec.revoked_at is None:
+                    rec.revoked_at = now
 
     def _issue_token(self, user_id: str) -> str:
         now = int(_utcnow().timestamp())
@@ -122,8 +298,8 @@ class AuthService:
     def signup(self, email: str, password: str, display_name: str, request_id: str) -> tuple[str, UserProfile]:
         normalized_email = email.strip().lower()
         clean_name = display_name.strip()
-        if "@" not in normalized_email or len(normalized_email) < 5:
-            raise ValidationDomainError("Please provide a valid email address.")
+        if not EMAIL_PATTERN.match(normalized_email):
+            raise ValidationDomainError("Please provide a valid email address (e.g. name@example.com).")
         if len(password) < 8:
             raise ValidationDomainError("Password must be at least 8 characters.")
         if not (1 <= len(clean_name) <= 40):
@@ -183,12 +359,121 @@ class AuthService:
                 raise AuthenticationError("Account is inactive or deleted.")
         return self._issue_token(profile.id), profile
 
+    def _verify_oauth_id_token(self, provider: str, id_token: str) -> dict[str, Any]:
+        """Verify Google or Apple RS256 ID token against official JWKS."""
+        if provider == "google":
+            jwks_url = "https://www.googleapis.com/oauth2/v3/certs"
+            issuers = ("https://accounts.google.com", "accounts.google.com")
+            allowed_audiences = self._settings.google_client_id_list
+        elif provider == "apple":
+            jwks_url = "https://appleid.apple.com/auth/keys"
+            issuers = ("https://appleid.apple.com",)
+            allowed_audiences = self._settings.apple_client_id_list
+        else:
+            raise ValidationDomainError("Unsupported OAuth provider.")
+
+        if not allowed_audiences:
+            raise AuthenticationError(
+                f"{provider.title()} OAuth client IDs are not configured on the server."
+            )
+
+        try:
+            jwks_client = jwt.PyJWKClient(jwks_url, timeout=5)
+            signing_key = jwks_client.get_signing_key_from_jwt(id_token)
+            claims: dict[str, Any] = jwt.decode(
+                id_token,
+                signing_key.key,
+                algorithms=["RS256"],
+                audience=allowed_audiences,
+                options={"require": ["exp", "iat", "sub", "iss"]},
+            )
+        except Exception as exc:
+            raise AuthenticationError(f"Invalid {provider.title()} ID token.") from exc
+
+        if claims.get("iss") not in issuers:
+            raise AuthenticationError(f"Unexpected {provider.title()} token issuer.")
+        if claims.get("email_verified") is False:
+            raise AuthenticationError("OAuth account email must be verified.")
+        return claims
+
+    def oauth_login(
+        self,
+        provider: str,
+        id_token: str,
+        display_name: str | None,
+        request_id: str,
+    ) -> tuple[str, UserProfile]:
+        claims = self._verify_oauth_id_token(provider, id_token)
+        sub = str(claims.get("sub", "")).strip()
+        raw_email = str(claims.get("email") or f"{provider}_{sub}@privaterelay.waymark.local").strip().lower()
+        clean_name = (
+            (display_name or "").strip()
+            or str(claims.get("name") or "").strip()
+            or raw_email.split("@", 1)[0].replace(".", " ").replace("_", " ").title()
+            or "Explorer"
+        )[:40]
+
+        now = _utcnow()
+        with self._store.lock:
+            existing = self._store.accounts_by_email.get(raw_email)
+            if existing is not None:
+                profile = self._store.profiles_by_id.get(existing.user_id)
+                if profile is None or profile.deleted_at is not None:
+                    raise AuthenticationError("Account is inactive or deleted.")
+                user_id = profile.id
+            else:
+                user_id = str(uuid.uuid4())
+                salt = secrets.token_hex(12)
+                account = AuthAccount(
+                    user_id=user_id,
+                    email=raw_email,
+                    password_hash=_hash_password(secrets.token_urlsafe(32), salt),
+                    created_at=now,
+                )
+                profile = UserProfile(
+                    id=user_id,
+                    display_name=clean_name,
+                    created_at=now,
+                    updated_at=now,
+                )
+                self._store.accounts_by_email[raw_email] = account
+                self._store.profiles_by_id[user_id] = profile
+                self._store.activities.insert(
+                    0,
+                    ActivityItem(
+                        id=str(uuid.uuid4()),
+                        user_id=user_id,
+                        kind="profile",
+                        title="Joined Waymark",
+                        subtitle=f"Signed up with {provider.title()}",
+                        points_delta=0,
+                        created_at=now,
+                    ),
+                )
+            self._store.audit_logs.append(
+                AuditLogEntry(
+                    id=str(uuid.uuid4()),
+                    actor_user_id_hash=hash_user_id(user_id, self._settings.log_hash_secret),
+                    action=f"oauth_login_{provider}",
+                    request_id=request_id,
+                    created_at=now,
+                )
+            )
+        return self._issue_token(user_id), profile
+
 
 class ProfileService:
-    def __init__(self, store: InMemoryStore, settings: Settings, media: MediaService) -> None:
+    def __init__(
+        self,
+        store: InMemoryStore,
+        settings: Settings,
+        media: MediaService,
+        object_store: Any | None = None,
+    ) -> None:
         self._store = store
         self._settings = settings
         self._media = media
+        self._object_store = object_store
 
     def validate_handle(self, raw_handle: str) -> str:
         handle = raw_handle.strip().lower().lstrip("@")
@@ -283,7 +568,14 @@ class ProfileService:
         with self._store.lock:
             profile = self.get_me(user_id)
             badges = [b.model_dump() for b in self._store.user_badges if b.user_id == user_id]
-            snaps = [s.model_dump() for s in self._store.gallery_snaps if s.user_id == user_id]
+            snaps = [
+                {
+                    **s.model_dump(),
+                    "image_data_url": _resolve_media_url(s.image_data_url, self._object_store),
+                }
+                for s in self._store.gallery_snaps
+                if s.user_id == user_id
+            ]
             activity = [
                 PrivacySanitizer.sanitize_activity(a)
                 for a in self._store.activities
@@ -292,9 +584,33 @@ class ProfileService:
             return {
                 "profile": PrivacySanitizer.sanitize_profile_public(profile),
                 "onboarding_completed": profile.onboarding_completed_at is not None,
+                "level_progress": compute_level_progress(profile.total_points),
                 "badges": badges,
                 "gallery": snaps,
                 "activity": activity,
+            }
+
+    def get_public_profile_by_handle(self, raw_handle: str) -> dict[str, Any]:
+        handle = raw_handle.strip().lower().lstrip("@")
+        with self._store.lock:
+            owner_id = self._store.handle_to_user_id.get(handle)
+            if owner_id is None:
+                raise NotFoundError("Explorer not found.")
+            profile = self.get_me(owner_id)
+            snaps = [
+                {
+                    **s.model_dump(),
+                    "image_data_url": _resolve_media_url(s.image_data_url, self._object_store),
+                }
+                for s in self._store.gallery_snaps
+                if s.user_id == owner_id
+            ]
+            badges = [b.model_dump() for b in self._store.user_badges if b.user_id == owner_id]
+            return {
+                "profile": PrivacySanitizer.sanitize_profile_public(profile),
+                "level_progress": compute_level_progress(profile.total_points),
+                "badges": badges,
+                "gallery": snaps,
             }
 
     def export_my_data(self, user_id: str) -> dict[str, Any]:
@@ -310,6 +626,7 @@ class ProfileService:
 
     def delete_account(self, user_id: str, request_id: str) -> None:
         now = _utcnow()
+        keys_to_delete: list[str] = []
         with self._store.lock:
             profile = self._store.profiles_by_id.get(user_id)
             if profile is None or profile.deleted_at is not None:
@@ -319,6 +636,16 @@ class ProfileService:
             self._store.profiles_by_id[user_id] = profile.model_copy(
                 update={"deleted_at": now, "updated_at": now}
             )
+            # Purge user's public/social artifacts on account deletion (store compliance).
+            keys_to_delete = [
+                s.image_data_url
+                for s in self._store.gallery_snaps
+                if s.user_id == user_id and not s.image_data_url.startswith(("data:", "http://", "https://"))
+            ]
+            self._store.pulse_posts = [p for p in self._store.pulse_posts if p.user_id != user_id]
+            self._store.gallery_snaps = [s for s in self._store.gallery_snaps if s.user_id != user_id]
+            self._store.nominations = [n for n in self._store.nominations if n.user_id != user_id]
+            self._store.mystery_by_user.pop(user_id, None)
             self._store.audit_logs.append(
                 AuditLogEntry(
                     id=str(uuid.uuid4()),
@@ -328,6 +655,19 @@ class ProfileService:
                     created_at=now,
                 )
             )
+        # Perform remote object deletions outside the store lock so slow GCS calls never block other requests.
+        if self._object_store is not None and keys_to_delete:
+            logger = get_logger("media")
+            for key in keys_to_delete:
+                try:
+                    self._object_store.delete_object(key)
+                except Exception as exc:
+                    logger.error(
+                        "gcs_delete_failed",
+                        request_id=request_id,
+                        error_code=exc.__class__.__name__,
+                        object_key=key,
+                    )
 
 
 class QuestService:
@@ -382,10 +722,17 @@ class QuestService:
 
 
 class CheckInService:
-    def __init__(self, store: InMemoryStore, settings: Settings, media: MediaService) -> None:
+    def __init__(
+        self,
+        store: InMemoryStore,
+        settings: Settings,
+        media: MediaService,
+        object_store: Any | None = None,
+    ) -> None:
         self._store = store
         self._settings = settings
         self._media = media
+        self._object_store = object_store
 
     def create_intent(self, user_id: str, quest_id: str, spot_id: str) -> CheckInNonce:
         now = _utcnow()
@@ -439,14 +786,7 @@ class CheckInService:
             )
 
         now = _utcnow()
-        raw_snaps = list(snap_base64_list or [])
-        if not raw_snaps and snap_base64:
-            raw_snaps = [snap_base64]
-        cleaned_snap_urls: list[str] = [
-            self._media.finalize_data_url(item) for item in raw_snaps[:3]
-        ]
-        primary_snap_url: str | None = cleaned_snap_urls[0] if cleaned_snap_urls else None
-
+        # Validate nonce, quest/spot, duplicate check-in, and geofence BEFORE uploading any media.
         with self._store.lock:
             nonce_row = self._store.nonces.get(nonce)
             if nonce_row is None or nonce_row.used:
@@ -476,6 +816,51 @@ class CheckInService:
                     raise GeofenceMissedError(
                         f"You are {int(distance)}m from the safe spot (limit {spot.radius_meters}m)."
                     )
+
+        raw_snaps = list(snap_base64_list or [])
+        if not raw_snaps and snap_base64:
+            raw_snaps = [snap_base64]
+        cleaned_snap_urls: list[str] = []
+        uploaded_keys: list[str] = []
+        try:
+            for item in raw_snaps[:3]:
+                data_url = self._media.finalize_data_url(item)
+                if self._object_store is not None:
+                    raw_webp = base64.b64decode(data_url.split(",", 1)[1])
+                    key = f"snaps/{user_id}/{uuid.uuid4().hex}.webp"
+                    self._object_store.upload_webp(key, raw_webp)
+                    uploaded_keys.append(key)
+                    cleaned_snap_urls.append(key)
+                else:
+                    cleaned_snap_urls.append(data_url)
+        except Exception:
+            if self._object_store is not None:
+                for key in uploaded_keys:
+                    try:
+                        self._object_store.delete_object(key)
+                    except Exception:
+                        pass
+            raise
+        primary_snap_url: str | None = cleaned_snap_urls[0] if cleaned_snap_urls else None
+
+        with self._store.lock:
+            nonce_row = self._store.nonces.get(nonce)
+            if nonce_row is None or nonce_row.used or nonce_row.expires_at < now:
+                if self._object_store is not None:
+                    for key in uploaded_keys:
+                        try:
+                            self._object_store.delete_object(key)
+                        except Exception:
+                            pass
+                raise NonceInvalidError("Check-in nonce is invalid or already used.")
+            if any(c.user_id == user_id and c.spot_id == spot_id for c in self._store.check_ins):
+                if self._object_store is not None:
+                    for key in uploaded_keys:
+                        try:
+                            self._object_store.delete_object(key)
+                        except Exception:
+                            pass
+                raise ConflictError("You have already checked in at this spot.", code="spot_already_cleared")
 
             # Consume nonce atomically (single-use).
             self._store.nonces[nonce] = nonce_row.model_copy(update={"used": True})
@@ -606,30 +991,74 @@ class CheckInService:
                 "new_total_points": updated_profile.total_points,
                 "explorer_level": updated_profile.explorer_level,
                 "badge_unlocked": badge.model_dump(),
-                "snap_saved": first_snap_model.model_dump() if first_snap_model else None,
-                "snaps_saved": [s.model_dump() for s in saved_snaps],
-                "pulse_post": PrivacySanitizer.sanitize_pulse_post(pulse_post) if pulse_post else None,
+                "snap_saved": (
+                    {
+                        **first_snap_model.model_dump(),
+                        "image_data_url": _resolve_media_url(first_snap_model.image_data_url, self._object_store),
+                    }
+                    if first_snap_model
+                    else None
+                ),
+                "snaps_saved": [
+                    {
+                        **s.model_dump(),
+                        "image_data_url": _resolve_media_url(s.image_data_url, self._object_store),
+                    }
+                    for s in saved_snaps
+                ],
+                "pulse_post": (
+                    PrivacySanitizer.sanitize_pulse_post(
+                        pulse_post.model_copy(
+                            update={"image_url": _resolve_media_url(pulse_post.image_url, self._object_store)}
+                        )
+                    )
+                    if pulse_post
+                    else None
+                ),
             }
 
 
 class PulseService:
-    def __init__(self, store: InMemoryStore) -> None:
+    def __init__(self, store: InMemoryStore, object_store: Any | None = None) -> None:
         self._store = store
+        self._object_store = object_store
 
     def list_feed(self, *, user_id: str | None = None, scope: str = "global") -> list[dict[str, Any]]:
         with self._store.lock:
             liked = self._store.kudos_by_user.get(user_id, set()) if user_id else set()
             bookmarked = self._store.bookmarks_by_user.get(user_id, set()) if user_id else set()
-            posts = self._store.pulse_posts
+            blocked = self._store.blocks_by_user.get(user_id, set()) if user_id else set()
+            posts = [p for p in self._store.pulse_posts if p.user_id not in blocked]
             if scope in {"following", "near_you"}:
                 posts = [p for p in posts if p.feed_scope == scope]
             return [
                 PrivacySanitizer.sanitize_pulse_post(
-                    p,
+                    p.model_copy(update={"image_url": _resolve_media_url(p.image_url, self._object_store)}),
                     liked_by_me=p.id in liked,
                     bookmarked_by_me=p.quest_id in bookmarked,
                 )
                 for p in posts
+            ]
+
+    def list_stories(self, *, user_id: str | None = None, max_age_hours: int = 24) -> list[dict[str, Any]]:
+        """Return each user's single latest public activity posted within the last 24 hours."""
+        cutoff = _utcnow() - timedelta(hours=max_age_hours)
+        with self._store.lock:
+            liked = self._store.kudos_by_user.get(user_id, set()) if user_id else set()
+            bookmarked = self._store.bookmarks_by_user.get(user_id, set()) if user_id else set()
+            latest_by_user: dict[str, PulsePost] = {}
+            for post in self._store.pulse_posts:
+                if post.created_at < cutoff:
+                    continue
+                if post.user_id not in latest_by_user:
+                    latest_by_user[post.user_id] = post
+            return [
+                PrivacySanitizer.sanitize_pulse_post(
+                    p.model_copy(update={"image_url": _resolve_media_url(p.image_url, self._object_store)}),
+                    liked_by_me=p.id in liked,
+                    bookmarked_by_me=p.quest_id in bookmarked,
+                )
+                for p in latest_by_user.values()
             ]
 
     def toggle_kudos(self, user_id: str, post_id: str) -> dict[str, Any]:

@@ -1,8 +1,14 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
-import { SEED_PARTIES, SEED_PULSE, SEED_QUESTS } from '@/data/seed';
-import { ApiError, apiRequest } from '@/services/api';
+import { SEED_QUESTS } from '@/data/seed';
+import { ApiError, apiRequest, pingBackend } from '@/services/api';
+import {
+  clearOfflineQueue,
+  enqueueCheckIn,
+  flushOfflineQueue,
+  loadOfflineQueue,
+} from '@/services/offlineQueue';
 import { useToast } from '@/components/ui/ToastProvider';
 import {
   ActivityItemModel,
@@ -25,6 +31,7 @@ interface PersistedState {
   profile: ProfilePublic | null;
   quests: QuestModel[];
   pulse: PulsePostModel[];
+  stories: PulsePostModel[];
   parties: PartyQuestModel[];
   badges: UserBadgeModel[];
   gallery: GallerySnapModel[];
@@ -34,8 +41,23 @@ interface PersistedState {
 interface AppContextValue extends PersistedState {
   hydrating: boolean;
   backendOnline: boolean;
+  pendingOfflineCount: number;
   signup: (email: string, password: string, displayName: string) => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
+  loginWithOAuth: (
+    provider: 'google' | 'apple',
+    idToken: string,
+    displayName?: string,
+  ) => Promise<void>;
+  sendEmailOtp: (
+    email: string,
+    purpose?: 'verify_email' | 'login',
+  ) => Promise<{ cooldownSeconds: number; devCode?: string }>;
+  verifyEmailOtp: (
+    email: string,
+    code: string,
+    purpose?: 'verify_email' | 'login',
+  ) => Promise<void>;
   continueWithDemo: (displayName: string) => Promise<void>;
   completeOnboarding: (payload: {
     handle: string;
@@ -52,9 +74,11 @@ interface AppContextValue extends PersistedState {
     caption: string;
     snapDataUrls: string[];
     publishToPulse: boolean;
-  }) => Promise<void>;
+    coords?: { lat: number; lng: number; accuracyMeters: number; isMockLocation: boolean };
+  }) => Promise<'verified' | 'queued'>;
   toggleKudos: (postId: string) => Promise<void>;
   toggleBookmark: (questId: string) => Promise<void>;
+  refreshFeed: () => Promise<void>;
   createParty: (title: string, questId: string, mode: 'async_relay' | 'together') => Promise<void>;
   exportMyData: () => string;
   signOut: () => Promise<void>;
@@ -77,8 +101,9 @@ const DEFAULT_STATE: PersistedState = {
   onboardingCompleted: false,
   profile: null,
   quests: SEED_QUESTS,
-  pulse: SEED_PULSE,
-  parties: SEED_PARTIES,
+  pulse: [],
+  stories: [],
+  parties: [],
   badges: [],
   gallery: [],
   activity: [],
@@ -89,11 +114,15 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const [state, setState] = useState<PersistedState>(DEFAULT_STATE);
   const [hydrating, setHydrating] = useState(true);
   const [backendOnline, setBackendOnline] = useState(false);
+  const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
+  const flushingRef = useRef(false);
+  const stateRef = useRef<PersistedState>(state);
+  stateRef.current = state;
 
   const persist = useCallback(async (next: PersistedState) => {
     setState(next);
     try {
-      // shortcut: strip large base64 blobs from AsyncStorage to stay under Android 6 MB CursorWindow limit; move to expo-file-system/R2 when wiring real camera snaps.
+      // shortcut: strip large base64 blobs from AsyncStorage to stay under Android 6 MB CursorWindow limit; move to expo-file-system/GCS signed URLs before beta.
       const compactGallery = next.gallery.map((g) =>
         g.image_data_url.length > 100_000 ? { ...g, image_data_url: '' } : g,
       );
@@ -115,12 +144,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       } catch {
         // Ignore corrupt cache
       }
-      try {
-        await apiRequest<{ status: string }>('/healthz');
-        if (active) setBackendOnline(true);
-      } catch {
-        if (active) setBackendOnline(false);
-      }
+      const online = await pingBackend();
+      if (active) setBackendOnline(online);
+      const queued = await loadOfflineQueue();
+      if (active) setPendingOfflineCount(queued.length);
       if (active) setHydrating(false);
     })();
     return () => {
@@ -130,7 +157,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const refreshFromBackend = useCallback(
     async (token: string, fallbackState: PersistedState) => {
-      const [board, quests, pulse, parties] = await Promise.all([
+      const [board, quests, pulse, stories, parties] = await Promise.all([
         apiRequest<{
           profile: ProfilePublic;
           onboarding_completed: boolean;
@@ -140,6 +167,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         }>('/v1/me/board', { token }),
         apiRequest<QuestModel[]>('/v1/quests', { token }),
         apiRequest<PulsePostModel[]>('/v1/pulse', { token }),
+        apiRequest<PulsePostModel[]>('/v1/pulse/stories', { token }),
         apiRequest<PartyQuestModel[]>('/v1/parties', { token }),
       ]);
       await persist({
@@ -153,6 +181,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         activity: board.activity,
         quests,
         pulse,
+        stories,
         parties,
       });
     },
@@ -162,67 +191,30 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const signup = useCallback(
     async (email: string, password: string, displayName: string) => {
       try {
-        const res = await apiRequest<{
+        await apiRequest<{
           access_token: string;
           profile: ProfilePublic;
           onboarding_completed: boolean;
         }>('/v1/auth/signup', {
           method: 'POST',
-          body: { email, password, display_name: displayName },
+          body: { email: email.trim().toLowerCase(), password, display_name: displayName },
         });
         setBackendOnline(true);
-        await refreshFromBackend(res.access_token, {
-          ...state,
-          token: res.access_token,
-          profile: res.profile,
-          onboardingCompleted: res.onboarding_completed,
-        });
-        showToast({ kind: 'success', title: 'Account created', description: 'Set up your explorer passport.' });
+        // Do NOT set profile or skip straight to Onboarding — require 6-digit Email OTP verification first.
       } catch (err) {
         if (err instanceof ApiError) {
           showToast({ kind: 'error', title: err.message, description: `Ref: ${err.requestId}` });
           throw err;
         }
-        const localProfile: ProfilePublic = {
-          id: `local_${Date.now()}`,
-          handle: null,
-          display_name: displayName.trim() || 'Explorer',
-          avatar_preset_id: 'pine_compass',
-          avatar_data_url: null,
-          bio: '',
-          macro_region: 'Global / Traveling',
-          terrain_pref: 'both',
-          pulse_visibility: 'public_buffered',
-          show_exact_gps: false,
-          total_points: 0,
-          explorer_level: 1,
-          current_streak_weeks: 1,
-          member_since_bucket: 'Recently',
-        };
-        await persist({
-          ...DEFAULT_STATE,
-          demoMode: true,
-          profile: localProfile,
-          onboardingCompleted: false,
-          activity: [
-            {
-              id: `act_${Date.now()}`,
-              kind: 'profile',
-              title: 'Joined Waymark (Local Demo)',
-              subtitle: 'Start FastAPI anytime to sync live',
-              points_delta: 0,
-              time_bucket: 'Recently',
-            },
-          ],
-        });
         showToast({
-          kind: 'warning',
-          title: 'Running in local demo mode',
-          description: 'Backend offline — all features work locally.',
+          kind: 'error',
+          title: 'Could not reach server',
+          description: 'Start the backend or use "Try instant local demo".',
         });
+        throw err;
       }
     },
-    [persist, refreshFromBackend, showToast, state],
+    [showToast],
   );
 
   const login = useCallback(
@@ -256,6 +248,84 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         });
         throw err;
       }
+    },
+    [refreshFromBackend, showToast, state],
+  );
+
+  const loginWithOAuth = useCallback(
+    async (provider: 'google' | 'apple', idToken: string, displayName?: string) => {
+      try {
+        const res = await apiRequest<{
+          access_token: string;
+          profile: ProfilePublic;
+          onboarding_completed: boolean;
+        }>('/v1/auth/oauth', {
+          method: 'POST',
+          body: { provider, id_token: idToken, display_name: displayName },
+        });
+        setBackendOnline(true);
+        await refreshFromBackend(res.access_token, {
+          ...state,
+          token: res.access_token,
+          profile: res.profile,
+          onboardingCompleted: res.onboarding_completed,
+        });
+        showToast({
+          kind: 'success',
+          title: res.onboarding_completed ? 'Welcome back' : 'Account ready',
+          description: `Signed in with ${provider === 'google' ? 'Google' : 'Apple'}`,
+        });
+      } catch (err) {
+        if (err instanceof ApiError) {
+          showToast({ kind: 'error', title: err.message, description: `Ref: ${err.requestId}` });
+          throw err;
+        }
+        throw err;
+      }
+    },
+    [refreshFromBackend, showToast, state],
+  );
+
+  const sendEmailOtp = useCallback(
+    async (email: string, purpose: 'verify_email' | 'login' = 'verify_email') => {
+      const res = await apiRequest<{ cooldown_seconds: number; dev_code?: string }>(
+        '/v1/auth/email-otp/send',
+        { method: 'POST', body: { email: email.trim().toLowerCase(), purpose } },
+      );
+      showToast({
+        kind: 'info',
+        title: 'Verification code sent',
+        description: res.dev_code
+          ? `Dev mode OTP: ${res.dev_code}`
+          : 'Check your email inbox for the 6-digit code.',
+      });
+      return { cooldownSeconds: res.cooldown_seconds, devCode: res.dev_code };
+    },
+    [showToast],
+  );
+
+  const verifyEmailOtp = useCallback(
+    async (email: string, code: string, purpose: 'verify_email' | 'login' = 'verify_email') => {
+      const res = await apiRequest<{
+        access_token: string;
+        profile: ProfilePublic;
+        onboarding_completed: boolean;
+      }>('/v1/auth/email-otp/verify', {
+        method: 'POST',
+        body: { email: email.trim().toLowerCase(), code: code.trim(), purpose },
+      });
+      setBackendOnline(true);
+      await refreshFromBackend(res.access_token, {
+        ...state,
+        token: res.access_token,
+        profile: res.profile,
+        onboardingCompleted: res.onboarding_completed,
+      });
+      showToast({
+        kind: 'success',
+        title: 'Email verified',
+        description: res.onboarding_completed ? 'Welcome back!' : 'Let’s set up your profile.',
+      });
     },
     [refreshFromBackend, showToast, state],
   );
@@ -358,46 +428,74 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       caption: string;
       snapDataUrls: string[];
       publishToPulse: boolean;
+      coords?: { lat: number; lng: number; accuracyMeters: number; isMockLocation: boolean };
     }) => {
       const snaps = payload.snapDataUrls.slice(0, 3);
       const primarySnap = snaps[0] ?? null;
 
       if (state.token && !state.demoMode) {
-        const intent = await apiRequest<{ nonce: string }>('/v1/check-ins/intent', {
-          method: 'POST',
-          token: state.token,
-          body: { quest_id: payload.questId, spot_id: payload.spotId },
-        });
-        const res = await apiRequest<{ total_award: number; badge_unlocked: { name: string } }>(
-          '/v1/check-ins/complete',
-          {
+        try {
+          const intent = await apiRequest<{ nonce: string }>('/v1/check-ins/intent', {
             method: 'POST',
             token: state.token,
-            body: {
-              nonce: intent.nonce,
-              quest_id: payload.questId,
-              spot_id: payload.spotId,
-              simulate_at_spot: true,
-              snap_base64: primarySnap,
-              snap_base64_list: snaps,
-              caption: payload.caption,
-              publish_to_pulse: payload.publishToPulse,
+            body: { quest_id: payload.questId, spot_id: payload.spotId },
+          });
+          const res = await apiRequest<{ total_award: number; badge_unlocked: { name: string } }>(
+            '/v1/check-ins/complete',
+            {
+              method: 'POST',
+              token: state.token,
+              body: {
+                nonce: intent.nonce,
+                quest_id: payload.questId,
+                spot_id: payload.spotId,
+                // Send real foreground GPS when provided; allow simulation only in __DEV__.
+                lat: payload.coords?.lat ?? 0,
+                lng: payload.coords?.lng ?? 0,
+                accuracy_meters: payload.coords?.accuracyMeters ?? 15,
+                is_mock_location: payload.coords?.isMockLocation ?? false,
+                simulate_at_spot: !payload.coords && __DEV__,
+                snap_base64: primarySnap,
+                snap_base64_list: snaps,
+                caption: payload.caption,
+                publish_to_pulse: payload.publishToPulse,
+              },
             },
-          },
-        );
-        await refreshFromBackend(state.token, state);
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-        showToast({
-          kind: 'success',
-          title: `Badge Unlocked: ${res.badge_unlocked.name}`,
-          description: `+${res.total_award} pts verified & privacy-buffered.`,
-        });
-        return;
+          );
+          await refreshFromBackend(state.token, state);
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+          showToast({
+            kind: 'success',
+            title: `Badge Unlocked: ${res.badge_unlocked.name}`,
+            description: `+${res.total_award} pts verified & privacy-buffered.`,
+          });
+          return 'verified';
+        } catch (err) {
+          if (err instanceof ApiError) throw err;
+          // Network failure on the trail: queue locally so check-in is never lost.
+          await enqueueCheckIn({
+            ownerUserId: state.profile?.id ?? 'unknown',
+            questId: payload.questId,
+            spotId: payload.spotId,
+            caption: payload.caption,
+            snapDataUrls: snaps,
+            publishToPulse: payload.publishToPulse,
+            coords: payload.coords,
+          });
+          const updated = await loadOfflineQueue();
+          setPendingOfflineCount(updated.length);
+          showToast({
+            kind: 'warning',
+            title: 'Saved offline',
+            description: 'Check-in queued and will sync when signal returns.',
+          });
+          return 'queued';
+        }
       }
 
       const quest = state.quests.find((q) => q.id === payload.questId);
       const spot = quest?.spots.find((s) => s.id === payload.spotId);
-      if (!quest || !spot || !state.profile) return;
+      if (!quest || !spot || !state.profile) return 'verified';
 
       const snapBonus = snaps.length > 0 ? Math.round(spot.points * 0.15) : 0;
       const totalAward = spot.points + snapBonus;
@@ -500,6 +598,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         title: `Badge Unlocked: ${spot.badge.name}`,
         description: snapBonus > 0 ? `+${totalAward} pts (includes +15% live snap bonus)` : `+${totalAward} pts`,
       });
+      return 'verified';
     },
     [persist, refreshFromBackend, showToast, state],
   );
@@ -536,6 +635,28 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     },
     [persist, state],
   );
+
+  const refreshFeed = useCallback(async () => {
+    const activeToken = stateRef.current.token;
+    if (!activeToken || stateRef.current.demoMode) return;
+    try {
+      const [pulse, stories] = await Promise.all([
+        apiRequest<PulsePostModel[]>('/v1/pulse', { token: activeToken }),
+        apiRequest<PulsePostModel[]>('/v1/pulse/stories', { token: activeToken }),
+      ]);
+      setState((prev) => ({ ...prev, pulse, stories }));
+    } catch {
+      // Non-blocking refresh failure
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!state.token || state.demoMode) return;
+    const id = setInterval(() => {
+      void refreshFeed();
+    }, 15_000);
+    return () => clearInterval(id);
+  }, [refreshFeed, state.demoMode, state.token]);
 
   const toggleBookmark = useCallback(
     async (questId: string) => {
@@ -602,6 +723,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const signOut = useCallback(async () => {
     await AsyncStorage.removeItem(STORAGE_KEY);
+    await clearOfflineQueue();
+    setPendingOfflineCount(0);
     setState(DEFAULT_STATE);
     showToast({ kind: 'info', title: 'Signed out' });
   }, [showToast]);
@@ -611,9 +734,63 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       await apiRequest('/v1/me', { method: 'DELETE', token: state.token });
     }
     await AsyncStorage.removeItem(STORAGE_KEY);
+    await clearOfflineQueue();
+    setPendingOfflineCount(0);
     setState(DEFAULT_STATE);
     showToast({ kind: 'warning', title: 'Account deleted', description: 'Local & session data removed.' });
   }, [showToast, state.demoMode, state.token]);
+
+  const activeUserId = state.profile?.id ?? null;
+
+  useEffect(() => {
+    if (!backendOnline || !state.token || state.demoMode || !activeUserId || flushingRef.current) {
+      return;
+    }
+    let active = true;
+    flushingRef.current = true;
+    const activeToken = state.token;
+
+    flushOfflineQueue(activeUserId, async (item) => {
+      const intent = await apiRequest<{ nonce: string }>('/v1/check-ins/intent', {
+        method: 'POST',
+        token: activeToken,
+        body: { quest_id: item.questId, spot_id: item.spotId },
+      });
+      await apiRequest('/v1/check-ins/complete', {
+        method: 'POST',
+        token: activeToken,
+        body: {
+          nonce: intent.nonce,
+          quest_id: item.questId,
+          spot_id: item.spotId,
+          lat: item.coords?.lat ?? 0,
+          lng: item.coords?.lng ?? 0,
+          accuracy_meters: item.coords?.accuracyMeters ?? 15,
+          is_mock_location: item.coords?.isMockLocation ?? false,
+          simulate_at_spot: !item.coords && __DEV__,
+          snap_base64: item.snapDataUrls[0] ?? null,
+          snap_base64_list: item.snapDataUrls,
+          caption: item.caption,
+          publish_to_pulse: item.publishToPulse,
+        },
+      });
+    })
+      .then(({ synced, remaining }) => {
+        if (!active) return;
+        setPendingOfflineCount(remaining.length);
+        if (synced > 0) {
+          void refreshFromBackend(activeToken, stateRef.current);
+          showToast({ kind: 'success', title: `Synced ${synced} offline check-in${synced === 1 ? '' : 's'}` });
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        flushingRef.current = false;
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeUserId, backendOnline, refreshFromBackend, showToast, state.demoMode, state.token]);
 
   return (
     <AppContext.Provider
@@ -621,13 +798,18 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         ...state,
         hydrating,
         backendOnline,
+        pendingOfflineCount,
         signup,
         login,
+        loginWithOAuth,
+        sendEmailOtp,
+        verifyEmailOtp,
         continueWithDemo,
         completeOnboarding,
         checkInSpot,
         toggleKudos,
         toggleBookmark,
+        refreshFeed,
         createParty,
         exportMyData,
         signOut,

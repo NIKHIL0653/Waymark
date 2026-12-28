@@ -127,3 +127,21 @@ export interface ActivityItemModel {
   points_delta: number;
   time_bucket: string;
 }
+
+export interface CommentModel {
+  id: string;
+  post_id: string;
+  author_handle: string;
+  author_name: string;
+  body: string;
+  time_bucket: string;
+}
+
+export interface NotificationModel {
+  id: string;
+  kind: 'follow' | 'comment' | 'kudos' | 'system';
+  title: string;
+  entity_id: string | null;
+  read: boolean;
+  time_bucket: string;
+}

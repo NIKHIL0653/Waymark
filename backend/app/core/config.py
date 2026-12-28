@@ -42,8 +42,39 @@ class Settings(BaseSettings):
     max_media_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)
     check_in_nonce_ttl_seconds: int = Field(default=300, ge=30, le=900)
 
+    # All-in-one GCP settings (optional in local/test mode)
+    gcp_project_id: str = ""
+    gcp_region: str = "us-central1"
+    gcs_bucket_name: str = ""
+    database_url: str = ""
+    firebase_project_id: str = ""
+
+    # Comma-separated OAuth client IDs allowed as JWT `aud` claims
+    google_oauth_client_ids: str = ""
+    apple_oauth_client_ids: str = ""
+
+    # Email OTP verification settings (Resend API for prod; dev-log fallback in dev/test)
+    email_otp_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+    email_otp_max_attempts: int = Field(default=5, ge=1, le=10)
+    email_otp_resend_cooldown_seconds: int = Field(default=45, ge=1, le=300)
+    resend_api_key: str = ""
+    email_from_address: str = "Waymark <onboarding@resend.dev>"
+    sqlite_path: str = "waymark.db"
+
+    @property
+    def google_client_id_list(self) -> list[str]:
+        return [c.strip() for c in self.google_oauth_client_ids.split(",") if c.strip()]
+
+    @property
+    def apple_client_id_list(self) -> list[str]:
+        return [c.strip() for c in self.apple_oauth_client_ids.split(",") if c.strip()]
+
     @model_validator(mode="after")
     def reject_dev_secrets_in_production(self) -> "Settings":
+        # Strip stray CR/LF introduced when piping secrets from Windows shells.
+        self.app_secret_key = self.app_secret_key.strip()
+        self.log_hash_secret = self.log_hash_secret.strip()
+        self.database_url = self.database_url.strip()
         if self.env == "production":
             if self.app_secret_key.startswith("dev-"):
                 raise ValueError("APP_SECRET_KEY must be overridden in production.")

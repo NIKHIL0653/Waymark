@@ -9,6 +9,10 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.core.errors import MediaValidationError
 
+MAX_IMAGE_PIXELS = 4096 * 4096
+ALLOWED_IMAGE_FORMATS = frozenset({"JPEG", "PNG", "WEBP"})
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+
 
 class MediaService:
     """Re-encodes uploaded snaps from raw pixels into clean WebP with zero metadata."""
@@ -27,6 +31,10 @@ class MediaService:
 
         try:
             with Image.open(io.BytesIO(raw_bytes)) as src:
+                if src.format not in ALLOWED_IMAGE_FORMATS:
+                    raise MediaValidationError("Unsupported image format. Use JPEG, PNG, or WebP.")
+                if src.width * src.height > MAX_IMAGE_PIXELS:
+                    raise MediaValidationError("Image dimensions exceed maximum allowed pixels.")
                 oriented = ImageOps.exif_transpose(src)
                 rgb = oriented.convert("RGB")
                 rgb.thumbnail((self._max_dimension, self._max_dimension))
@@ -38,7 +46,7 @@ class MediaService:
                 output = io.BytesIO()
                 clean.save(output, format="WEBP", quality=82, method=4)
                 return output.getvalue()
-        except UnidentifiedImageError as exc:
+        except (UnidentifiedImageError, Image.DecompressionBombError) as exc:
             raise MediaValidationError("Unsupported or corrupted image format.") from exc
 
     def finalize_data_url(self, image_base64: str) -> str:

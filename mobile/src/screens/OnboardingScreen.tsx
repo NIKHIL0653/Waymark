@@ -1,45 +1,97 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ArrowLeft, Check, ChevronDown, Eye, EyeOff, Lock, MapPin, ShieldCheck } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  ArrowLeft,
+  Bike,
+  Camera,
+  Check,
+  Coffee,
+  Compass,
+  Eye,
+  EyeOff,
+  Footprints,
+  Lock,
+  MapPin,
+  Mountain,
+  ShieldCheck,
+  Sunrise,
+  Waves,
+} from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
 import { AVATAR_PRESETS, MACRO_REGIONS } from '@/data/seed';
 import { apiRequest } from '@/services/api';
-import { BadgeIcon } from '@/components/BadgeIcon';
 import { StepProgressBar } from '@/components/ui/MagicUI';
 import { Button, InputField } from '@/components/ui/Primitives';
 import { theme } from '@/theme/tokens';
 import { PulseVisibility, TerrainPref } from '@/types/domain';
 
-type StepIndex = 0 | 1 | 2;
+type StepIndex = 0 | 1 | 2 | 3;
 const EASE_OUT = Easing.bezier(0.22, 1, 0.36, 1);
 
-const TERRAIN_OPTIONS: ReadonlyArray<{ key: TerrainPref; title: string; detail: string }> = [
-  { key: 'both', title: 'Both tracks', detail: 'Weekend hikes and city walks' },
-  { key: 'expedition', title: 'Mountain and trail', detail: 'Longer climbs and elevation pins' },
-  { key: 'city', title: 'City walks', detail: 'Short 20 to 60 minute loops' },
+const MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+] as const;
+
+const ACTIVITY_INTERESTS: ReadonlyArray<{
+  key: string;
+  label: string;
+  Icon: typeof Mountain;
+}> = [
+  { key: 'hike', label: 'Hike', Icon: Mountain },
+  { key: 'walk', label: 'Walk', Icon: Footprints },
+  { key: 'city_loop', label: 'City Loop', Icon: Compass },
+  { key: 'cafe_hop', label: 'Cafe Hop', Icon: Coffee },
+  { key: 'sunrise', label: 'Sunrise', Icon: Sunrise },
+  { key: 'coast', label: 'Coast', Icon: Waves },
+  { key: 'ride', label: 'Ride', Icon: Bike },
+  { key: 'photo_walk', label: 'Photo Walk', Icon: Camera },
 ];
 
 const VISIBILITY_OPTIONS: ReadonlyArray<{
   key: PulseVisibility;
   title: string;
   detail: string;
-  icon: 'eye' | 'shield' | 'lock';
+  Icon: typeof Eye;
 }> = [
-  { key: 'public_buffered', title: 'Everyone (region only)', detail: 'Exact GPS and timestamp stay hidden', icon: 'eye' },
-  { key: 'friends_only', title: 'Followers only', detail: 'Shared only with your circle', icon: 'shield' },
-  { key: 'private', title: 'Only you', detail: 'Keep activities private on your board', icon: 'lock' },
+  {
+    key: 'public_buffered',
+    title: 'Everyone (region only)',
+    detail: 'Exact GPS and timestamps stay hidden',
+    Icon: Eye,
+  },
+  {
+    key: 'friends_only',
+    title: 'Followers only',
+    detail: 'Shared only with your circle',
+    Icon: ShieldCheck,
+  },
+  {
+    key: 'private',
+    title: 'Only you',
+    detail: 'Keep activities private on your board',
+    Icon: EyeOff,
+  },
 ];
 
 export function OnboardingScreen(): React.ReactElement {
+  const insets = useSafeAreaInsets();
   const { profile, token, demoMode, backendOnline, completeOnboarding } = useApp();
   const [step, setStep] = useState<StepIndex>(0);
+
+  const initialParts = (profile?.display_name ?? '').trim().split(/\s+/);
+  const [firstName, setFirstName] = useState(initialParts[0] ?? '');
+  const [lastName, setLastName] = useState(initialParts.slice(1).join(' '));
   const [handle, setHandle] = useState(profile?.handle ?? '');
-  const [displayName, setDisplayName] = useState(profile?.display_name ?? '');
-  const [bio, setBio] = useState('');
-  const [avatarPresetId, setAvatarPresetId] = useState<string>(profile?.avatar_preset_id ?? 'pine_compass');
+
+  const [birthDay, setBirthDay] = useState(18);
+  const [birthMonth, setBirthMonth] = useState(1);
+  const [birthYear, setBirthYear] = useState(1998);
+
+  const [selectedInterests, setSelectedInterests] = useState<string[]>(['hike', 'walk', 'cafe_hop']);
   const [macroRegions, setMacroRegions] = useState<readonly string[]>(MACRO_REGIONS);
   const [macroRegion, setMacroRegion] = useState<string>(MACRO_REGIONS[0]);
-  const [terrainPref, setTerrainPref] = useState<TerrainPref>('both');
   const [visibility, setVisibility] = useState<PulseVisibility>('public_buffered');
   const [saving, setSaving] = useState(false);
   const [handleState, setHandleState] = useState<'idle' | 'checking' | 'available' | 'taken'>('idle');
@@ -47,9 +99,9 @@ export function OnboardingScreen(): React.ReactElement {
   const slideAnim = useRef(new Animated.Value(0)).current;
   const fadeAnim = useRef(new Animated.Value(1)).current;
 
+  const displayName = `${firstName.trim()} ${lastName.trim()}`.trim();
   const normalizedHandle = handle.trim().toLowerCase().replace(/^@/, '');
   const handleValid = /^[a-z0-9_]{3,20}$/.test(normalizedHandle);
-  const selectedPreset = AVATAR_PRESETS.find((p) => p.id === avatarPresetId) ?? AVATAR_PRESETS[0];
 
   useEffect(() => {
     if (!backendOnline) return;
@@ -86,18 +138,35 @@ export function OnboardingScreen(): React.ReactElement {
   }, [demoMode, handleValid, normalizedHandle, token]);
 
   const goTo = (next: StepIndex) => {
+    const dir = next > step ? 16 : -16;
     setStep(next);
     fadeAnim.setValue(0);
-    slideAnim.setValue(next > step ? 12 : -12);
+    slideAnim.setValue(dir);
     Animated.parallel([
-      Animated.timing(fadeAnim, { toValue: 1, duration: 220, easing: EASE_OUT, useNativeDriver: true }),
-      Animated.timing(slideAnim, { toValue: 0, duration: 220, easing: EASE_OUT, useNativeDriver: true }),
+      Animated.timing(fadeAnim, { toValue: 1, duration: 240, easing: EASE_OUT, useNativeDriver: true }),
+      Animated.timing(slideAnim, { toValue: 0, duration: 240, easing: EASE_OUT, useNativeDriver: true }),
     ]).start();
   };
 
+  const toggleInterest = (key: string) => {
+    setSelectedInterests((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
+    );
+  };
+
+  const deriveTerrain = (): TerrainPref => {
+    const hasExp = selectedInterests.some((k) => k === 'hike' || k === 'sunrise' || k === 'coast');
+    const hasCity = selectedInterests.some(
+      (k) => k === 'walk' || k === 'city_loop' || k === 'cafe_hop' || k === 'photo_walk',
+    );
+    if (hasExp && hasCity) return 'both';
+    if (hasExp) return 'expedition';
+    return 'city';
+  };
+
   const canAdvanceStep0 =
+    firstName.trim().length >= 1 &&
     handleValid &&
-    displayName.trim().length >= 1 &&
     handleState !== 'taken' &&
     handleState !== 'checking';
 
@@ -107,11 +176,11 @@ export function OnboardingScreen(): React.ReactElement {
     try {
       await completeOnboarding({
         handle: normalizedHandle,
-        display_name: displayName.trim(),
-        avatar_preset_id: avatarPresetId,
+        display_name: displayName || firstName.trim(),
+        avatar_preset_id: profile?.avatar_preset_id ?? AVATAR_PRESETS[0].id,
         macro_region: macroRegion,
-        terrain_pref: terrainPref,
-        bio,
+        terrain_pref: deriveTerrain(),
+        bio: '',
         pulse_visibility: visibility,
       });
     } catch {
@@ -121,11 +190,8 @@ export function OnboardingScreen(): React.ReactElement {
     }
   };
 
-  const titles = ['Create Profile', 'Terrain & Region', 'Visibility'];
-
   return (
-    <View style={styles.root}>
-      {/* Phone 3 style top bar */}
+    <View style={[styles.root, { paddingTop: Math.max(18, insets.top + 8) }]}>
       <View style={styles.topBar}>
         <Pressable
           onPress={() => (step > 0 ? goTo((step - 1) as StepIndex) : undefined)}
@@ -133,42 +199,47 @@ export function OnboardingScreen(): React.ReactElement {
           style={[styles.backBtn, step === 0 && { opacity: 0 }]}
           hitSlop={8}
         >
-          <ArrowLeft size={20} color={theme.colors.textPrimary} strokeWidth={2} />
+          <ArrowLeft size={20} color={theme.colors.textPrimary} strokeWidth={2.2} />
         </Pressable>
-        <Text style={styles.topTitle}>{titles[step]}</Text>
-        <Text style={styles.stepNum}>{step + 1}/3</Text>
+        <Text style={styles.stepPill}>{step + 1} of 4</Text>
+        <View style={{ width: 38 }} />
       </View>
 
-      <StepProgressBar progress={(step + 1) / 3} height={3} />
+      <View style={styles.progressWrap}>
+        <StepProgressBar progress={(step + 1) / 4} height={4} />
+      </View>
 
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        {/* Live compact athlete header preview */}
-        <View style={styles.previewRow}>
-          <View style={styles.avatar}>
-            <BadgeIcon name={selectedPreset.icon} size={22} color={theme.colors.accent} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.previewName}>{displayName.trim() || 'Explorer'}</Text>
-            <Text style={styles.previewMeta}>
-              @{normalizedHandle || 'handle'} · {macroRegion}
-            </Text>
-          </View>
-        </View>
-
-        <Animated.View style={{ opacity: fadeAnim, transform: [{ translateX: slideAnim }], gap: 16 }}>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        <Animated.View style={{ opacity: fadeAnim, transform: [{ translateX: slideAnim }], gap: 18 }}>
           {step === 0 ? (
             <>
-              <Text style={styles.sectionHeading}>Details</Text>
+              <View style={styles.headingBlock}>
+                <Text style={styles.title}>What's your name?</Text>
+                <Text style={styles.subtitle}>
+                  This is how your crew can find you on Waymark.
+                </Text>
+              </View>
               <InputField
-                label="Display name"
-                placeholder="Gaurav Sharma"
-                value={displayName}
-                onChangeText={setDisplayName}
+                label="First name"
+                placeholder="Sam"
+                value={firstName}
+                onChangeText={setFirstName}
                 autoCapitalize="words"
               />
               <InputField
-                label="Handle"
-                placeholder="gaurav_trails"
+                label="Last name"
+                placeholder="Lee"
+                value={lastName}
+                onChangeText={setLastName}
+                autoCapitalize="words"
+              />
+              <InputField
+                label="Username handle"
+                placeholder="sam_trails"
                 value={handle}
                 onChangeText={setHandle}
                 autoCapitalize="none"
@@ -186,30 +257,122 @@ export function OnboardingScreen(): React.ReactElement {
                       ? 'Checking availability...'
                       : handleState === 'taken'
                         ? 'Handle is taken or reserved'
-                        : 'Available'
+                        : `@${normalizedHandle} is available`
                 }
               />
-              <InputField
-                label="Private bio (optional)"
-                placeholder="Weekend ridges and city walks"
-                value={bio}
-                onChangeText={setBio}
-              />
-              <Text style={styles.sectionHeading}>Choose badge mark</Text>
-              <View style={styles.markRow}>
-                {AVATAR_PRESETS.map((preset) => {
-                  const active = preset.id === avatarPresetId;
+              <Text style={styles.microNote}>
+                Your profile shows your region only — never exact GPS.
+              </Text>
+            </>
+          ) : null}
+
+          {step === 1 ? (
+            <>
+              <View style={styles.headingBlock}>
+                <Text style={styles.title}>
+                  Welcome, {firstName.trim() || 'Explorer'}! When's your birthday?
+                </Text>
+                <Text style={styles.subtitle}>
+                  Used only for age-bracketed leaderboards and keeping younger explorers safe. Never displayed publicly.
+                </Text>
+              </View>
+
+              <View style={styles.dateCard}>
+                <Text style={styles.datePreview}>
+                  {birthDay} {MONTHS[birthMonth]} {birthYear}
+                </Text>
+                <View style={styles.pickerCols}>
+                  <View style={styles.pickerCol}>
+                    <Text style={styles.colLabel}>DAY</Text>
+                    <Pressable
+                      onPress={() => setBirthDay((d) => (d >= 28 ? 1 : d + 1))}
+                      style={styles.stepperBtn}
+                    >
+                      <Text style={styles.stepperSymbol}>+</Text>
+                    </Pressable>
+                    <Text style={styles.pickerVal}>{String(birthDay).padStart(2, '0')}</Text>
+                    <Pressable
+                      onPress={() => setBirthDay((d) => (d <= 1 ? 28 : d - 1))}
+                      style={styles.stepperBtn}
+                    >
+                      <Text style={styles.stepperSymbol}>−</Text>
+                    </Pressable>
+                  </View>
+
+                  <View style={[styles.pickerCol, { flex: 1.4 }]}>
+                    <Text style={styles.colLabel}>MONTH</Text>
+                    <Pressable
+                      onPress={() => setBirthMonth((m) => (m + 1) % 12)}
+                      style={styles.stepperBtn}
+                    >
+                      <Text style={styles.stepperSymbol}>+</Text>
+                    </Pressable>
+                    <Text style={styles.pickerVal}>{MONTHS[birthMonth].slice(0, 3)}</Text>
+                    <Pressable
+                      onPress={() => setBirthMonth((m) => (m + 11) % 12)}
+                      style={styles.stepperBtn}
+                    >
+                      <Text style={styles.stepperSymbol}>−</Text>
+                    </Pressable>
+                  </View>
+
+                  <View style={styles.pickerCol}>
+                    <Text style={styles.colLabel}>YEAR</Text>
+                    <Pressable
+                      onPress={() => setBirthYear((y) => Math.min(2013, y + 1))}
+                      style={styles.stepperBtn}
+                    >
+                      <Text style={styles.stepperSymbol}>+</Text>
+                    </Pressable>
+                    <Text style={styles.pickerVal}>{birthYear}</Text>
+                    <Pressable
+                      onPress={() => setBirthYear((y) => Math.max(1940, y - 1))}
+                      style={styles.stepperBtn}
+                    >
+                      <Text style={styles.stepperSymbol}>−</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              </View>
+            </>
+          ) : null}
+
+          {step === 2 ? (
+            <>
+              <View style={styles.headingBlock}>
+                <Text style={styles.title}>What types of exploration do you like?</Text>
+                <Text style={styles.subtitle}>
+                  Pick a few so we can tailor your first quests and loops.
+                </Text>
+              </View>
+              <View style={styles.interestGrid}>
+                {ACTIVITY_INTERESTS.map(({ key, label, Icon }) => {
+                  const active = selectedInterests.includes(key);
                   return (
                     <Pressable
-                      key={preset.id}
-                      onPress={() => setAvatarPresetId(preset.id)}
-                      style={[styles.markBox, active && styles.markBoxActive]}
+                      key={key}
+                      onPress={() => toggleInterest(key)}
+                      style={({ pressed }) => [
+                        styles.interestTile,
+                        active && styles.interestTileActive,
+                        pressed && { opacity: 0.85 },
+                      ]}
                     >
-                      <BadgeIcon
-                        name={preset.icon}
-                        size={20}
-                        color={active ? theme.colors.accent : theme.colors.textSecondary}
-                      />
+                      <View style={styles.interestTop}>
+                        <Icon
+                          size={22}
+                          color={active ? theme.colors.accent : theme.colors.textSecondary}
+                          strokeWidth={2}
+                        />
+                        {active ? (
+                          <View style={styles.checkDot}>
+                            <Check size={11} color={theme.colors.textOnAccent} strokeWidth={3} />
+                          </View>
+                        ) : null}
+                      </View>
+                      <Text style={[styles.interestLabel, active && { color: theme.colors.accent }]}>
+                        {label}
+                      </Text>
                     </Pressable>
                   );
                 })}
@@ -217,34 +380,17 @@ export function OnboardingScreen(): React.ReactElement {
             </>
           ) : null}
 
-          {step === 1 ? (
+          {step === 3 ? (
             <>
-              <Text style={styles.sectionHeading}>Activity Focus</Text>
-              <View style={styles.fieldGroup}>
-                {TERRAIN_OPTIONS.map((opt) => {
-                  const active = terrainPref === opt.key;
-                  return (
-                    <Pressable
-                      key={opt.key}
-                      onPress={() => setTerrainPref(opt.key)}
-                      style={[styles.selectRow, active && styles.selectRowActive]}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.selectTitle}>{opt.title}</Text>
-                        <Text style={styles.selectDetail}>{opt.detail}</Text>
-                      </View>
-                      {active ? (
-                        <Check size={18} color={theme.colors.accent} strokeWidth={2.5} />
-                      ) : (
-                        <ChevronDown size={16} color={theme.colors.textMuted} />
-                      )}
-                    </Pressable>
-                  );
-                })}
+              <View style={styles.headingBlock}>
+                <Text style={styles.title}>Region & privacy</Text>
+                <Text style={styles.subtitle}>
+                  Choose your home area and who can see your activity cards.
+                </Text>
               </View>
 
-              <Text style={styles.sectionHeading}>Home Region</Text>
-              <View style={styles.fieldGroup}>
+              <Text style={styles.sectionLabel}>HOME REGION</Text>
+              <View style={styles.listGroup}>
                 {macroRegions.map((region) => {
                   const active = macroRegion === region;
                   return (
@@ -256,7 +402,7 @@ export function OnboardingScreen(): React.ReactElement {
                       <MapPin
                         size={16}
                         color={active ? theme.colors.accent : theme.colors.textMuted}
-                        strokeWidth={1.75}
+                        strokeWidth={2}
                       />
                       <Text style={[styles.selectTitle, { flex: 1 }]}>{region}</Text>
                       {active ? <Check size={18} color={theme.colors.accent} strokeWidth={2.5} /> : null}
@@ -264,31 +410,25 @@ export function OnboardingScreen(): React.ReactElement {
                   );
                 })}
               </View>
-            </>
-          ) : null}
 
-          {step === 2 ? (
-            <>
-              <Text style={styles.sectionHeading}>Who can see</Text>
-              <View style={styles.fieldGroup}>
-                {VISIBILITY_OPTIONS.map((opt) => {
-                  const active = visibility === opt.key;
+              <Text style={styles.sectionLabel}>VISIBILITY</Text>
+              <View style={styles.listGroup}>
+                {VISIBILITY_OPTIONS.map(({ key, title, detail, Icon }) => {
+                  const active = visibility === key;
                   return (
                     <Pressable
-                      key={opt.key}
-                      onPress={() => setVisibility(opt.key)}
+                      key={key}
+                      onPress={() => setVisibility(key)}
                       style={[styles.selectRow, active && styles.selectRowActive]}
                     >
-                      {opt.icon === 'eye' ? (
-                        <Eye size={18} color={active ? theme.colors.accent : theme.colors.textMuted} strokeWidth={1.75} />
-                      ) : opt.icon === 'shield' ? (
-                        <ShieldCheck size={18} color={active ? theme.colors.accent : theme.colors.textMuted} strokeWidth={1.75} />
-                      ) : (
-                        <EyeOff size={18} color={active ? theme.colors.accent : theme.colors.textMuted} strokeWidth={1.75} />
-                      )}
+                      <Icon
+                        size={18}
+                        color={active ? theme.colors.accent : theme.colors.textMuted}
+                        strokeWidth={2}
+                      />
                       <View style={{ flex: 1 }}>
-                        <Text style={styles.selectTitle}>{opt.title}</Text>
-                        <Text style={styles.selectDetail}>{opt.detail}</Text>
+                        <Text style={styles.selectTitle}>{title}</Text>
+                        <Text style={styles.selectDetail}>{detail}</Text>
                       </View>
                       {active ? <Check size={18} color={theme.colors.accent} strokeWidth={2.5} /> : null}
                     </Pressable>
@@ -297,9 +437,9 @@ export function OnboardingScreen(): React.ReactElement {
               </View>
 
               <View style={styles.noteBox}>
-                <Lock size={16} color={theme.colors.textSecondary} strokeWidth={1.75} />
+                <Lock size={15} color={theme.colors.cyan} strokeWidth={2} />
                 <Text style={styles.noteText}>
-                  Exact GPS coordinates and timestamps are always stripped from public views and feeds.
+                  Exact GPS coordinates and timestamps are always stripped from public feeds and profiles.
                 </Text>
               </View>
             </>
@@ -307,17 +447,20 @@ export function OnboardingScreen(): React.ReactElement {
         </Animated.View>
       </ScrollView>
 
-      <View style={styles.footer}>
-        {step < 2 ? (
+      <View style={[styles.footer, { paddingBottom: Math.max(20, insets.bottom + 12) }]}>
+        {step < 3 ? (
           <Button
             label="Continue"
             variant="accent"
             onPress={() => goTo((step + 1) as StepIndex)}
-            disabled={step === 0 && !canAdvanceStep0}
+            disabled={
+              (step === 0 && !canAdvanceStep0) ||
+              (step === 2 && selectedInterests.length === 0)
+            }
           />
         ) : (
           <Button
-            label="Save Profile"
+            label="Launch Waymark"
             variant="accent"
             onPress={() => void submit()}
             loading={saving}
@@ -330,83 +473,214 @@ export function OnboardingScreen(): React.ReactElement {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: theme.colors.surface },
+  root: {
+    flex: 1,
+    backgroundColor: theme.colors.canvas,
+  },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: 48,
+    paddingHorizontal: 18,
     paddingBottom: 12,
   },
-  backBtn: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
-  topTitle: { color: theme.colors.textPrimary, fontSize: 17, fontWeight: '700' },
-  stepNum: { color: theme.colors.textMuted, fontSize: 13, fontWeight: '600', width: 32, textAlign: 'right' },
-  scroll: { padding: 20, gap: 16 },
-  previewRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    padding: 12,
-    borderRadius: theme.radius.sm,
-    backgroundColor: theme.colors.surfaceMuted,
+  backBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: theme.colors.surface,
     borderWidth: 1,
     borderColor: theme.colors.glassBorder,
-  },
-  avatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: theme.colors.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  previewName: { color: theme.colors.textPrimary, fontSize: 15, fontWeight: '700' },
-  previewMeta: { color: theme.colors.textMuted, fontSize: 12, marginTop: 1 },
-  sectionHeading: { color: theme.colors.textPrimary, fontSize: 16, fontWeight: '700', marginTop: 4 },
-  markRow: { flexDirection: 'row', gap: 8 },
-  markBox: {
-    flex: 1,
-    height: 46,
-    borderRadius: theme.radius.sm,
-    borderWidth: 1,
-    borderColor: '#D4D4D8',
+  stepPill: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textSecondary,
+    fontSize: 13,
+    fontWeight: '400',
+  },
+  progressWrap: {
+    paddingHorizontal: 22,
+    marginBottom: 8,
+  },
+  scroll: {
+    paddingHorizontal: 22,
+    paddingTop: 14,
+    paddingBottom: 32,
+  },
+  headingBlock: {
+    gap: 8,
+    marginBottom: 4,
+  },
+  title: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textPrimary,
+    fontSize: 26,
+    fontWeight: '500',
+    letterSpacing: -0.5,
+    lineHeight: 32,
+  },
+  subtitle: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textSecondary,
+    fontSize: 16,
+    fontWeight: '400',
+    lineHeight: 24,
+  },
+  microNote: {
+    color: theme.colors.textMuted,
+    fontSize: 12,
+  },
+  dateCard: {
     backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.xl,
+    borderWidth: 1,
+    borderColor: theme.colors.glassBorder,
+    padding: 20,
+    gap: 20,
+    ...theme.shadow.card,
+  },
+  datePreview: {
+    fontFamily: theme.font.family,
+    color: theme.colors.accent,
+    fontSize: 22,
+    fontWeight: '500',
+    textAlign: 'center',
+    fontVariant: ['tabular-nums'],
+  },
+  pickerCols: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  pickerCol: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 10,
+  },
+  colLabel: {
+    color: theme.colors.textMuted,
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+  },
+  stepperBtn: {
+    width: '100%',
+    height: 40,
+    borderRadius: theme.radius.sm,
+    backgroundColor: theme.colors.surfaceRaised,
+    borderWidth: 1,
+    borderColor: theme.colors.glassBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  markBoxActive: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },
-  fieldGroup: { gap: 10 },
+  stepperSymbol: {
+    color: theme.colors.textPrimary,
+    fontSize: 20,
+    fontWeight: '700',
+  },
+  pickerVal: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textPrimary,
+    fontSize: 18,
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
+  },
+  interestGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  interestTile: {
+    flexBasis: '47%',
+    flexGrow: 1,
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.lg,
+    borderWidth: 1,
+    borderColor: theme.colors.glassBorderSubtle,
+    padding: 16,
+    gap: 14,
+  },
+  interestTileActive: {
+    borderColor: theme.colors.accent,
+    backgroundColor: theme.colors.accentSoft,
+  },
+  interestTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  checkDot: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: theme.colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  interestLabel: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textPrimary,
+    fontSize: 15,
+    fontWeight: '400',
+  },
+  sectionLabel: {
+    color: theme.colors.textMuted,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+    marginTop: 4,
+  },
+  listGroup: {
+    gap: 8,
+  },
   selectRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     paddingHorizontal: 14,
     paddingVertical: 14,
-    borderRadius: theme.radius.sm,
+    borderRadius: theme.radius.md,
     borderWidth: 1,
-    borderColor: '#D4D4D8',
+    borderColor: theme.colors.glassBorderSubtle,
     backgroundColor: theme.colors.surface,
   },
-  selectRowActive: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },
-  selectTitle: { color: theme.colors.textPrimary, fontSize: 14, fontWeight: '600' },
-  selectDetail: { color: theme.colors.textMuted, fontSize: 12, marginTop: 1 },
+  selectRowActive: {
+    borderColor: theme.colors.accent,
+    backgroundColor: theme.colors.accentSoft,
+  },
+  selectTitle: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textPrimary,
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  selectDetail: {
+    color: theme.colors.textMuted,
+    fontSize: 12,
+    marginTop: 1,
+  },
   noteBox: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: 10,
     padding: 14,
-    borderRadius: theme.radius.sm,
-    backgroundColor: theme.colors.surfaceMuted,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.cyanSoft,
     borderWidth: 1,
-    borderColor: theme.colors.glassBorder,
+    borderColor: 'rgba(52, 217, 247, 0.25)',
   },
-  noteText: { flex: 1, color: theme.colors.textSecondary, fontSize: 13, lineHeight: 19 },
+  noteText: {
+    flex: 1,
+    color: theme.colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 18,
+  },
   footer: {
-    paddingHorizontal: 20,
+    paddingHorizontal: 22,
     paddingTop: 12,
-    paddingBottom: 28,
     borderTopWidth: 1,
-    borderTopColor: theme.colors.glassBorder,
-    backgroundColor: theme.colors.surface,
+    borderTopColor: theme.colors.glassBorderSubtle,
+    backgroundColor: theme.colors.canvas,
   },
 });

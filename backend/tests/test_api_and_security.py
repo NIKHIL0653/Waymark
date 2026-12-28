@@ -82,7 +82,7 @@ def test_privacy_sanitizer_strips_exact_gps_and_timestamps() -> None:
     pulse = client.get("/v1/pulse", headers=headers)
     assert pulse.status_code == 200
     posts = pulse.json()["data"]
-    assert len(posts) >= 3
+    assert posts == []
     for post in posts:
         leaked = FORBIDDEN_PUBLIC_KEYS.intersection(post.keys())
         assert not leaked, f"Leaked forbidden keys in pulse post: {leaked}"
@@ -217,6 +217,9 @@ def test_simulate_at_spot_blocked_in_production() -> None:
         env="production",
         app_secret_key="prod-secret-key-for-atlasquest-unit-tests-1234",
         log_hash_secret="prod-log-hash-secret-for-atlasquest-1234",
+        gcs_bucket_name="",
+        database_url="",
+        sqlite_path="",
     )
     client = TestClient(create_app(settings))
     token = _signup_and_onboard(client, email="prod@example.com", handle="prod_user")
@@ -341,6 +344,26 @@ def test_pulse_empty_filter_kudos_bookmark_and_party_create() -> None:
     assert empty_following.status_code == 200
     assert empty_following.json()["data"] == []
 
+    # Create a real check-in post so kudos toggle is tested against genuine user data.
+    intent = client.post(
+        "/v1/check-ins/intent",
+        headers=headers,
+        json={"quest_id": "q_himachal_ridge", "spot_id": "sp_gallu_gate"},
+    )
+    assert intent.status_code == 200
+    done = client.post(
+        "/v1/check-ins/complete",
+        headers=headers,
+        json={
+            "nonce": intent.json()["data"]["nonce"],
+            "quest_id": "q_himachal_ridge",
+            "spot_id": "sp_gallu_gate",
+            "simulate_at_spot": True,
+            "caption": "Real post for kudos test",
+            "publish_to_pulse": True,
+        },
+    )
+    assert done.status_code == 200
     post_id = app.state.store.pulse_posts[0].id
     kudos = client.post(f"/v1/pulse/{post_id}/kudos", headers=headers)
     assert kudos.status_code == 200

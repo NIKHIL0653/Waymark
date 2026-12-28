@@ -1,7 +1,6 @@
 import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import { CheckCircle2, CloudOff, Info, ShieldAlert } from 'lucide-react-native';
-import { GlassSurface } from '@/components/ui/GlassSurface';
 import { theme } from '@/theme/tokens';
 
 export type ToastKind = 'success' | 'error' | 'warning' | 'info';
@@ -72,7 +71,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }): Reac
           style={[styles.host, { opacity, transform: [{ translateY }] }]}
         >
           <Pressable onPress={dismiss}>
-            <GlassSurface variant="chrome" style={styles.pill}>
+            <View style={styles.pill}>
               <View style={styles.iconWrap}>
                 {toast.kind === 'success' ? (
                   <CheckCircle2 size={18} color={iconColor} strokeWidth={1.75} />
@@ -90,7 +89,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }): Reac
                   <Text style={styles.description}>{toast.description}</Text>
                 ) : null}
               </View>
-            </GlassSurface>
+            </View>
           </Pressable>
         </Animated.View>
       ) : null}
@@ -103,7 +102,9 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 16,
     right: 16,
-    bottom: 84,
+    bottom: 98,
+    alignSelf: 'center',
+    maxWidth: 428,
     zIndex: 999,
   },
   pill: {
@@ -112,10 +113,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
     borderRadius: theme.radius.md,
+    backgroundColor: '#111111',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
     gap: 12,
+    ...theme.shadow.float,
   },
   iconWrap: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
   copy: { flex: 1 },
-  title: { color: theme.colors.textPrimary, fontSize: 14, fontWeight: '600' },
-  description: { color: theme.colors.textSecondary, fontSize: 12, marginTop: 2 },
+  title: { fontFamily: theme.font.family, color: theme.colors.textPrimary, fontSize: 13, fontWeight: '500' },
+  description: { fontFamily: theme.font.family, color: theme.colors.textSecondary, fontSize: 12, marginTop: 2 },
 });

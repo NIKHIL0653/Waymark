@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
-from app.domain.models import PulseVisibility, TerrainPref
+from app.domain.models import AccessType, PulseVisibility, TerrainPref
+
+MAX_BASE64_IMAGE_CHARS = 3_000_000
+Base64ImageStr = Annotated[str, Field(max_length=MAX_BASE64_IMAGE_CHARS)]
 
 
 class ApiEnvelope(BaseModel):
@@ -27,6 +30,48 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class OAuthLoginRequest(BaseModel):
+    provider: Literal["google", "apple"]
+    id_token: str = Field(min_length=20, max_length=4096)
+    display_name: str | None = Field(default=None, max_length=40)
+
+
+class EmailOtpSendRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=120)
+    purpose: Literal["verify_email", "login", "reset_password"] = "verify_email"
+
+
+class EmailOtpVerifyRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=120)
+    code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+    purpose: Literal["verify_email", "login", "reset_password"] = "verify_email"
+
+
+class PasswordResetRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=120)
+    code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str = Field(min_length=16, max_length=256)
+
+
+class CommentCreateRequest(BaseModel):
+    body: str = Field(min_length=1, max_length=400)
+
+
+class ReportCreateRequest(BaseModel):
+    target_kind: Literal["post", "comment", "user"]
+    target_id: str = Field(min_length=1, max_length=128)
+    reason: str = Field(min_length=2, max_length=40)
+    details: str = Field(default="", max_length=300)
+
+
+class JoinPartyRequest(BaseModel):
+    invite_code: str = Field(min_length=3, max_length=40)
+
+
 class OnboardingRequest(BaseModel):
     handle: str = Field(min_length=3, max_length=24)
     display_name: str = Field(min_length=1, max_length=40)
@@ -35,7 +80,7 @@ class OnboardingRequest(BaseModel):
     terrain_pref: TerrainPref = "both"
     bio: str = Field(default="", max_length=160)
     pulse_visibility: PulseVisibility = "public_buffered"
-    avatar_base64: str | None = None
+    avatar_base64: str | None = Field(default=None, max_length=MAX_BASE64_IMAGE_CHARS)
 
 
 class CheckInIntentRequest(BaseModel):
@@ -52,8 +97,8 @@ class CompleteCheckInRequest(BaseModel):
     accuracy_meters: float = Field(default=12.0, ge=0.0, le=500.0)
     is_mock_location: bool = False
     simulate_at_spot: bool = False
-    snap_base64: str | None = None
-    snap_base64_list: list[str] = Field(default_factory=list, max_length=3)
+    snap_base64: str | None = Field(default=None, max_length=MAX_BASE64_IMAGE_CHARS)
+    snap_base64_list: list[Base64ImageStr] = Field(default_factory=list, max_length=3)
     caption: str = Field(default="", max_length=200)
     publish_to_pulse: bool = True
 
@@ -62,3 +107,19 @@ class CreatePartyRequest(BaseModel):
     title: str = Field(min_length=2, max_length=50)
     quest_id: str = Field(min_length=1)
     mode: Literal["async_relay", "together"] = "async_relay"
+
+
+class MysteryNoteRequest(BaseModel):
+    body: str = Field(min_length=1, max_length=140)
+
+
+class SpotNominationRequest(BaseModel):
+    name: str = Field(min_length=3, max_length=60)
+    region: str = Field(min_length=2, max_length=60)
+    access_type: AccessType = "Public Outdoor"
+    recommended_hours: str = Field(default="Daylight Only", max_length=40)
+    rationale: str = Field(default="", max_length=240)
+
+
+class RelicStampRequest(BaseModel):
+    note: str = Field(min_length=2, max_length=120)

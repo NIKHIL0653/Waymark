@@ -12,11 +12,21 @@ from app.domain.models import (
     Badge,
     CheckInNonce,
     CheckInRecord,
+    CommentRecord,
+    EmailOtpRecord,
     GallerySnap,
+    LeagueMember,
+    MysteryState,
+    NotificationRecord,
     PartyQuest,
     PulsePost,
     Quest,
+    RefreshTokenRecord,
+    RelicStamp,
+    ReportRecord,
     Spot,
+    SpotNomination,
+    TravelingRelic,
     UserBadge,
     UserProfile,
 )
@@ -277,7 +287,7 @@ def _build_seed_quests() -> dict[str, Quest]:
 
 class InMemoryStore:
     """Thread-safe repository storing users, quests, check-ins, snaps, and social feed."""
-    # shortcut: in-memory state resets on restart and is single-process; swap to Supabase Postgres/PostGIS + Alembic before public launch.
+    # shortcut: in-memory state resets on restart and is single-process; swap to Cloud SQL Postgres/PostGIS adapter (app/infra/postgres.py) before external users.
 
     def __init__(self) -> None:
         self.lock = threading.RLock()
@@ -287,6 +297,13 @@ class InMemoryStore:
         self.badges: dict[str, Badge] = _build_seed_badges()
         self.quests: dict[str, Quest] = _build_seed_quests()
         self.nonces: dict[str, CheckInNonce] = {}
+        self.email_otps: dict[str, EmailOtpRecord] = {}
+        self.refresh_tokens: dict[str, RefreshTokenRecord] = {}
+        self.follows_by_user: dict[str, set[str]] = {}
+        self.blocks_by_user: dict[str, set[str]] = {}
+        self.comments_by_post: dict[str, list[CommentRecord]] = {}
+        self.notifications_by_user: dict[str, list[NotificationRecord]] = {}
+        self.reports: list[ReportRecord] = []
         self.check_ins: list[CheckInRecord] = []
         self.user_badges: list[UserBadge] = []
         self.gallery_snaps: list[GallerySnap] = []
@@ -294,95 +311,11 @@ class InMemoryStore:
         self.audit_logs: list[AuditLogEntry] = []
         self.kudos_by_user: dict[str, set[str]] = {}
         self.bookmarks_by_user: dict[str, set[str]] = {}
+        self.mystery_by_user: dict[str, MysteryState] = {}
+        self.nominations: list[SpotNomination] = []
+        self.relics: list[TravelingRelic] = []
+        self.league_seed: list[LeagueMember] = []
 
-        now = _utcnow()
-        self.pulse_posts: list[PulsePost] = [
-            PulsePost(
-                id="pp_maya_triund",
-                user_id="seed_maya",
-                author_handle="maya_trails",
-                author_name="Maya K.",
-                author_avatar_preset="amber_summit",
-                quest_id="q_himachal_ridge",
-                quest_title="Ridge Runners of Himachal",
-                spot_name="Triund Summit Overlook",
-                region="Himachal Pradesh, IN",
-                badge_icon="mountain",
-                badge_name="Triund Ridge",
-                points_awarded=350,
-                elevation_label="2,850m",
-                quest_progress="3 / 3 cleared",
-                caption="Cleared the clouds just before golden hour. Steep final ridge — worth every switchback.",
-                image_url=None,
-                feed_scope="global",
-                kudos_count=148,
-                created_at=now - timedelta(hours=2),
-            ),
-            PulsePost(
-                id="pp_leo_lisbon",
-                user_id="seed_leo",
-                author_handle="leo_roams",
-                author_name="Leo T.",
-                author_avatar_preset="midnight_lantern",
-                quest_id="q_lisbon_golden",
-                quest_title="City Golden Hour Circuit",
-                spot_name="Miradouro Sunset Terrace",
-                region="Lisbon, PT",
-                badge_icon="sunset",
-                badge_name="Golden Overlook",
-                points_awarded=75,
-                elevation_label="92m",
-                quest_progress="2 / 2 cleared",
-                caption="Quick after-work city micro-quest with two friends. Coffee + sunset lock!",
-                image_url=None,
-                feed_scope="following",
-                kudos_count=64,
-                created_at=now - timedelta(hours=5),
-            ),
-            PulsePost(
-                id="pp_arjun_solstice",
-                user_id="seed_arjun",
-                author_handle="arjun_peaks",
-                author_name="Arjun R.",
-                author_avatar_preset="pine_compass",
-                quest_id="q_solstice_drop",
-                quest_title="Solstice Sunrise Drop",
-                spot_name="Any Verified Sunrise Overlook",
-                region="Bengaluru, IN",
-                badge_icon="sun",
-                badge_name="Solstice Dawn",
-                points_awarded=120,
-                elevation_label="920m",
-                quest_progress="1 / 1 cleared",
-                caption="6:05 AM park walk before the city woke up. Vaulted the seasonal pin!",
-                image_url=None,
-                feed_scope="near_you",
-                kudos_count=39,
-                created_at=now - timedelta(days=1),
-            ),
-        ]
+        self.pulse_posts: list[PulsePost] = []
 
-        self.party_quests: list[PartyQuest] = [
-            PartyQuest(
-                id="pty_weekend_ridge",
-                title="Weekend Ridge Squad",
-                quest_id="q_himachal_ridge",
-                region="Himachal Pradesh, IN",
-                mode="async_relay",
-                members=["maya_trails", "leo_roams", "arjun_peaks"],
-                cleared_spots=2,
-                total_spots=3,
-                invite_code="WAYMARK-RIDGE-42",
-            ),
-            PartyQuest(
-                id="pty_coffee_hop",
-                title="Sunday Espresso Crew",
-                quest_id="q_lisbon_golden",
-                region="Lisbon, PT",
-                mode="together",
-                members=["leo_roams", "sara_maps"],
-                cleared_spots=1,
-                total_spots=2,
-                invite_code="WAYMARK-CAFE-09",
-            ),
-        ]
+        self.party_quests: list[PartyQuest] = []

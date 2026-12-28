@@ -17,6 +17,59 @@ class AuthAccount(BaseModel):
     user_id: str
     email: str
     password_hash: str
+    email_verified: bool = False
+    created_at: datetime
+
+
+class EmailOtpRecord(BaseModel):
+    email: str
+    code_hash: str
+    purpose: Literal["verify_email", "login", "reset_password"]
+    expires_at: datetime
+    attempts: int = 0
+    consumed: bool = False
+    last_sent_at: datetime
+
+
+class RefreshTokenRecord(BaseModel):
+    token_hash: str
+    user_id: str
+    device_label: str = "app"
+    expires_at: datetime
+    revoked_at: datetime | None = None
+    created_at: datetime
+
+
+class CommentRecord(BaseModel):
+    id: str
+    post_id: str
+    user_id: str
+    author_handle: str
+    author_name: str
+    body: str
+    created_at: datetime
+    deleted_at: datetime | None = None
+
+
+class NotificationRecord(BaseModel):
+    id: str
+    recipient_id: str
+    actor_id: str | None = None
+    kind: Literal["kudos", "comment", "follow", "badge", "squad_invite"]
+    entity_id: str | None = None
+    title: str
+    read_at: datetime | None = None
+    created_at: datetime
+
+
+class ReportRecord(BaseModel):
+    id: str
+    reporter_id: str
+    target_kind: Literal["post", "comment", "user"]
+    target_id: str
+    reason: str
+    details: str = ""
+    status: Literal["open", "reviewed", "actioned", "dismissed"] = "open"
     created_at: datetime
 
 
@@ -29,6 +82,8 @@ class UserProfile(BaseModel):
     bio: str = ""
     macro_region: str = "Global / Traveling"
     terrain_pref: TerrainPref = "both"
+    birth_year: int | None = None
+    activity_interests: list[str] = Field(default_factory=list)
     pulse_visibility: PulseVisibility = "public_buffered"
     show_exact_gps: Literal[False] = False
     total_points: int = 0
@@ -178,3 +233,63 @@ class AuditLogEntry(BaseModel):
     action: str
     request_id: str
     created_at: datetime
+
+
+class MysteryNote(BaseModel):
+    id: str
+    from_label: str
+    body: str
+    sent_at_bucket: str
+
+
+class MysteryState(BaseModel):
+    pair_id: str
+    stage: int = Field(default=1, ge=0, le=5)
+    reveal_percent: int = Field(default=20, ge=0, le=100)
+    buddy_alias: str = "Shadow Explorer"
+    macro_region: str = "Kyoto, JP"
+    timezone_band: str = "UTC+9"
+    terrain_vibe: str = "Dawn ridges & quiet temples"
+    whisper: str = "Your buddy just cleared a mini quest in their region."
+    note_tokens: int = Field(default=1, ge=0)
+    voice_tokens: int = Field(default=0, ge=0)
+    notes: list[MysteryNote] = Field(default_factory=list)
+    mutual_revealed: bool = False
+
+
+class SpotNomination(BaseModel):
+    id: str
+    user_id: str
+    name: str
+    region: str
+    access_type: AccessType
+    recommended_hours: str
+    rationale: str
+    status: Literal["pending_review", "rejected_safety", "approved"]
+    safety_reason: str = ""
+    submitted_at_bucket: str
+
+
+class RelicStamp(BaseModel):
+    explorer_handle: str
+    macro_region: str
+    note: str
+    stamped_at_bucket: str
+
+
+class TravelingRelic(BaseModel):
+    id: str
+    name: str
+    origin_region: str
+    description: str
+    icon: str
+    current_region: str
+    stamps: list[RelicStamp] = Field(default_factory=list)
+
+
+class LeagueMember(BaseModel):
+    handle: str
+    display_name: str
+    region: str
+    points: int
+    is_me: bool = False

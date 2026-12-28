@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, TextStyle, View } from 'react-native';
-import Svg, { Path, Polygon, Rect } from 'react-native-svg';
+import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { theme } from '@/theme/tokens';
 
 const EASE_OUT = Easing.bezier(0.22, 1, 0.36, 1);
@@ -64,75 +64,66 @@ export function StepProgressBar({
 }
 
 /**
- * Strava-inspired light vector map card with park/water shapes and a bold orange route loop.
+ * Minimal monochrome elevation/trail profile card (honest schematic, zero fake lake blobs).
+ * Scales cleanly with `meet` so endpoints never clip on any viewport width.
  */
 export function RouteSketch({
   seed = 'a',
-  height = 176,
+  height = 148,
 }: {
   seed?: string;
   width?: number;
   height?: number;
 }): React.ReactElement {
-  const variant = seed.charCodeAt(seed.length - 1) % 3;
-  const routePath =
-    variant === 0
-      ? 'M68 42 C100 22, 198 16, 232 42 C258 62, 250 116, 212 132 C170 150, 96 144, 68 112 C48 90, 44 58, 68 42 Z'
-      : variant === 1
-        ? 'M52 126 C72 62, 128 24, 184 36 C228 46, 258 84, 240 120 C222 152, 124 148, 52 126 Z'
-        : 'M42 128 L88 94 L124 106 L168 58 L212 66 L258 34';
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+  }
+  const variant = Math.abs(hash) % 3;
 
-  const isClosed = variant !== 2;
+  const linePath =
+    variant === 0
+      ? 'M28 106 L74 88 L118 94 L162 62 L212 52 L272 34'
+      : variant === 1
+        ? 'M28 102 L68 78 L112 86 L158 58 L206 72 L272 44'
+        : 'M28 96 L82 64 L132 76 L184 42 L228 56 L272 36';
+
+  const areaPath = `${linePath} L272 126 L28 126 Z`;
+  const endY = variant === 0 ? 34 : variant === 1 ? 44 : 36;
+  const startY = variant === 0 ? 106 : variant === 1 ? 102 : 96;
 
   return (
-    <Svg width="100%" height={height} viewBox="0 0 300 160" preserveAspectRatio="xMidYMid slice">
-      {/* Base land */}
-      <Rect x={0} y={0} width={300} height={160} fill={theme.colors.mapLand} />
-      {/* Subtle park green zones */}
-      <Polygon points="0,0 130,0 110,70 0,90" fill={theme.colors.mapPark} opacity={0.65} />
-      <Polygon points="195,95 300,75 300,160 175,160" fill={theme.colors.mapPark} opacity={0.75} />
-      {/* Crisp road grid */}
-      <Path
-        d="M0 36 L300 14 M0 128 L300 142 M48 0 L76 160 M238 0 L214 160 M138 0 L152 160"
-        stroke={theme.colors.mapRoad}
-        strokeWidth={6}
-      />
-      <Path
-        d="M0 82 L300 68"
-        stroke={theme.colors.mapRoad}
-        strokeWidth={4}
-      />
-      {/* Central lake / pond water polygon */}
-      {isClosed ? (
+    <View style={{ backgroundColor: theme.colors.mapLand, height, justifyContent: 'center' }}>
+      <Svg width="100%" height={height} viewBox="0 0 300 140" preserveAspectRatio="xMidYMid meet">
+        <Rect x={0} y={0} width={300} height={140} fill={theme.colors.mapLand} />
+
+        {/* Subtle horizontal elevation gridlines */}
         <Path
-          d={routePath}
-          fill={theme.colors.mapWater}
-          stroke={theme.colors.mapPark}
-          strokeWidth={10}
+          d="M20 34 H280 M20 64 H280 M20 94 H280 M20 124 H280"
+          stroke={theme.colors.mapGrid}
+          strokeWidth={1}
+          strokeDasharray="3,4"
+        />
+
+        {/* Subtle filled area under trail elevation profile */}
+        <Path d={areaPath} fill="#FFFFFF" opacity={0.04} />
+
+        {/* Crisp monochrome trail line */}
+        <Path
+          d={linePath}
+          fill="none"
+          stroke="#EDEDED"
+          strokeWidth={1.8}
+          strokeLinecap="round"
           strokeLinejoin="round"
         />
-      ) : null}
-      {/* Vivid Strava-style orange route polyline */}
-      <Path
-        d={routePath}
-        fill="none"
-        stroke={theme.colors.accent}
-        strokeWidth={4.5}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      {/* Subtle double-lap hand-drawn feel */}
-      <Path
-        d={routePath}
-        fill="none"
-        stroke="#EA580C"
-        strokeWidth={1.6}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        transform="translate(2, 1.5)"
-        opacity={0.7}
-      />
-    </Svg>
+
+        {/* Start & destination dots */}
+        <Circle cx={28} cy={startY} r={4} fill="#0A0A0A" stroke="#888888" strokeWidth={1.5} />
+        <Circle cx={272} cy={endY} r={7} fill="#FFFFFF" opacity={0.14} />
+        <Circle cx={272} cy={endY} r={3.5} fill="#FFFFFF" />
+      </Svg>
+    </View>
   );
 }
 
@@ -140,7 +131,7 @@ const styles = StyleSheet.create({
   progressTrack: {
     width: '100%',
     borderRadius: 4,
-    backgroundColor: theme.colors.deep,
+    backgroundColor: theme.colors.surfaceRaised,
     overflow: 'hidden',
   },
   progressFill: {

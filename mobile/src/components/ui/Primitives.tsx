@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -17,13 +17,15 @@ export function Button({
   variant = 'primary',
   loading = false,
   disabled = false,
+  icon,
   style,
 }: {
   label: string;
   onPress: () => void;
-  variant?: 'primary' | 'accent' | 'outlineAccent' | 'secondary' | 'ghost' | 'danger';
+  variant?: 'primary' | 'accent' | 'outlineAccent' | 'secondary' | 'ghost' | 'danger' | 'social';
   loading?: boolean;
   disabled?: boolean;
+  icon?: React.ReactNode;
   style?: ViewStyle;
 }): React.ReactElement {
   const bg =
@@ -32,12 +34,14 @@ export function Button({
       : variant === 'danger'
         ? theme.colors.dangerSoft
         : variant === 'secondary'
-          ? theme.colors.surfaceMuted
-          : 'transparent';
+          ? theme.colors.surfaceRaised
+          : variant === 'social'
+            ? theme.colors.surfaceMuted
+            : 'transparent';
 
   const color =
     variant === 'primary' || variant === 'accent'
-      ? '#FFFFFF'
+      ? theme.colors.textOnAccent
       : variant === 'outlineAccent'
         ? theme.colors.accent
         : variant === 'danger'
@@ -48,10 +52,14 @@ export function Button({
     variant === 'primary' || variant === 'accent'
       ? 'transparent'
       : variant === 'outlineAccent'
-        ? theme.colors.accent
+        ? theme.colors.accentBorder
         : variant === 'danger'
-          ? '#FCA5A5'
-          : theme.colors.glassBorder;
+          ? 'rgba(251, 113, 133, 0.35)'
+          : variant === 'social'
+            ? theme.colors.glassHighlight
+            : variant === 'ghost'
+              ? 'transparent'
+              : theme.colors.glassBorder;
 
   return (
     <Pressable
@@ -59,19 +67,27 @@ export function Button({
       disabled={disabled || loading}
       style={({ pressed }) => [
         styles.button,
+        (variant === 'primary' || variant === 'accent') && !disabled && theme.shadow.glowAccent,
         {
-          backgroundColor: bg,
-          borderColor,
-          opacity: disabled ? 0.45 : pressed ? 0.88 : 1,
-          transform: [{ scale: pressed && !disabled ? 0.99 : 1 }],
+          backgroundColor: disabled
+            ? '#222222'
+            : pressed && (variant === 'primary' || variant === 'accent')
+              ? theme.colors.accentPressed
+              : bg,
+          borderColor: disabled ? 'rgba(255,255,255,0.08)' : borderColor,
+          opacity: pressed && !disabled ? 0.88 : 1,
+          transform: [{ scale: pressed && !disabled ? 0.985 : 1 }],
         },
         style,
       ]}
     >
       {loading ? (
-        <ActivityIndicator color={color} size="small" />
+        <ActivityIndicator color={disabled ? '#888888' : color} size="small" />
       ) : (
-        <Text style={[styles.buttonText, { color }]}>{label}</Text>
+        <View style={styles.innerRow}>
+          {icon ? <View style={styles.iconSlot}>{icon}</View> : null}
+          <Text style={[styles.buttonText, { color: disabled ? '#7A7A7A' : color }]}>{label}</Text>
+        </View>
       )}
     </Pressable>
   );
@@ -85,7 +101,7 @@ export function BadgeChip({
   color?: string;
 }): React.ReactElement {
   return (
-    <View style={[styles.chip, { borderColor: `${color}55`, backgroundColor: `${color}14` }]}>
+    <View style={[styles.chip, { borderColor: `${color}48`, backgroundColor: `${color}1A` }]}>
       <Text style={[styles.chipText, { color }]}>{label}</Text>
     </View>
   );
@@ -96,17 +112,21 @@ export function InputField({
   hint,
   hintTone = 'muted',
   style,
+  onFocus,
+  onBlur,
   ...props
 }: TextInputProps & {
   label: string;
   hint?: string;
   hintTone?: 'muted' | 'positive' | 'danger';
 }): React.ReactElement {
+  const [focused, setFocused] = useState(false);
+
   const hintColor =
     hintTone === 'positive'
-      ? theme.colors.positive
+      ? '#4ADE80'
       : hintTone === 'danger'
-        ? theme.colors.danger
+        ? '#F87171'
         : theme.colors.textMuted;
 
   return (
@@ -114,7 +134,19 @@ export function InputField({
       <Text style={styles.fieldLabel}>{label}</Text>
       <TextInput
         placeholderTextColor={theme.colors.textMuted}
-        style={[styles.input, style]}
+        onFocus={(e) => {
+          setFocused(true);
+          onFocus?.(e);
+        }}
+        onBlur={(e) => {
+          setFocused(false);
+          onBlur?.(e);
+        }}
+        style={[
+          styles.input,
+          focused && styles.inputFocused,
+          style,
+        ]}
         {...props}
       />
       {hint ? <Text style={[styles.hint, { color: hintColor }]}>{hint}</Text> : null}
@@ -139,49 +171,70 @@ export function ProgressBar({
 
 const styles = StyleSheet.create({
   button: {
-    height: 48,
-    borderRadius: theme.radius.pill,
+    height: 42,
+    borderRadius: theme.radius.sm,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
+  },
+  innerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  iconSlot: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   buttonText: {
-    fontSize: 15,
-    fontWeight: '700',
+    fontFamily: theme.font.family,
+    fontSize: 13.5,
+    fontWeight: '500',
+    letterSpacing: -0.1,
   },
   chip: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
     borderRadius: theme.radius.pill,
     borderWidth: 1,
     alignSelf: 'flex-start',
   },
   chipText: {
+    fontFamily: theme.font.family,
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '500',
+    letterSpacing: 0.1,
   },
   fieldWrap: { gap: 6 },
   fieldLabel: {
-    color: theme.colors.textPrimary,
+    fontFamily: theme.font.family,
+    color: theme.colors.textSecondary,
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: '400',
   },
   input: {
-    height: 48,
+    fontFamily: theme.font.family,
+    height: 42,
     borderRadius: theme.radius.sm,
     borderWidth: 1,
-    borderColor: '#D4D4D8',
-    backgroundColor: theme.colors.surface,
+    borderColor: theme.colors.glassBorder,
+    backgroundColor: theme.colors.surfaceMuted,
     color: theme.colors.textPrimary,
     paddingHorizontal: 12,
-    fontSize: 15,
+    fontSize: 13.5,
+    fontWeight: '400',
+  },
+  inputFocused: {
+    borderColor: theme.colors.accent,
+    backgroundColor: theme.colors.surfaceRaised,
   },
   hint: { fontSize: 12 },
   progressTrack: {
-    height: 5,
+    height: 6,
     borderRadius: 3,
-    backgroundColor: theme.colors.deep,
+    backgroundColor: theme.colors.surfaceRaised,
     overflow: 'hidden',
   },
   progressFill: {

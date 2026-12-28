@@ -1,162 +1,374 @@
-import React, { useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Award, Bell, Bookmark, Mail, MessageSquare, Search, ThumbsUp } from 'lucide-react-native';
+import React, { useMemo, useState } from 'react';
+import { Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
+import {
+  Bell,
+  Bookmark,
+  Heart,
+  MessageSquare,
+  Plus,
+  Search,
+  Share2,
+} from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
+import { apiRequest } from '@/services/api';
 import { BadgeIcon } from '@/components/BadgeIcon';
+import { Avatar } from '@/components/ui/Avatar';
 import { RouteSketch } from '@/components/ui/MagicUI';
+import { CommentsSheet } from '@/screens/CommentsSheet';
+import { NotificationsScreen } from '@/screens/NotificationsScreen';
+import { StoryViewerModal } from '@/screens/StoryViewerModal';
+import { UserSearchModal } from '@/screens/UserSearchModal';
+import { PulsePostModel } from '@/types/domain';
 import { theme } from '@/theme/tokens';
 
-export function PulseScreen(): React.ReactElement {
-  const { profile, pulse, toggleKudos, toggleBookmark } = useApp();
-  const { showToast } = useToast();
-  const [scope, setScope] = useState<'global' | 'following' | 'near_you'>('global');
+function WaymarkMark({ size = 20 }: { size?: number }): React.ReactElement {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 28 28" fill="none">
+      <Path d="M14 2L24 23L14 18L4 23L14 2Z" fill={theme.colors.accent} />
+      <Path
+        d="M14 8.5L18.5 18L14 15.8L9.5 18L14 8.5Z"
+        fill={theme.colors.canvas}
+        opacity={0.75}
+      />
+    </Svg>
+  );
+}
 
-  const visiblePosts =
-    scope === 'global' ? pulse : pulse.filter((p) => p.feed_scope === scope);
+function isRealPhoto(url: string | null): url is string {
+  return typeof url === 'string' && url.trim().length > 260;
+}
+
+export function PulseScreen({
+  onPressCheckIn,
+}: {
+  onPressCheckIn?: () => void;
+  onPressProfile?: () => void;
+}): React.ReactElement {
+  const insets = useSafeAreaInsets();
+  const { profile, pulse, stories, token, demoMode, toggleKudos, toggleBookmark, refreshFeed } =
+    useApp();
+  const { showToast } = useToast();
+  const [refreshing, setRefreshing] = useState(false);
+  const [storyViewerOpen, setStoryViewerOpen] = useState(false);
+  const [storyIndex, setStoryIndex] = useState(0);
+  const [followedHandles, setFollowedHandles] = useState<string[]>([]);
+  const [commentPost, setCommentPost] = useState<PulsePostModel | null>(null);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  const toggleFollow = async (handle: string) => {
+    const alreadyFollowing = followedHandles.includes(handle);
+    setFollowedHandles((prev) =>
+      alreadyFollowing ? prev.filter((h) => h !== handle) : [...prev, handle],
+    );
+    if (!token || demoMode) return;
+    try {
+      await apiRequest<{ following: boolean }>(`/v1/users/${handle}/follow`, {
+        method: alreadyFollowing ? 'DELETE' : 'POST',
+        token,
+      });
+    } catch (err) {
+      setFollowedHandles((prev) =>
+        alreadyFollowing ? [...prev, handle] : prev.filter((h) => h !== handle),
+      );
+      const msg = err instanceof Error ? err.message : 'Please try again.';
+      showToast({ kind: 'error', title: 'Could not update follow', description: msg });
+    }
+  };
+
+  // Prefer backend 24h stories list; in demo mode fall back to latest unique post per author
+  const statusStories = useMemo(() => {
+    if (stories.length > 0) return stories;
+    const seen = new Set<string>();
+    return pulse.filter((p) => {
+      if (seen.has(p.author_handle)) return false;
+      seen.add(p.author_handle);
+      return true;
+    });
+  }, [pulse, stories]);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await refreshFeed();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const openStory = (idx: number) => {
+    setStoryIndex(idx);
+    setStoryViewerOpen(true);
+  };
 
   return (
     <View style={styles.root}>
-      {/* Phone 1 style crisp white top bar */}
-      <View style={styles.topBar}>
-        <Text style={styles.topTitle}>Home</Text>
-        <View style={styles.topActions}>
-          <View style={styles.miniAvatar}>
-            <Text style={styles.miniAvatarText}>
-              {(profile?.display_name ?? 'W').slice(0, 1).toUpperCase()}
-            </Text>
+      {/* Minimal Header — no top-right profile avatar button */}
+      <View style={[styles.topBar, { paddingTop: Math.max(12, insets.top + 6) }]}>
+        <View style={styles.brandGroup}>
+          <View style={styles.markWrap}>
+            <WaymarkMark size={17} />
           </View>
-          <Pressable onPress={() => showToast({ kind: 'info', title: 'No new messages' })} hitSlop={6}>
-            <Mail size={20} color={theme.colors.textPrimary} strokeWidth={1.75} />
+          <Text style={styles.brandTitle}>Waymark</Text>
+        </View>
+
+        <View style={styles.headerIcons}>
+          <Pressable
+            onPress={() => setSearchOpen(true)}
+            style={({ pressed }) => [styles.iconBtn, pressed && { opacity: 0.72 }]}
+            hitSlop={8}
+            accessibilityLabel="Search explorers"
+          >
+            <Search size={16} color={theme.colors.textPrimary} strokeWidth={1.7} />
           </Pressable>
-          <Pressable onPress={() => showToast({ kind: 'info', title: 'Search coming soon' })} hitSlop={6}>
-            <Search size={20} color={theme.colors.textPrimary} strokeWidth={1.75} />
-          </Pressable>
-          <Pressable onPress={() => showToast({ kind: 'info', title: 'All caught up' })} hitSlop={6}>
-            <Bell size={20} color={theme.colors.textPrimary} strokeWidth={1.75} />
+          <Pressable
+            onPress={() => setNotificationsOpen(true)}
+            style={({ pressed }) => [styles.iconBtn, pressed && { opacity: 0.72 }]}
+            hitSlop={8}
+            accessibilityLabel="Notifications"
+          >
+            <Bell size={17} color={theme.colors.textPrimary} strokeWidth={1.7} />
           </Pressable>
         </View>
       </View>
 
-      <View style={styles.tabRow}>
-        {([
-          ['global', 'Global'],
-          ['following', 'Following'],
-          ['near_you', 'Near you'],
-        ] as const).map(([key, label]) => {
-          const active = scope === key;
-          return (
-            <Pressable
-              key={key}
-              onPress={() => setScope(key)}
-              style={[styles.tab, active && styles.tabActive]}
-            >
-              <Text style={[styles.tabText, active && styles.tabTextActive]}>{label}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-
-      <ScrollView contentContainerStyle={styles.scroll}>
-        {visiblePosts.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <Text style={styles.emptyTitle}>
-              No posts in {scope === 'following' ? 'Following' : 'Near you'}
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void handleRefresh()}
+            tintColor={theme.colors.accent}
+          />
+        }
+      >
+        {/* IG Stories–style 24h Status Bar */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.storiesRow}
+        >
+          <Pressable
+            onPress={onPressCheckIn}
+            style={({ pressed }) => [styles.storyItem, pressed && { opacity: 0.8 }]}
+          >
+            <View style={styles.addTile}>
+              <Plus size={18} color={theme.colors.accent} strokeWidth={2} />
+            </View>
+            <Text style={styles.storyLabel} numberOfLines={1}>
+              Your status
             </Text>
+          </Pressable>
+
+          {statusStories.map((item, idx) => (
+            <Pressable
+              key={item.id}
+              onPress={() => openStory(idx)}
+              style={({ pressed }) => [styles.storyItem, pressed && { opacity: 0.8 }]}
+            >
+              <Avatar name={item.author_name} size={44} ring ringColor={theme.colors.accent} />
+              <Text style={styles.storyLabel} numberOfLines={1}>
+                {item.author_handle === profile?.handle ? 'You' : item.author_name.split(' ')[0]}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+
+        {/* Empty State */}
+        {pulse.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <View style={styles.emptyIconWrap}>
+              <WaymarkMark size={22} />
+            </View>
+            <Text style={styles.emptyTitle}>No check-ins yet</Text>
             <Text style={styles.emptySub}>
-              Complete a quest spot or switch to Global to see recent routes.
+              Drop your first check-in to appear on the feed and 24h status bar.
             </Text>
           </View>
         ) : null}
 
-        {visiblePosts.map((post) => (
-          <View key={post.id} style={styles.card}>
-            <View style={styles.cardHeader}>
-              <View style={styles.authorAvatar}>
-                <BadgeIcon name={post.badge_icon} size={18} color={theme.colors.accent} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.authorName}>{post.author_name}</Text>
-                <Text style={styles.authorMeta}>
-                  {post.posted_bucket} · {post.region}
-                </Text>
-              </View>
-            </View>
+        {/* Unified Global Feed (All users, newest first — no filter pills) */}
+        <View style={styles.feedStack}>
+          {pulse.map((post) => {
+            const photoUrl = isRealPhoto(post.image_url) ? post.image_url : null;
+            return (
+              <View key={post.id} style={styles.card}>
+                <View style={styles.cardHeader}>
+                  <Avatar name={post.author_name} size={34} />
+                  <View style={{ flex: 1 }}>
+                    <View style={styles.authorLine}>
+                      <Text style={styles.authorName}>{post.author_name}</Text>
+                      {post.author_handle !== profile?.handle ? (
+                        <>
+                          <Text style={styles.dotSep}>·</Text>
+                          <Pressable onPress={() => toggleFollow(post.author_handle)} hitSlop={6}>
+                            <Text
+                              style={[
+                                styles.followLink,
+                                followedHandles.includes(post.author_handle) && {
+                                  color: theme.colors.textMuted,
+                                },
+                              ]}
+                            >
+                              {followedHandles.includes(post.author_handle) ? 'Following' : 'Follow'}
+                            </Text>
+                          </Pressable>
+                        </>
+                      ) : null}
+                    </View>
+                    <Text style={styles.authorMeta}>
+                      {post.posted_bucket} · {post.region}
+                    </Text>
+                  </View>
 
-            <View style={styles.titleRow}>
-              <Text style={styles.spotTitle}>{post.spot_name}</Text>
-              <View style={styles.medals}>
-                <Award size={16} color="#EAB308" strokeWidth={2} />
-                <Award size={16} color="#94A3B8" strokeWidth={2} />
-                <Award size={16} color="#EA580C" strokeWidth={2} />
-              </View>
-            </View>
+                  <View style={styles.badgePill}>
+                    <BadgeIcon name={post.badge_icon} size={11} color={theme.colors.accent} />
+                    <Text style={styles.badgePillText} numberOfLines={1}>
+                      {post.badge_name}
+                    </Text>
+                  </View>
+                </View>
 
-            {/* Exact 3-column Strava stats strip */}
-            <View style={styles.statsRow}>
-              <View style={styles.statCell}>
-                <Text style={styles.statLabel}>Elevation</Text>
-                <Text style={styles.statVal}>{post.elevation_label}</Text>
-              </View>
-              <View style={styles.statCell}>
-                <Text style={styles.statLabel}>Points</Text>
-                <Text style={styles.statVal}>+{post.points_awarded}</Text>
-              </View>
-              <View style={styles.statCell}>
-                <Text style={styles.statLabel}>Progress</Text>
-                <Text style={styles.statVal}>{post.quest_progress.replace(' cleared', '')}</Text>
-              </View>
-            </View>
+                <View style={styles.bodyCopy}>
+                  <Text style={styles.spotTitle}>{post.spot_name}</Text>
+                  {post.caption ? (
+                    <Text style={styles.caption} numberOfLines={2}>
+                      {post.caption}
+                    </Text>
+                  ) : null}
+                </View>
 
-            {/* Full-width light map with vivid orange loop */}
-            <View style={styles.mapWrap}>
-              {post.image_url ? (
-                <Image source={{ uri: post.image_url }} style={styles.mediaImage} resizeMode="cover" />
-              ) : (
-                <RouteSketch seed={post.id} height={184} />
-              )}
-            </View>
+                <View style={styles.statsStrip}>
+                  <View style={styles.statCell}>
+                    <Text style={styles.statLabel}>ELEVATION</Text>
+                    <Text style={styles.statVal}>{post.elevation_label}</Text>
+                  </View>
+                  <View style={styles.statDivider} />
+                  <View style={styles.statCell}>
+                    <Text style={styles.statLabel}>POINTS</Text>
+                    <Text style={[styles.statVal, { color: theme.colors.accent }]}>
+                      +{post.points_awarded}
+                    </Text>
+                  </View>
+                  <View style={styles.statDivider} />
+                  <View style={styles.statCell}>
+                    <Text style={styles.statLabel}>PROGRESS</Text>
+                    <Text style={styles.statVal}>
+                      {post.quest_progress.replace(' cleared', '')}
+                    </Text>
+                  </View>
+                </View>
 
-            {/* Overlapping kudos avatars strip */}
-            <View style={styles.kudosStrip}>
-              <View style={styles.avatarStack}>
-                <View style={[styles.stackDot, { backgroundColor: '#CBD5E1' }]} />
-                <View style={[styles.stackDot, { backgroundColor: '#FDBA74', marginLeft: -7 }]} />
-                <View style={[styles.stackDot, { backgroundColor: '#93C5FD', marginLeft: -7 }]} />
+                <View style={styles.mediaWrap}>
+                  {photoUrl ? (
+                    <Image source={{ uri: photoUrl }} style={styles.mediaImage} resizeMode="cover" />
+                  ) : (
+                    <RouteSketch seed={post.id} height={140} />
+                  )}
+                  <View style={styles.mediaTag}>
+                    <Text style={styles.mediaTagText}>{post.quest_title}</Text>
+                  </View>
+                </View>
+
+                <View style={styles.footer}>
+                  <View style={styles.actionGroup}>
+                    <Pressable
+                      onPress={() => void toggleKudos(post.id)}
+                      style={({ pressed }) => [styles.actionBtn, pressed && { opacity: 0.7 }]}
+                      hitSlop={8}
+                    >
+                      <Heart
+                        size={17}
+                        color={post.liked_by_me ? theme.colors.accent : theme.colors.textSecondary}
+                        fill={post.liked_by_me ? theme.colors.accent : 'transparent'}
+                        strokeWidth={1.7}
+                      />
+                      <Text
+                        style={[
+                          styles.actionCount,
+                          post.liked_by_me && { color: theme.colors.accent },
+                        ]}
+                      >
+                        {post.kudos_count}
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => setCommentPost(post)}
+                      style={({ pressed }) => [styles.actionBtn, pressed && { opacity: 0.7 }]}
+                      hitSlop={8}
+                    >
+                      <MessageSquare size={16} color={theme.colors.textSecondary} strokeWidth={1.7} />
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => void toggleBookmark(post.quest_id)}
+                      style={({ pressed }) => [styles.actionBtn, pressed && { opacity: 0.7 }]}
+                      hitSlop={8}
+                    >
+                      <Bookmark
+                        size={16}
+                        color={
+                          post.bookmarked_by_me ? theme.colors.accent : theme.colors.textSecondary
+                        }
+                        fill={post.bookmarked_by_me ? theme.colors.accent : 'transparent'}
+                        strokeWidth={1.7}
+                      />
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() =>
+                        showToast({
+                          kind: 'info',
+                          title: 'Route link ready',
+                          description: 'Exact GPS stays stripped on shared links.',
+                        })
+                      }
+                      style={({ pressed }) => [styles.actionBtn, pressed && { opacity: 0.7 }]}
+                      hitSlop={8}
+                    >
+                      <Share2 size={15} color={theme.colors.textSecondary} strokeWidth={1.7} />
+                    </Pressable>
+                  </View>
+
+                  <Text style={styles.actionCount}>
+                    {post.kudos_count === 0 ? 'Be first to cheer' : `${post.kudos_count} kudos`}
+                  </Text>
+                </View>
               </View>
-              <Text style={styles.kudosCount}>
-                {post.kudos_count} gave kudos
-              </Text>
-            </View>
-
-            {/* Clean footer icons */}
-            <View style={styles.footer}>
-              <Pressable onPress={() => void toggleKudos(post.id)} style={styles.footerBtn} hitSlop={8}>
-                <ThumbsUp
-                  size={18}
-                  color={post.liked_by_me ? theme.colors.accent : theme.colors.textSecondary}
-                  strokeWidth={1.75}
-                />
-              </Pressable>
-              <Pressable onPress={() => void toggleBookmark(post.quest_id)} style={styles.footerBtn} hitSlop={8}>
-                <Bookmark
-                  size={18}
-                  color={post.bookmarked_by_me ? theme.colors.accent : theme.colors.textSecondary}
-                  fill={post.bookmarked_by_me ? theme.colors.accent : 'transparent'}
-                  strokeWidth={1.75}
-                />
-              </Pressable>
-              <Pressable
-                onPress={() => showToast({ kind: 'info', title: post.caption })}
-                style={styles.footerBtn}
-                hitSlop={8}
-              >
-                <MessageSquare size={18} color={theme.colors.textSecondary} strokeWidth={1.75} />
-              </Pressable>
-            </View>
-          </View>
-        ))}
+            );
+          })}
+        </View>
       </ScrollView>
+
+      <StoryViewerModal
+        visible={storyViewerOpen}
+        stories={statusStories}
+        initialIndex={storyIndex}
+        onClose={() => setStoryViewerOpen(false)}
+      />
+
+      <CommentsSheet
+        visible={commentPost !== null}
+        post={commentPost}
+        onClose={() => setCommentPost(null)}
+      />
+
+      <NotificationsScreen
+        visible={notificationsOpen}
+        onClose={() => setNotificationsOpen(false)}
+      />
+
+      <UserSearchModal
+        visible={searchOpen}
+        followedHandles={followedHandles}
+        onToggleFollow={toggleFollow}
+        onClose={() => setSearchOpen(false)}
+      />
     </View>
   );
 }
@@ -167,76 +379,219 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: 48,
-    paddingBottom: 12,
-    backgroundColor: theme.colors.surface,
+    paddingHorizontal: 14,
+    paddingBottom: 9,
+    backgroundColor: theme.colors.canvas,
   },
-  topTitle: { color: theme.colors.textPrimary, fontSize: 22, fontWeight: '600' },
-  topActions: { flexDirection: 'row', alignItems: 'center', gap: 16 },
-  miniAvatar: {
-    width: 26,
-    height: 26,
-    borderRadius: 6,
-    backgroundColor: theme.colors.textPrimary,
+  brandGroup: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  markWrap: {
+    width: 29,
+    height: 29,
+    borderRadius: 9,
+    backgroundColor: theme.colors.accentSoft,
+    borderWidth: 1,
+    borderColor: theme.colors.accentBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  miniAvatarText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
-  tabRow: {
-    flexDirection: 'row',
-    backgroundColor: theme.colors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.glassBorder,
-    paddingHorizontal: 16,
-    gap: 24,
+  brandTitle: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textPrimary,
+    fontSize: 17,
+    fontWeight: '500',
+    letterSpacing: -0.35,
   },
-  tab: { paddingVertical: 10, borderBottomWidth: 2, borderBottomColor: 'transparent' },
-  tabActive: { borderBottomColor: theme.colors.accent },
-  tabText: { color: theme.colors.textMuted, fontSize: 14, fontWeight: '600' },
-  tabTextActive: { color: theme.colors.textPrimary },
-  scroll: { paddingBottom: 92, gap: 8 },
-  emptyCard: { backgroundColor: theme.colors.surface, padding: 28, alignItems: 'center', gap: 6 },
-  emptyTitle: { color: theme.colors.textPrimary, fontSize: 15, fontWeight: '700' },
-  emptySub: { color: theme.colors.textMuted, fontSize: 13, textAlign: 'center' },
-  card: {
+  headerIcons: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  iconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     backgroundColor: theme.colors.surface,
-    paddingVertical: 16,
-    gap: 12,
-    borderTopWidth: 1,
-    borderBottomWidth: 1,
+    borderWidth: 1,
+    borderColor: theme.colors.glassBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scroll: { paddingBottom: 100, gap: 11 },
+  storiesRow: { paddingHorizontal: 14, paddingVertical: 4, gap: 11 },
+  storyItem: { width: 54, alignItems: 'center', gap: 4 },
+  addTile: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: theme.colors.accentBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  storyLabel: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textSecondary,
+    fontSize: 10,
+    fontWeight: '400',
+  },
+  emptyCard: {
+    marginHorizontal: 14,
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
     borderColor: theme.colors.glassBorderSubtle,
+    padding: 26,
+    alignItems: 'center',
+    gap: 6,
   },
-  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16 },
-  authorAvatar: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+  emptyIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: theme.colors.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
+    marginBottom: 2,
   },
-  authorName: { color: theme.colors.textPrimary, fontSize: 14, fontWeight: '700' },
-  authorMeta: { color: theme.colors.textMuted, fontSize: 12, marginTop: 2 },
-  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16 },
-  spotTitle: { color: theme.colors.textPrimary, fontSize: 18, fontWeight: '700', flex: 1 },
-  medals: { flexDirection: 'row', gap: 2 },
-  statsRow: { flexDirection: 'row', gap: 24, paddingHorizontal: 16 },
-  statCell: { gap: 2 },
-  statLabel: { color: theme.colors.textMuted, fontSize: 11, fontWeight: '500' },
-  statVal: { color: theme.colors.textPrimary, fontSize: 15, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  mapWrap: { overflow: 'hidden', backgroundColor: theme.colors.mapLand },
-  mediaImage: { width: '100%', height: 184 },
-  kudosStrip: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16 },
-  avatarStack: { flexDirection: 'row', alignItems: 'center' },
-  stackDot: { width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, borderColor: '#FFFFFF' },
-  kudosCount: { color: theme.colors.textMuted, fontSize: 12, fontWeight: '500' },
+  emptyTitle: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textPrimary,
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  emptySub: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textMuted,
+    fontSize: 12,
+    textAlign: 'center',
+    lineHeight: 17,
+  },
+  feedStack: { paddingHorizontal: 13, gap: 11 },
+  card: {
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.lg,
+    borderWidth: 1,
+    borderColor: theme.colors.glassBorderSubtle,
+    padding: 13,
+    gap: 11,
+  },
+  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  authorLine: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  authorName: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textPrimary,
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  dotSep: { color: theme.colors.textMuted, fontSize: 12 },
+  followLink: {
+    fontFamily: theme.font.family,
+    color: theme.colors.accent,
+    fontSize: 11,
+    fontWeight: '500',
+  },
+  authorMeta: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textMuted,
+    fontSize: 11,
+    fontWeight: '400',
+  },
+  badgePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: theme.colors.glassBorder,
+    maxWidth: 112,
+  },
+  badgePillText: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textSecondary,
+    fontSize: 10,
+    fontWeight: '400',
+  },
+  bodyCopy: { gap: 3 },
+  spotTitle: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textPrimary,
+    fontSize: 15,
+    fontWeight: '500',
+    letterSpacing: -0.2,
+    lineHeight: 20,
+  },
+  caption: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textSecondary,
+    fontSize: 13,
+    fontWeight: '400',
+    lineHeight: 19,
+  },
+  statsStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.surfaceMuted,
+    borderRadius: theme.radius.sm,
+    borderWidth: 1,
+    borderColor: theme.colors.glassBorderSubtle,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+  },
+  statCell: { flex: 1, alignItems: 'center', gap: 1 },
+  statDivider: { width: 1, height: 20, backgroundColor: theme.colors.glassBorderSubtle },
+  statLabel: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textMuted,
+    fontSize: 9,
+    fontWeight: '400',
+    letterSpacing: 0.4,
+  },
+  statVal: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textPrimary,
+    fontSize: 13,
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
+  },
+  mediaWrap: {
+    borderRadius: theme.radius.md,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: theme.colors.glassBorder,
+    backgroundColor: theme.colors.mapLand,
+  },
+  mediaImage: { width: '100%', height: 162 },
+  mediaTag: {
+    position: 'absolute',
+    left: 8,
+    bottom: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: theme.radius.pill,
+    backgroundColor: 'rgba(0, 0, 0, 0.78)',
+    borderWidth: 1,
+    borderColor: theme.colors.glassBorder,
+  },
+  mediaTagText: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textPrimary,
+    fontSize: 10,
+    fontWeight: '400',
+  },
   footer: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 28,
-    paddingHorizontal: 16,
-    paddingTop: 4,
+    justifyContent: 'space-between',
+    paddingTop: 1,
   },
-  footerBtn: { paddingVertical: 4 },
+  actionGroup: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 3 },
+  actionCount: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textSecondary,
+    fontSize: 11,
+    fontWeight: '400',
+    fontVariant: ['tabular-nums'],
+  },
 });

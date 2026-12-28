@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import time
 import uuid
-from typing import Any, Awaitable, Callable
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator, Awaitable, Callable
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -16,6 +17,13 @@ from app.core.config import Settings, get_settings
 from app.core.errors import DomainError
 from app.core.logging import configure_logging, get_logger, hash_user_id
 from app.domain.media import MediaService
+from app.domain.phase2_services import (
+    LeagueService,
+    MysteryBuddyService,
+    NominationService,
+    RelicService,
+)
+from app.domain.social_services import SocialService
 from app.domain.services import (
     AuthService,
     CheckInService,
@@ -33,14 +41,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     configure_logging(cfg.log_level, cfg.service_name)
     logger = get_logger("http")
 
+    db_store = None
+    if cfg.database_url and cfg.env in {"staging", "production"}:
+        from app.infra.postgres import PostgresStore
+
+        db_store = PostgresStore(cfg.database_url)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            if db_store is not None:
+                db_store.close()
+
     app = FastAPI(
         title="Waymark API",
         version=cfg.api_version,
         docs_url="/docs",
         redoc_url="/redoc",
+        lifespan=lifespan,
     )
 
     store = InMemoryStore()
+    sqlite_store = None
+    if cfg.env != "test" and cfg.sqlite_path.strip():
+        from app.infra.persistence import SQLitePersistence
+
+        sqlite_store = SQLitePersistence(cfg.sqlite_path)
+        sqlite_store.load_into(store)
     media = MediaService(max_bytes=cfg.max_media_bytes)
     rate_limiter = InMemorySlidingWindowRateLimiter(
         max_requests=cfg.rate_limit_requests,
@@ -49,13 +78,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.state.settings = cfg
     app.state.store = store
+    app.state.sqlite_store = sqlite_store
+    app.state.db = db_store
     app.state.rate_limiter = rate_limiter
-    app.state.auth_service = AuthService(store, cfg)
-    app.state.profile_service = ProfileService(store, cfg, media)
+    if cfg.resend_api_key.strip() and cfg.env != "test":
+        from app.infra.email import ResendEmailSender
+
+        email_sender: Any = ResendEmailSender(cfg.resend_api_key, cfg.email_from_address)
+    else:
+        from app.infra.email import DevLogEmailSender
+
+        email_sender = DevLogEmailSender(log_code=cfg.env in {"development", "test"})
+    app.state.auth_service = AuthService(store, cfg, email_sender=email_sender)
+    object_store = None
+    if cfg.gcs_bucket_name and cfg.env in {"staging", "production"}:
+        from app.infra.gcs import GCSMediaStore
+
+        object_store = GCSMediaStore(cfg.gcs_bucket_name, cfg.gcp_project_id or None)
+    app.state.profile_service = ProfileService(store, cfg, media, object_store=object_store)
     app.state.quest_service = QuestService(store)
-    app.state.check_in_service = CheckInService(store, cfg, media)
-    app.state.pulse_service = PulseService(store)
+    app.state.check_in_service = CheckInService(store, cfg, media, object_store=object_store)
+    app.state.pulse_service = PulseService(store, object_store=object_store)
     app.state.party_service = PartyService(store)
+    app.state.mystery_service = MysteryBuddyService(store, cfg)
+    app.state.nomination_service = NominationService(store)
+    app.state.relic_service = RelicService(store)
+    app.state.league_service = LeagueService(store)
+    app.state.social_service = SocialService(store)
 
     app.add_middleware(
         CORSMiddleware,
@@ -73,8 +122,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request.state.request_id = req_id
         start = time.perf_counter()
 
-        client_ip = request.client.host if request.client else "unknown"
-        if request.url.path not in {"/healthz", "/readyz"} and not rate_limiter.allow(client_ip):
+        forwarded = request.headers.get("X-Forwarded-For", "")
+        client_ip = (
+            forwarded.split(",")[0].strip()
+            if forwarded
+            else (request.client.host if request.client else "unknown")
+        )
+        if request.url.path not in {"/health", "/healthz", "/readyz"} and not rate_limiter.allow(client_ip):
             latency_ms = round((time.perf_counter() - start) * 1000, 2)
             logger.warning(
                 "request_rate_limited",
@@ -93,12 +147,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "error": {"code": "rate_limited", "message": "Too many requests. Please slow down."},
                     "request_id": req_id,
                 },
-                headers={"X-Request-ID": req_id},
+                headers={
+                    "X-Request-ID": req_id,
+                    "X-Content-Type-Options": "nosniff",
+                    "X-Frame-Options": "DENY",
+                    "Referrer-Policy": "no-referrer",
+                },
             )
 
         response = await call_next(request)
+        if (
+            sqlite_store is not None
+            and request.method in {"POST", "DELETE", "PUT", "PATCH"}
+            and response.status_code < 400
+        ):
+            sqlite_store.save_from(store)
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
         response.headers["X-Request-ID"] = req_id
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
         user_id = getattr(request.state, "user_id", None)
         logger.info(
             "http_request",
@@ -136,26 +204,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
         req_id = getattr(request.state, "request_id", "")
+        first = exc.errors()[0] if exc.errors() else None
+        if first:
+            loc = [str(part) for part in first.get("loc", ()) if part != "body"]
+            field = loc[-1].replace("_", " ").capitalize() if loc else "Field"
+            raw_msg = str(first.get("msg", "invalid value"))
+            message = f"{field}: {raw_msg}" if field else raw_msg
+        else:
+            message = "Invalid request payload."
         return JSONResponse(
             status_code=422,
             content={
                 "ok": False,
                 "data": None,
-                "error": {"code": "validation_error", "message": "Invalid request payload."},
+                "error": {"code": "validation_error", "message": message},
                 "request_id": req_id,
             },
             headers={"X-Request-ID": req_id},
         )
 
+    @app.get("/health", tags=["ops"])
     @app.get("/healthz", tags=["ops"])
     def healthz() -> dict[str, str]:
         return {"status": "ok", "service": cfg.service_name}
 
     @app.get("/readyz", tags=["ops"])
     def readyz() -> dict[str, Any]:
+        db_status = "in_memory"
+        if db_store is not None:
+            db_status = "ok" if db_store.ping() else "down"
         return {
-            "status": "ready",
+            "status": "ready" if db_status != "down" else "degraded",
             "service": cfg.service_name,
+            "db_status": db_status,
             "quests_loaded": len(store.quests),
             "badges_loaded": len(store.badges),
         }

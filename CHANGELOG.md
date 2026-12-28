@@ -53,4 +53,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Guarded `AsyncStorage` persistence against oversized base64 snap blobs (>100 KB).
 - Added 6 backend regression tests covering prod secret validation, simulation block, geofence miss, duplicate check-in, rate limiter `429`, empty Pulse filters, kudos/bookmark/party creation, and nonce eviction.
 - Finalized Phase 1 multi-snap check-in (`snap_base64_list`, max 3 EXIF-stripped snaps saved to `gallery_snaps` with a single `+15%` bonus cap) and added `test_multi_snap_check_in_saves_all_three_with_single_bonus`.
+- Migrated backend infrastructure target from Cloudflare R2 / Supabase to **all-in-one GCP** (Cloud Run + Cloud SQL Postgres/PostGIS + Google Cloud Storage + Secret Manager + Firebase Auth): added `backend/cloudbuild.yaml`, `backend/app/infra/gcs.py`, optional `gcp` dependency extra, and updated `.env`/`.env.example` and `config.py`.
+- **Phase 2 complete (`backend/` + `mobile/`):**
+  - **Mystery Buddy** (`MysteryBuddyService`, `/v1/mystery`, `MysteryModal.tsx` embedded in `BoardScreen.tsx`): 6-stage gradual reveal, macro-region/timezone privacy, quest-gated short notes (`note_tokens`), advance/re-pair.
+  - **Community Spot Nominations** (`NominationService`, `/v1/nominations`, inline card in `QuestsScreen.tsx`): automated Layer 1 Safety Gate rejecting restricted keywords (`private`, `school`, `hospital`, `military`, etc.).
+  - **Traveling Digital Relics** (`RelicService`, `/v1/relics`, `PartiesScreen.tsx` `Relics` tab): chain-of-custody stamping using macro-region only.
+  - **Shadow Leagues** (`LeagueService`, `/v1/leagues/me`, `PartiesScreen.tsx` `Leagues` tab): weekly matched mini-bracket rankings.
+  - Added `backend/tests/test_phase2.py` (all 16 backend tests pass).
+- **Phase 3 foundation:**
+  - Added `GCSMediaStore.delete_object` (ignores `404`), called on `delete_account` so deleted users' `.webp` snaps are purged from GCS.
+  - Added `backend/migrations/001_init_schema.sql` (idempotent Cloud SQL Postgres 16 + PostGIS schema inside private `app` schema with GiST spatial indexes).
+  - Wired `expo-location` foreground GPS coordinates & mock-location flag into `CheckInModal.tsx` / `AppContext.tsx`.
+  - Added `.github/workflows/ci.yml` running backend `pytest` and mobile `tsc --noEmit` on push/PR.
 - Updated `README.md` paths for the `Waymark\` folder.

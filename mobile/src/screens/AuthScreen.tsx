@@ -1,26 +1,263 @@
-import React, { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ShieldCheck } from 'lucide-react-native';
+import React, { useEffect, useState } from 'react';
+import * as WebBrowser from 'expo-web-browser';
+import * as Google from 'expo-auth-session/providers/google';
+import * as AppleAuthentication from 'expo-apple-authentication';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
+import { ShieldCheck, X } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
-import { RouteSketch } from '@/components/ui/MagicUI';
+import { useToast } from '@/components/ui/ToastProvider';
+import { isOAuthConfigured, OAuthProvider } from '@/services/oauth';
+import { BrandSplashMark } from '@/screens/SplashScreen';
 import { Button, InputField } from '@/components/ui/Primitives';
 import { theme } from '@/theme/tokens';
 
-export function AuthScreen(): React.ReactElement {
-  const { signup, login, continueWithDemo, backendOnline } = useApp();
-  const [mode, setMode] = useState<'signup' | 'login'>('signup');
-  const [displayName, setDisplayName] = useState('');
+WebBrowser.maybeCompleteAuthSession();
+
+const EMAIL_REGEX = /^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/;
+
+function GoogleLogo(): React.ReactElement {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24">
+      <Path
+        fill="#EA4335"
+        d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.8-5.5 3.8-3.3 0-6-2.7-6-6.1s2.7-6.1 6-6.1c1.9 0 3.1.8 3.9 1.5l2.6-2.5C16.8 3.1 14.6 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12s4.4 9.8 9.8 9.8c5.7 0 9.4-4 9.4-9.6 0-.6-.1-1.1-.2-1.6H12z"
+      />
+      <Path
+        fill="#4285F4"
+        d="M21.4 12.2c0-.6-.1-1.1-.2-1.6H12v3.9h5.5c-.3 1.4-1.1 2.6-2.3 3.4l3.5 2.7c2.1-1.9 2.7-4.8 2.7-8.4z"
+      />
+      <Path
+        fill="#FBBC05"
+        d="M6 14.1a6.1 6.1 0 0 1 0-4.2L2.5 7.2a9.8 9.8 0 0 0 0 9.6L6 14.1z"
+      />
+      <Path
+        fill="#34A853"
+        d="M12 21.8c2.7 0 5-.9 6.7-2.4l-3.5-2.7c-.9.6-2 .9-3.2.9-2.5 0-4.7-1.7-5.5-4L3 16.3a9.8 9.8 0 0 0 9 5.5z"
+      />
+    </Svg>
+  );
+}
+
+function AppleLogo(): React.ReactElement {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24" fill={theme.colors.textPrimary}>
+      <Path d="M16.36 12.7c0-2.1 1.7-3.1 1.78-3.16-.97-1.42-2.48-1.62-3.02-1.64-1.28-.13-2.5.76-3.16.76-.65 0-1.66-.74-2.73-.72-1.4.02-2.7.82-3.42 2.08-1.46 2.53-.37 6.27 1.04 8.32.7 1.01 1.52 2.14 2.6 2.1 1.05-.04 1.44-.67 2.71-.67 1.27 0 1.62.67 2.72.65 1.12-.02 1.83-1.02 2.52-2.03.8-1.16 1.12-2.29 1.14-2.35-.02-.01-2.18-.84-2.18-3.34zM14.28 6.45c.58-.7.97-1.67.86-2.65-.83.03-1.85.55-2.45 1.25-.53.62-1 1.61-.87 2.56.93.07 1.88-.47 2.46-1.16z" />
+    </Svg>
+  );
+}
+
+export function AuthScreen({
+  initialMode = 'signup',
+  onClose,
+}: {
+  initialMode?: 'signup' | 'login';
+  onClose?: () => void;
+}): React.ReactElement {
+  const insets = useSafeAreaInsets();
+  const {
+    signup,
+    login,
+    loginWithOAuth,
+    sendEmailOtp,
+    verifyEmailOtp,
+    continueWithDemo,
+    backendOnline,
+  } = useApp();
+  const { showToast } = useToast();
+  const [mode, setMode] = useState<'signup' | 'login' | 'otp'>(initialMode);
+  const [otpPurpose, setOtpPurpose] = useState<'verify_email' | 'login'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [oauthLoading, setOauthLoading] = useState<OAuthProvider | null>(null);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => setResendCooldown((s) => Math.max(0, s - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
+
+  const webRedirectUri =
+    Platform.OS === 'web' && typeof window !== 'undefined'
+      ? window.location.origin
+      : undefined;
+
+  const [googleRequest, googleResponse, promptGoogleAsync] = Google.useIdTokenAuthRequest({
+    webClientId: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID || undefined,
+    iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || undefined,
+    androidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || undefined,
+    redirectUri: webRedirectUri,
+  });
+
+  useEffect(() => {
+    if (!googleResponse) return;
+    if (googleResponse.type === 'success') {
+      const idToken = googleResponse.params?.id_token;
+      if (!idToken) {
+        showToast({ kind: 'error', title: 'Google sign-in failed', description: 'No ID token returned.' });
+        setOauthLoading(null);
+        return;
+      }
+      loginWithOAuth('google', idToken)
+        .catch(() => {})
+        .finally(() => setOauthLoading(null));
+    } else if (googleResponse.type === 'error') {
+      showToast({
+        kind: 'error',
+        title: 'Google sign-in failed',
+        description: googleResponse.error?.message || 'Please check OAuth redirect URI settings.',
+      });
+      setOauthLoading(null);
+    } else {
+      setOauthLoading(null);
+    }
+  }, [googleResponse, loginWithOAuth, showToast]);
+
+  const handleOAuth = async (provider: OAuthProvider) => {
+    if (provider === 'google') {
+      if (!isOAuthConfigured('google') || !googleRequest) {
+        showToast({
+          kind: 'warning',
+          title: 'Google sign-in not ready',
+          description: 'Verify EXPO_PUBLIC_GOOGLE_CLIENT_ID is set and reload.',
+        });
+        return;
+      }
+      setOauthLoading('google');
+      try {
+        await promptGoogleAsync();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Please try again.';
+        showToast({ kind: 'error', title: 'Google sign-in failed', description: msg });
+        setOauthLoading(null);
+      }
+      return;
+    }
+
+    // Apple Sign-In (native on iOS; honest message on Web/Android without Services ID)
+    if (Platform.OS !== 'ios') {
+      showToast({
+        kind: 'info',
+        title: 'Apple Sign-In is iOS native',
+        description: 'Use Google or Email + OTP on Web/Android.',
+      });
+      return;
+    }
+
+    setOauthLoading('apple');
+    try {
+      const cred = await AppleAuthentication.signInAsync({
+        requestedScopes: [
+          AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+          AppleAuthentication.AppleAuthenticationScope.EMAIL,
+        ],
+      });
+      if (!cred.identityToken) {
+        showToast({ kind: 'error', title: 'Apple sign-in failed', description: 'No identity token returned.' });
+        return;
+      }
+      const fullName = [cred.fullName?.givenName, cred.fullName?.familyName].filter(Boolean).join(' ');
+      await loginWithOAuth('apple', cred.identityToken, fullName || undefined);
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== 'ERR_REQUEST_CANCELED') {
+        const msg = err instanceof Error ? err.message : 'Please try again.';
+        showToast({ kind: 'error', title: 'Apple sign-in failed', description: msg });
+      }
+    } finally {
+      setOauthLoading(null);
+    }
+  };
+
+  const handleRequestOtp = async (purpose: 'verify_email' | 'login' = 'login') => {
+    if (!email.trim() || !email.includes('@')) {
+      showToast({ kind: 'warning', title: 'Enter a valid email first' });
+      return;
+    }
+    setLoading(true);
+    try {
+      const { cooldownSeconds, devCode } = await sendEmailOtp(email.trim(), purpose);
+      setOtpPurpose(purpose);
+      setOtpCode('');
+      setDevOtpHint(devCode ?? null);
+      setResendCooldown(cooldownSeconds);
+      setMode('otp');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not send code.';
+      showToast({ kind: 'error', title: msg });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async () => {
+    if (otpCode.trim().length !== 6) {
+      showToast({ kind: 'warning', title: 'Enter the 6-digit code' });
+      return;
+    }
+    setLoading(true);
+    try {
+      await verifyEmailOtp(email.trim(), otpCode.trim(), otpPurpose);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Incorrect code.';
+      showToast({ kind: 'error', title: msg });
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleSubmit = async () => {
+    if (mode === 'otp') {
+      await handleVerifyOtp();
+      return;
+    }
+    const cleanEmail = email.trim().toLowerCase();
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      showToast({
+        kind: 'warning',
+        title: 'Invalid email address',
+        description: 'Enter a valid email like name@example.com.',
+      });
+      return;
+    }
+    if (!password.trim()) {
+      showToast({ kind: 'warning', title: 'Enter your password' });
+      return;
+    }
+    if (mode === 'signup' && password.length < 8) {
+      showToast({
+        kind: 'warning',
+        title: 'Password too short',
+        description: 'Use at least 8 characters to create your account.',
+      });
+      return;
+    }
     setLoading(true);
     try {
       if (mode === 'signup') {
-        await signup(email, password, displayName || 'Explorer');
+        const derivedName = cleanEmail.split('@')[0]?.replace(/[._-]+/g, ' ') || 'Explorer';
+        await signup(cleanEmail, password, derivedName);
+        const { cooldownSeconds, devCode } = await sendEmailOtp(cleanEmail, 'verify_email');
+        setOtpPurpose('verify_email');
+        setOtpCode('');
+        setDevOtpHint(devCode ?? null);
+        setResendCooldown(cooldownSeconds);
+        setMode('otp');
       } else {
-        await login(email, password);
+        await login(cleanEmail, password);
       }
     } catch {
       // Surfaced via toast
@@ -34,93 +271,207 @@ export function AuthScreen(): React.ReactElement {
       style={styles.root}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        <View style={styles.brandRow}>
-          <View style={styles.brandMark} />
-          <Text style={styles.wordmark}>Waymark</Text>
-          <View style={styles.statusDotWrap}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scroll,
+          {
+            paddingTop: Math.max(22, insets.top + 10),
+            paddingBottom: Math.max(28, insets.bottom + 18),
+          },
+        ]}
+        keyboardShouldPersistTaps="handled"
+      >
+        {/* Top Bar with Close button */}
+        <View style={styles.topRow}>
+          <View style={styles.brandChip}>
+            <BrandSplashMark size={16} />
+            <Text style={styles.brandChipText}>Waymark</Text>
             <View
               style={[
                 styles.statusDot,
-                { backgroundColor: backendOnline ? theme.colors.positive : theme.colors.warning },
+                { backgroundColor: backendOnline ? theme.colors.positive : theme.colors.gold },
               ]}
             />
-            <Text style={styles.statusText}>{backendOnline ? 'Live' : 'Local demo'}</Text>
           </View>
+          {onClose ? (
+            <Pressable
+              onPress={onClose}
+              style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.72 }]}
+              hitSlop={10}
+              accessibilityLabel="Back to welcome"
+            >
+              <X size={20} color={theme.colors.textPrimary} strokeWidth={2} />
+            </Pressable>
+          ) : null}
         </View>
 
-        <View style={styles.mapPreview}>
-          <RouteSketch seed="auth" height={150} />
-        </View>
-
-        <View style={styles.hero}>
-          <Text style={styles.headline}>Track hikes and city walks</Text>
+        {/* Bold Heading */}
+        <View style={styles.headerBlock}>
+          <Text style={styles.headline}>
+            {mode === 'otp'
+              ? 'Check your email'
+              : mode === 'signup'
+                ? 'Create an Account'
+                : 'Welcome back'}
+          </Text>
           <Text style={styles.subhead}>
-            Earn verified stamps, track streaks, and share clean route cards without exposing exact GPS.
+            {mode === 'otp'
+              ? `Enter the 6-digit code sent to ${email.trim().toLowerCase()}.`
+              : mode === 'signup'
+                ? 'Save your quests, badges, and streaks securely.'
+                : Platform.OS === 'ios' || Boolean(process.env.EXPO_PUBLIC_APPLE_CLIENT_ID)
+                  ? 'Sign in with Google, Apple, password, or an email code.'
+                  : 'Sign in with Google, password, or a 6-digit email code.'}
           </Text>
         </View>
 
-        <View style={styles.tabs}>
-          {(['signup', 'login'] as const).map((item) => {
-            const active = mode === item;
-            return (
+        {mode === 'otp' ? (
+          <View style={styles.form}>
+            <InputField
+              label="6-digit verification code"
+              placeholder="000000"
+              value={otpCode}
+              onChangeText={(t) => setOtpCode(t.replace(/\D/g, '').slice(0, 6))}
+              keyboardType="number-pad"
+              maxLength={6}
+              style={{ letterSpacing: 6, textAlign: 'center', fontSize: 20 }}
+            />
+            {devOtpHint ? (
+              <Text style={styles.legalText}>
+                Dev mode code: <Text style={styles.switchAccent}>{devOtpHint}</Text> (add{' '}
+                <Text style={styles.legalLink}>RESEND_API_KEY</Text> to send real emails)
+              </Text>
+            ) : null}
+            <Button
+              label="Verify & Continue"
+              variant="accent"
+              onPress={() => void handleVerifyOtp()}
+              loading={loading}
+              disabled={otpCode.length !== 6}
+              style={{ marginTop: 6 }}
+            />
+            <View style={styles.switchRow}>
               <Pressable
-                key={item}
-                onPress={() => setMode(item)}
-                style={[styles.tab, active && styles.tabActive]}
+                onPress={() => void handleRequestOtp(otpPurpose)}
+                disabled={resendCooldown > 0 || loading}
+                hitSlop={8}
               >
-                <Text style={[styles.tabText, active && styles.tabTextActive]}>
-                  {item === 'signup' ? 'Create account' : 'Log in'}
+                <Text style={[styles.switchAccent, resendCooldown > 0 && { opacity: 0.45 }]}>
+                  {resendCooldown > 0 ? `Resend code (${resendCooldown}s)` : 'Resend code'}
                 </Text>
               </Pressable>
-            );
-          })}
-        </View>
+              <Text style={styles.switchMuted}>  ·  </Text>
+              <Pressable onPress={() => setMode('login')} hitSlop={8}>
+                <Text style={styles.switchMuted}>Change email</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : (
+          <>
+            {/* Social SSO Pill Buttons */}
+            <View style={styles.socialGroup}>
+              <Button
+                label="Continue with Google"
+                variant="social"
+                icon={<GoogleLogo />}
+                loading={oauthLoading === 'google'}
+                disabled={oauthLoading !== null}
+                onPress={() => void handleOAuth('google')}
+              />
+              {Platform.OS === 'ios' || Boolean(process.env.EXPO_PUBLIC_APPLE_CLIENT_ID) ? (
+                <Button
+                  label="Continue with Apple"
+                  variant="social"
+                  icon={<AppleLogo />}
+                  loading={oauthLoading === 'apple'}
+                  disabled={oauthLoading !== null}
+                  onPress={() => void handleOAuth('apple')}
+                />
+              ) : null}
+            </View>
 
-        <View style={styles.form}>
-          {mode === 'signup' ? (
-            <InputField
-              label="Full name"
-              placeholder="Gaurav Sharma"
-              value={displayName}
-              onChangeText={setDisplayName}
-              autoCapitalize="words"
-            />
-          ) : null}
-          <InputField
-            label="Email"
-            placeholder="name@example.com"
-            value={email}
-            onChangeText={setEmail}
-            keyboardType="email-address"
-            autoCapitalize="none"
-          />
-          <InputField
-            label="Password"
-            placeholder="At least 8 characters"
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry
-          />
-          <Button
-            label={mode === 'signup' ? 'Continue' : 'Log in'}
-            variant="accent"
-            onPress={handleSubmit}
-            loading={loading}
-            style={{ marginTop: 4 }}
-          />
-          <Button
-            label="Try local demo"
-            variant="outlineAccent"
-            onPress={() => void continueWithDemo(displayName || 'Gaurav')}
-          />
-        </View>
+            {/* Clean Divider */}
+            <View style={styles.dividerRow}>
+              <View style={styles.dividerLine} />
+              <Text style={styles.dividerText}>or</Text>
+              <View style={styles.dividerLine} />
+            </View>
 
-        <View style={styles.footnote}>
-          <ShieldCheck size={14} color={theme.colors.textMuted} strokeWidth={1.75} />
-          <Text style={styles.footnoteText}>
-            Exact coordinates stay hidden on public profiles and feeds
+            {/* Email Form */}
+            <View style={styles.form}>
+              <InputField
+                label="Email"
+                placeholder="you@example.com"
+                value={email}
+                onChangeText={setEmail}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoComplete="email"
+              />
+              <InputField
+                label="Password"
+                placeholder={mode === 'signup' ? 'At least 8 characters' : 'Your password'}
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry
+                hint={
+                  mode === 'signup' && password.length > 0 && password.length < 8
+                    ? `${8 - password.length} more character${8 - password.length === 1 ? '' : 's'} required`
+                    : undefined
+                }
+                hintTone="danger"
+              />
+              <Button
+                label={mode === 'signup' ? 'Sign Up' : 'Log In'}
+                variant="accent"
+                onPress={() => void handleSubmit()}
+                loading={loading}
+                style={{ marginTop: 6 }}
+              />
+              {mode === 'login' ? (
+                <Button
+                  label="Send 6-digit email OTP instead"
+                  variant="ghost"
+                  onPress={() => void handleRequestOtp('login')}
+                  disabled={loading}
+                />
+              ) : null}
+            </View>
+
+            {/* Mode Toggle */}
+            <Pressable
+              onPress={() => setMode((m) => (m === 'signup' ? 'login' : 'signup'))}
+              style={styles.switchRow}
+              hitSlop={8}
+            >
+              <Text style={styles.switchMuted}>
+                {mode === 'signup' ? 'Already have an account? ' : 'New to Waymark? '}
+              </Text>
+              <Text style={styles.switchAccent}>
+                {mode === 'signup' ? 'Log in' : 'Create account'}
+              </Text>
+            </Pressable>
+          </>
+        )}
+
+        {/* Legal + Privacy Footnote */}
+        <View style={styles.legalBlock}>
+          <Text style={styles.legalText}>
+            By continuing, you agree to our{' '}
+            <Text style={styles.legalLink}>Terms of Service</Text> and{' '}
+            <Text style={styles.legalLink}>Privacy Policy</Text>.
           </Text>
+          <View style={styles.privacyRow}>
+            <ShieldCheck size={14} color={theme.colors.accent} strokeWidth={2} />
+            <Text style={styles.privacyText}>Exact GPS is never exposed publicly</Text>
+          </View>
+          <Pressable
+            onPress={() => void continueWithDemo('Explorer')}
+            hitSlop={8}
+            style={styles.demoLink}
+          >
+            <Text style={styles.demoLinkText}>Try instant local demo →</Text>
+          </Pressable>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -128,34 +479,139 @@ export function AuthScreen(): React.ReactElement {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: theme.colors.surface },
-  scroll: { flexGrow: 1, paddingHorizontal: 20, paddingTop: 52, paddingBottom: 32, gap: 20 },
-  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  brandMark: { width: 12, height: 12, borderRadius: 3, backgroundColor: theme.colors.accent },
-  wordmark: { color: theme.colors.textPrimary, fontSize: 18, fontWeight: '700', flex: 1 },
-  statusDotWrap: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  statusDot: { width: 7, height: 7, borderRadius: 4 },
-  statusText: { color: theme.colors.textMuted, fontSize: 12, fontWeight: '500' },
-  mapPreview: {
-    borderRadius: theme.radius.md,
-    overflow: 'hidden',
+  root: {
+    flex: 1,
+    backgroundColor: theme.colors.canvas,
+  },
+  scroll: {
+    flexGrow: 1,
+    paddingHorizontal: 22,
+    gap: 20,
+  },
+  topRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  brandChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.colors.surface,
     borderWidth: 1,
     borderColor: theme.colors.glassBorder,
   },
-  hero: { gap: 6 },
-  headline: { color: theme.colors.textPrimary, fontSize: 26, fontWeight: '700', letterSpacing: -0.4 },
-  subhead: { color: theme.colors.textSecondary, fontSize: 14, lineHeight: 20 },
-  tabs: {
-    flexDirection: 'row',
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.glassBorder,
-    gap: 24,
+  brandChipText: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textPrimary,
+    fontSize: 13,
+    fontWeight: '500',
   },
-  tab: { paddingBottom: 10, borderBottomWidth: 2, borderBottomColor: 'transparent' },
-  tabActive: { borderBottomColor: theme.colors.accent },
-  tabText: { color: theme.colors.textMuted, fontSize: 15, fontWeight: '600' },
-  tabTextActive: { color: theme.colors.accent },
-  form: { gap: 14 },
-  footnote: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 4 },
-  footnoteText: { color: theme.colors.textMuted, fontSize: 12 },
+  statusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  closeBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.glassBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerBlock: {
+    gap: 6,
+    marginTop: 4,
+  },
+  headline: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textPrimary,
+    fontSize: 28,
+    fontWeight: '500',
+    letterSpacing: -0.6,
+    lineHeight: 34,
+  },
+  subhead: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textSecondary,
+    fontSize: 16,
+    fontWeight: '400',
+    lineHeight: 24,
+  },
+  socialGroup: {
+    gap: 12,
+  },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: theme.colors.glassBorderSubtle,
+  },
+  dividerText: {
+    color: theme.colors.textMuted,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  form: {
+    gap: 14,
+  },
+  switchRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  switchMuted: {
+    color: theme.colors.textSecondary,
+    fontSize: 14,
+  },
+  switchAccent: {
+    fontFamily: theme.font.family,
+    color: theme.colors.accent,
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  legalBlock: {
+    marginTop: 'auto',
+    alignItems: 'center',
+    gap: 10,
+    paddingTop: 10,
+  },
+  legalText: {
+    color: theme.colors.textMuted,
+    fontSize: 12,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  legalLink: {
+    color: theme.colors.textSecondary,
+    textDecorationLine: 'underline',
+  },
+  privacyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  privacyText: {
+    color: theme.colors.textSecondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  demoLink: {
+    paddingVertical: 4,
+  },
+  demoLinkText: {
+    color: theme.colors.textMuted,
+    fontSize: 12,
+    fontWeight: '600',
+  },
 });
