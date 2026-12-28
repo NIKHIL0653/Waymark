@@ -101,6 +101,21 @@ jobs:
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - name: Build Cloud Run env flags
+        id: cloudrun_env
+        if: steps.check_gcp.outputs.mode != 'none'
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_FROM_ADDRESS: ${{ secrets.EMAIL_FROM_ADDRESS }}
+        run: |
+          ENV_VARS="CORS_ORIGINS=https://nikhil0653.github.io,http://localhost:8081"
+          if [ -n "$RESEND_API_KEY" ]; then
+            ENV_VARS="${ENV_VARS}@RESEND_API_KEY=${RESEND_API_KEY}"
+          fi
+          if [ -n "$EMAIL_FROM_ADDRESS" ]; then
+            ENV_VARS="${ENV_VARS}@EMAIL_FROM_ADDRESS=${EMAIL_FROM_ADDRESS}"
+          fi
+          echo "vars=${ENV_VARS}" >> "$GITHUB_OUTPUT"
       - name: Deploy FastAPI to Cloud Run
         if: steps.check_gcp.outputs.mode != 'none'
         uses: google-github-actions/deploy-cloudrun@v2
@@ -113,7 +128,7 @@ jobs:
             --max-instances=2
             --memory=512Mi
             --allow-unauthenticated
-            --update-env-vars=^@^CORS_ORIGINS=https://nikhil0653.github.io,http://localhost:8081
+            --update-env-vars=^@^${{ steps.cloudrun_env.outputs.vars }}
 
   deploy-web-pages:
     name: Deploy Web PWA to GitHub Pages

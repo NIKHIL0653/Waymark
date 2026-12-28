@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -81,10 +82,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.sqlite_store = sqlite_store
     app.state.db = db_store
     app.state.rate_limiter = rate_limiter
+    is_hosted = cfg.env in {"staging", "production"} or bool(os.environ.get("K_SERVICE"))
     if cfg.resend_api_key.strip() and cfg.env != "test":
         from app.infra.email import ResendEmailSender
 
         email_sender: Any = ResendEmailSender(cfg.resend_api_key, cfg.email_from_address)
+    elif is_hosted:
+        from app.infra.email import UnconfiguredEmailSender
+
+        logger.warning(
+            "resend_api_key_missing",
+            detail="Set RESEND_API_KEY in Cloud Run / GitHub Secrets so OTP emails are delivered.",
+        )
+        email_sender = UnconfiguredEmailSender()
     else:
         from app.infra.email import DevLogEmailSender
 

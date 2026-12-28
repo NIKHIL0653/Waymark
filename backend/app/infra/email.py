@@ -7,6 +7,7 @@ import urllib.error
 import urllib.request
 from typing import Protocol
 
+from app.core.errors import DomainError
 from app.core.logging import get_logger
 
 
@@ -20,6 +21,21 @@ def _mask_email(email: str) -> str:
 
 class EmailSender(Protocol):
     def send_otp(self, to_email: str, code: str, purpose: str, request_id: str) -> None: ...
+
+
+class EmailDeliveryError(DomainError):
+    code = "email_send_failed"
+    status_code = 503
+
+
+class UnconfiguredEmailSender:
+    """Fails loudly when deployed without RESEND_API_KEY instead of pretending mail was sent."""
+
+    def send_otp(self, to_email: str, code: str, purpose: str, request_id: str) -> None:
+        raise EmailDeliveryError(
+            "Email delivery is not configured on this server. Add RESEND_API_KEY to GitHub Secrets and redeploy.",
+            code="email_not_configured",
+        )
 
 
 class DevLogEmailSender:
@@ -105,13 +121,13 @@ class ResendEmailSender:
                 },
             )
             if exc.code == 403 and "verify a domain" in detail.lower():
-                raise RuntimeError(
+                raise EmailDeliveryError(
                     "Resend sandbox sender cannot email this address. Verify a domain in Resend and set EMAIL_FROM_ADDRESS."
                 ) from exc
-            raise RuntimeError(detail or "Could not deliver verification email. Please try again.") from exc
+            raise EmailDeliveryError(detail or "Could not deliver verification email. Please try again.") from exc
         except (urllib.error.URLError, TimeoutError) as exc:
             self._logger.error(
                 "email_otp_send_failed",
                 extra={"request_id": request_id, "recipient": _mask_email(to_email), "error_code": "email_send_failed"},
             )
-            raise RuntimeError("Could not deliver verification email. Please try again.") from exc
+            raise EmailDeliveryError("Could not deliver verification email. Please try again.") from exc

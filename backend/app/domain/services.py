@@ -172,7 +172,12 @@ class AuthService:
             )
 
         if self._email_sender is not None:
-            self._email_sender.send_otp(normalized_email, code, purpose, request_id)
+            try:
+                self._email_sender.send_otp(normalized_email, code, purpose, request_id)
+            except Exception:
+                with self._store.lock:
+                    self._store.email_otps.pop(normalized_email, None)
+                raise
 
         payload: dict[str, Any] = {
             "sent": True,

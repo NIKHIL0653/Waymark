@@ -123,6 +123,7 @@ export function AuthScreen({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [otpCode, setOtpCode] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [loading, setLoading] = useState(false);
   const [oauthLoading, setOauthLoading] = useState<OAuthProvider | null>(null);
@@ -232,6 +233,7 @@ export function AuthScreen({
       const { cooldownSeconds } = await sendEmailOtp(email.trim(), purpose);
       setOtpPurpose(purpose);
       setOtpCode('');
+      setOtpSent(true);
       setResendCooldown(cooldownSeconds);
       setMode('otp');
     } catch (err) {
@@ -302,9 +304,11 @@ export function AuthScreen({
         }
         setOtpPurpose(otpPurposeNext);
         setOtpCode('');
+        setOtpSent(false);
         setMode('otp');
         try {
           const { cooldownSeconds } = await sendEmailOtp(cleanEmail, otpPurposeNext);
+          setOtpSent(true);
           setResendCooldown(cooldownSeconds);
         } catch (otpErr) {
           const msg = otpErr instanceof Error ? otpErr.message : 'Could not send verification code. Tap Resend.';
@@ -379,7 +383,9 @@ export function AuthScreen({
           </Text>
           <Text style={styles.subhead}>
             {mode === 'otp'
-              ? `Enter the 6-digit code sent to ${email.trim().toLowerCase()}.`
+              ? otpSent
+                ? `Enter the 6-digit code sent to ${email.trim().toLowerCase()}.`
+                : `Could not deliver a code to ${email.trim().toLowerCase()} yet. Tap Resend below.`
               : mode === 'signup'
                 ? 'Save your quests, badges, and streaks securely.'
                 : Platform.OS === 'ios' || Boolean(process.env.EXPO_PUBLIC_APPLE_CLIENT_ID)
