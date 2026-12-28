@@ -202,62 +202,67 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         should_persist = request.method in {"POST", "DELETE", "PUT", "PATCH"} and (
             db_store is not None or sqlite_store is not None
         )
-        response = await call_next(request)
-        if should_persist and response.status_code < 400:
+        if should_persist:
+            # Phase 0 temporary serialization: hold persist_lock across call_next, save_from,
+            # and rollback load_into so concurrent mutating requests cannot interleave with a
+            # rollback reload. Will be removed once InMemoryStore is replaced by per-request
+            # PostgreSQL transactions in M1/M2.
             async with persist_lock:
-                try:
-                    if db_store is not None:
-                        await asyncio.to_thread(db_store.save_from, store)
-                    elif sqlite_store is not None:
-                        await asyncio.to_thread(sqlite_store.save_from, store)
-                except Exception as exc:  # noqa: BLE001 - reload last durable state on any persistence failure
-                    # Hold persist_lock across save and reload (lock order: always persist_lock
-                    # before store.lock) so concurrent writes cannot interleave before rollback.
+                response = await call_next(request)
+                if response.status_code < 400:
                     try:
                         if db_store is not None:
-                            await asyncio.to_thread(db_store.load_into, store)
+                            await asyncio.to_thread(db_store.save_from, store)
                         elif sqlite_store is not None:
-                            await asyncio.to_thread(sqlite_store.load_into, store)
-                    except Exception as reload_exc:  # noqa: BLE001 - still return 503 without masking failure
-                        logger.critical(
-                            "persistence_reload_failed",
+                            await asyncio.to_thread(sqlite_store.save_from, store)
+                    except Exception as exc:  # noqa: BLE001 - reload last durable state on any persistence failure
+                        try:
+                            if db_store is not None:
+                                await asyncio.to_thread(db_store.load_into, store)
+                            elif sqlite_store is not None:
+                                await asyncio.to_thread(sqlite_store.load_into, store)
+                        except Exception as reload_exc:  # noqa: BLE001 - still return 503 without masking failure
+                            logger.critical(
+                                "persistence_reload_failed",
+                                request_id=req_id,
+                                method=request.method,
+                                path=request.url.path,
+                                status_code=503,
+                                error_code="db_reload_failed",
+                                save_error=str(exc),
+                                reload_error=str(reload_exc),
+                            )
+                        latency_ms = round((time.perf_counter() - start) * 1000, 2)
+                        logger.error(
+                            "persistence_save_failed",
                             request_id=req_id,
                             method=request.method,
                             path=request.url.path,
                             status_code=503,
-                            error_code="db_reload_failed",
-                            save_error=str(exc),
-                            reload_error=str(reload_exc),
+                            latency_ms=latency_ms,
+                            error_code="db_save_failed",
+                            detail=str(exc),
                         )
-                    latency_ms = round((time.perf_counter() - start) * 1000, 2)
-                    logger.error(
-                        "persistence_save_failed",
-                        request_id=req_id,
-                        method=request.method,
-                        path=request.url.path,
-                        status_code=503,
-                        latency_ms=latency_ms,
-                        error_code="db_save_failed",
-                        detail=str(exc),
-                    )
-                    return JSONResponse(
-                        status_code=503,
-                        content={
-                            "ok": False,
-                            "data": None,
-                            "error": {
-                                "code": "db_save_failed",
-                                "message": "Could not persist changes. Please retry.",
+                        return JSONResponse(
+                            status_code=503,
+                            content={
+                                "ok": False,
+                                "data": None,
+                                "error": {
+                                    "code": "db_save_failed",
+                                    "message": "Could not persist changes. Please retry.",
+                                },
+                                "request_id": req_id,
                             },
-                            "request_id": req_id,
-                        },
-                        headers={
-                            "X-Request-ID": req_id,
-                            "X-Content-Type-Options": "nosniff",
-                            "X-Frame-Options": "DENY",
-                            "Referrer-Policy": "no-referrer",
-                        },
-                    )
+                            headers={
+                                "X-Request-ID": req_id,
+                                "X-Content-Type-Options": "nosniff",
+                                "X-Frame-Options": "DENY",
+                                "Referrer-Policy": "no-referrer",
+                            },
+                        )
+        else:
+            response = await call_next(request)
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
         response.headers["X-Request-ID"] = req_id
         response.headers["X-Content-Type-Options"] = "nosniff"

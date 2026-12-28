@@ -608,8 +608,9 @@ def test_store_rollback_on_save_failure_returns_503(tmp_path: Path) -> None:
         assert res.json()["error"]["code"] == "db_save_failed"
         assert "rollback@example.com" not in fail_app.state.store.accounts_by_email
         assert len(fail_app.state.store.profiles_by_id) == 0
-        assert fail_app.state.store.nonces == {}
-        assert fail_app.state.store.audit_logs == []
+        # nonces and audit_logs are intentionally preserved across reload so unrelated
+        # users' in-flight nonces and security audit logs are never wiped.
+        assert len(fail_app.state.store.audit_logs) == 1
     finally:
         persistence_mod.SQLitePersistence.save_from = orig_save  # type: ignore[method-assign]
 
@@ -661,10 +662,152 @@ def test_failed_request_does_not_clobber_committed_request_state(tmp_path: Path)
         assert "committed_b@example.com" in app.state.store.accounts_by_email
         assert "failed_a@example.com" not in app.state.store.accounts_by_email
         assert len(app.state.store.profiles_by_id) == 1
-        assert app.state.store.nonces == {}
-        assert app.state.store.audit_logs == []
+        assert len(app.state.store.audit_logs) >= 1
     finally:
         persistence_mod.SQLitePersistence.save_from = orig_save  # type: ignore[method-assign]
+
+
+def test_unrelated_inflight_nonce_survives_503_rollback(tmp_path: Path) -> None:
+    from app.infra import persistence as persistence_mod
+
+    db_file = tmp_path / "nonce_survives_503.db"
+    app = create_app(
+        Settings(
+            env="development",
+            sqlite_path=str(db_file),
+            app_secret_key="test-secret-key-for-waymark-unit-tests-1234",
+            log_hash_secret="test-log-hash-secret-for-waymark-1234",
+        )
+    )
+    client = TestClient(app)
+    token_b = _signup_and_onboard(client, email="user_b@example.com", handle="user_b")
+    headers_b = {"Authorization": f"Bearer {token_b}"}
+
+    intent = client.post(
+        "/v1/check-ins/intent",
+        headers=headers_b,
+        json={"quest_id": "q_neighbourhood", "spot_id": "sp_sminka"},
+    )
+    assert intent.status_code == 200
+    nonce_b = intent.json()["data"]["nonce"]
+    audit_count_before = len(app.state.store.audit_logs)
+
+    orig_save = persistence_mod.SQLitePersistence.save_from
+
+    def _fail_save(self: object, _store: object) -> None:
+        raise RuntimeError("simulated unrelated save failure")
+
+    persistence_mod.SQLitePersistence.save_from = _fail_save  # type: ignore[method-assign]
+    try:
+        res_a = client.post(
+            "/v1/auth/signup",
+            json={
+                "email": "user_a_fail@example.com",
+                "password": "StrongPassword123!",
+                "display_name": "User A",
+            },
+        )
+        assert res_a.status_code == 503
+        assert res_a.json()["error"]["code"] == "db_save_failed"
+    finally:
+        persistence_mod.SQLitePersistence.save_from = orig_save  # type: ignore[method-assign]
+
+    assert nonce_b in app.state.store.nonces
+    assert len(app.state.store.audit_logs) >= audit_count_before
+
+    # User B can still complete their check-in using the in-flight nonce.
+    complete = client.post(
+        "/v1/check-ins/complete",
+        headers=headers_b,
+        json={
+            "nonce": nonce_b,
+            "quest_id": "q_neighbourhood",
+            "spot_id": "sp_sminka",
+            "simulate_at_spot": True,
+        },
+    )
+    assert complete.status_code == 200
+    assert complete.json()["data"]["points_awarded"] == 100
+
+
+def test_concurrent_mutating_requests_serialized_under_persist_lock(tmp_path: Path) -> None:
+    import asyncio
+    import threading
+
+    import httpx
+
+    from app.infra import persistence as persistence_mod
+    from app.infra.store import InMemoryStore
+
+    db_file = tmp_path / "concurrent_persist_lock.db"
+    app = create_app(
+        Settings(
+            env="development",
+            sqlite_path=str(db_file),
+            app_secret_key="test-secret-key-for-waymark-unit-tests-1234",
+            log_hash_secret="test-log-hash-secret-for-waymark-1234",
+        )
+    )
+
+    orig_save = persistence_mod.SQLitePersistence.save_from
+    first_in_save = threading.Event()
+    second_entered_save = threading.Event()
+    call_count = 0
+
+    def _controlled_save(self: persistence_mod.SQLitePersistence, store: InMemoryStore) -> None:
+        nonlocal call_count
+        call_count += 1
+        current = call_count
+        if current == 1:
+            first_in_save.set()
+            # Give the concurrent request time to attempt entering save_from / call_next.
+            second_entered_save.wait(timeout=0.15)
+            raise RuntimeError("simulated first request save failure")
+        second_entered_save.set()
+        orig_save(self, store)
+
+    persistence_mod.SQLitePersistence.save_from = _controlled_save  # type: ignore[method-assign]
+    try:
+
+        async def _run() -> tuple[httpx.Response, httpx.Response]:
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
+                t1 = asyncio.create_task(
+                    ac.post(
+                        "/v1/auth/signup",
+                        json={
+                            "email": "race_fail@example.com",
+                            "password": "StrongPassword123!",
+                            "display_name": "Race Fail",
+                        },
+                    )
+                )
+                await asyncio.to_thread(first_in_save.wait, 2.0)
+                t2 = asyncio.create_task(
+                    ac.post(
+                        "/v1/auth/signup",
+                        json={
+                            "email": "race_commit@example.com",
+                            "password": "StrongPassword123!",
+                            "display_name": "Race Commit",
+                        },
+                    )
+                )
+                return await asyncio.gather(t1, t2)
+
+        r1, r2 = asyncio.run(_run())
+    finally:
+        persistence_mod.SQLitePersistence.save_from = orig_save  # type: ignore[method-assign]
+
+    assert r1.status_code == 503
+    assert r2.status_code == 200
+    assert "race_fail@example.com" not in app.state.store.accounts_by_email
+    assert "race_commit@example.com" in app.state.store.accounts_by_email
+
+    reloaded = InMemoryStore()
+    persistence_mod.SQLitePersistence(db_file).load_into(reloaded)
+    assert "race_fail@example.com" not in reloaded.accounts_by_email
+    assert "race_commit@example.com" in reloaded.accounts_by_email
 
 
 def test_cleanup_uploaded_keys_runs_outside_store_lock_on_checkin_failure() -> None:

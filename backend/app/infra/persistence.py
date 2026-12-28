@@ -88,9 +88,8 @@ def load_store_snapshot(
 
     When ``reset_missing`` is True, any persisted collection omitted from ``rows`` is reset
     to empty so reloading from an empty/partial durable store clears uncommitted in-memory state.
-    ``nonces`` and ``audit_logs`` are not persisted in ``dump_store_snapshot``; when reloading
-    with ``reset_missing=True`` they are reset inside the same ``store.lock`` acquisition so
-    uncommitted entries from a failed request cannot survive rollback.
+    ``nonces`` and ``audit_logs`` are intentionally preserved across reloads so an unrelated
+    failed request never invalidates another user's in-flight nonce or erases security audit logs.
     """
     if not rows and not reset_missing:
         return
@@ -263,10 +262,6 @@ def load_store_snapshot(
             store.relics = relics
         if league_seed is not None:
             store.league_seed = league_seed
-        if reset_missing:
-            # nonces and audit_logs are not persisted; reset them atomically with the rest of the store.
-            store.nonces = {}
-            store.audit_logs = []
 
 
 class SQLitePersistence:

@@ -1044,6 +1044,8 @@ class CheckInService:
         except Exception:
             self._cleanup_uploaded_keys(uploaded_keys, request_id)
             raise
+        # TODO(M4): Server-side uploads can leave orphaned GCS objects if post-handler
+        # persistence fails with 503. Replaced by client presigned URL uploads in M4.
         primary_snap_url: str | None = cleaned_snap_urls[0] if cleaned_snap_urls else None
 
         try:
