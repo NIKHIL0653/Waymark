@@ -31,3 +31,6 @@ __pycache__/
 Thumbs.db
 .vscode/
 .idea/
+
+# Temp files
+*.tmp.json
