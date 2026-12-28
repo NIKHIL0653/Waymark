@@ -22,9 +22,19 @@ def haversine_meters(lat1: float, lng1: float, lat2: float, lng2: float) -> floa
 def _trim_route_endpoints(
     points: list[list[float]], trim_meters: float = PUBLIC_ROUTE_TRIM_METERS
 ) -> list[list[float]]:
-    """Trim start/end of public trails so home/work endpoints are never exposed."""
-    if len(points) < 3:
+    """Trim start/end of long public trails (>= 600 m) to hide home/work endpoints.
+
+    Short public checkpoint quests (< 600 m) keep their recorded trail so the map
+    renders real movement between public spots instead of falling back to an empty sketch.
+    """
+    if len(points) < 2:
         return []
+    total = sum(
+        haversine_meters(points[i - 1][0], points[i - 1][1], points[i][0], points[i][1])
+        for i in range(1, len(points))
+    )
+    if total < trim_meters * 3:
+        return points
     start_idx = 0
     acc = 0.0
     for i in range(1, len(points)):

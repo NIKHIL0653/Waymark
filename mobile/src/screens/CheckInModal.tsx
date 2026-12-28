@@ -304,12 +304,20 @@ export function CheckInModal({
     let webWatchId: number | null = null;
     let nativeSub: Location.LocationSubscription | null = null;
 
+    let lastTrailPt: RoutePoint | null = routePoints.length > 0 ? routePoints[routePoints.length - 1] : null;
     const handlePoint = (lat: number, lng: number, accuracy: number, isMock = false) => {
       if (!active) return;
       const pt = { lat, lng };
-      onAddRoutePoint(pt);
       setLastCoords({ lat, lng, accuracyMeters: accuracy, isMockLocation: isMock });
       setGpsStatus('locked');
+      // Filter noisy GPS jitter so the recorded trail stays smooth on the map.
+      if (accuracy > 35) return;
+      if (lastTrailPt) {
+        const movedMeters = haversineKm(lastTrailPt, pt) * 1000;
+        if (movedMeters < 5 || movedMeters > 150) return;
+      }
+      lastTrailPt = pt;
+      onAddRoutePoint(pt);
     };
 
     if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.geolocation) {

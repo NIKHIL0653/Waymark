@@ -116,6 +116,10 @@ export function LiveMapView({
     center: ${startCenter},
     zoom: 17,
     zoomControl: false,
+    preferCanvas: true,
+    zoomAnimation: false,
+    fadeAnimation: false,
+    markerZoomAnimation: false,
     dragging: ${isInteractive},
     scrollWheelZoom: ${isInteractive},
     doubleClickZoom: ${isInteractive},
@@ -130,7 +134,9 @@ export function LiveMapView({
   }).addTo(map);
 
   const checkpointLayer = L.layerGroup().addTo(map);
-  const routeLayer = L.layerGroup().addTo(map);
+  let routePolyline = null;
+  let startDot = null;
+  let finishMarker = null;
   let userHalo = null;
   let userDot = null;
   let hasFitted = false;
@@ -176,30 +182,43 @@ export function LiveMapView({
     }
     cps.forEach((cp) => boundsPts.push([cp.lat, cp.lng]));
 
-    routeLayer.clearLayers();
     if (pts.length >= 2) {
-      L.polyline(pts, {
-        color: stroke,
-        weight: 5,
-        opacity: 0.95,
-        lineCap: 'round',
-        lineJoin: 'round'
-      }).addTo(routeLayer);
-      L.circleMarker(pts[0], {
-        radius: 7,
-        color: '#14121A',
-        weight: 2.5,
-        fillColor: '#4ADE80',
-        fillOpacity: 1
-      }).addTo(routeLayer);
+      if (!routePolyline) {
+        routePolyline = L.polyline(pts, {
+          color: stroke,
+          weight: 5,
+          opacity: 0.95,
+          lineCap: 'round',
+          lineJoin: 'round'
+        }).addTo(map);
+      } else {
+        routePolyline.setLatLngs(pts);
+        routePolyline.setStyle({ color: stroke });
+      }
+      if (!startDot) {
+        startDot = L.circleMarker(pts[0], {
+          radius: 7,
+          color: '#14121A',
+          weight: 2.5,
+          fillColor: '#4ADE80',
+          fillOpacity: 1
+        }).addTo(map);
+      } else {
+        startDot.setLatLng(pts[0]);
+      }
       if (data.showFinishPin) {
-        const finishIcon = L.divIcon({
-          className: 'finish-pin',
-          html: '<div style="width:18px;height:18px;border-radius:9px;background:#14121A;border:2.5px solid #FFFFFF;box-shadow:0 2px 6px rgba(0,0,0,0.3);display:flex;align-items:center;justify-content:center;color:#FFFFFF;font-size:10px;font-weight:700;">✓</div>',
-          iconSize: [18, 18],
-          iconAnchor: [9, 9]
-        });
-        L.marker(pts[pts.length - 1], { icon: finishIcon }).addTo(routeLayer);
+        const lastPt = pts[pts.length - 1];
+        if (!finishMarker) {
+          const finishIcon = L.divIcon({
+            className: 'finish-pin',
+            html: '<div style="width:18px;height:18px;border-radius:9px;background:#14121A;border:2.5px solid #FFFFFF;box-shadow:0 2px 6px rgba(0,0,0,0.3);display:flex;align-items:center;justify-content:center;color:#FFFFFF;font-size:10px;font-weight:700;">✓</div>',
+            iconSize: [18, 18],
+            iconAnchor: [9, 9]
+          });
+          finishMarker = L.marker(lastPt, { icon: finishIcon }).addTo(map);
+        } else {
+          finishMarker.setLatLng(lastPt);
+        }
       }
       pts.forEach((p) => boundsPts.push(p));
     }
