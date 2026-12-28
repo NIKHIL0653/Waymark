@@ -53,7 +53,7 @@ jobs:
       - name: Test (pytest)
         env:
           DATABASE_URL: postgresql://waymark:waymark_ci_password@localhost:5432/waymark_test
-        run: uv run --extra dev pytest -v
+        run: uv run --extra dev --extra gcp pytest -v
 
   mobile:
     runs-on: ubuntu-latest
