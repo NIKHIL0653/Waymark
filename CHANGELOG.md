@@ -1,68 +1,77 @@
 # Changelog
 
-All notable changes to **Waymark** will be documented in this file.
+All notable changes to **Waymark** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Changed
-- **Rebrand & Workspace Layout:** Moved all generated code (`backend/`, `mobile/`, `docker-compose.yml`, `.gitignore`, `README.md`, `CHANGELOG.md`) into the `Waymark/` folder and renamed the app, package IDs (`com.waymark.app`), API service (`waymark-api`), invite codes (`WAYMARK-*`), and UI branding from AtlasQuest to **Waymark**.
+### Current Live Deployment State (2026-12-28)
+- **Web PWA (GitHub Pages):** `https://nikhil0653.github.io/Waymark/` — live, zero console errors, auto-deployed from `main` via `.github/workflows/deploy.yml`.
+- **Backend API (GCP Cloud Run):** `https://waymark-api-5ntvoxpjdq-uc.a.run.app` (`us-central1`, `min-instances=0`, `max-instances=2`, `512Mi`).
+- **Cloud SQL (PostgreSQL 16):** `waymark-db` (`us-central1`, `db-f1-micro`) — **provisioned, currently `STOPPED`** (compute paused to save cost).
+- **Cloud Storage (GCS):** `waymark-media-project-f7dbacd9-8e41-418c-8f2` (`US-CENTRAL1`, private bucket for EXIF-stripped `.webp` snaps).
+- **Verification:** `pytest` **34/34 passed** · `tsc --noEmit` **0 errors** · HEAD at `8cb0efa`.
 
 ### Added
-- **Architecture & Governance:** Approved v1 architecture design doc (`docs/designs/atlasquest-v1-architecture.md`), `CHANGELOG.md`, `docker-compose.yml`, and `README.md` with Windows local + EAS App Store/Play Store instructions.
-- **Backend (`backend/`):**
-  - Clean Architecture FastAPI `/v1` gateway (`core/`, `domain/`, `infra/`, `api/v1/`).
-  - 12-factor validated config via `pydantic-settings` and structured JSON logging (`structlog` + HMAC-SHA256 `user_id_hash`, `request_id`, `latency_ms`, `error_code`).
-  - Health probes: `/healthz` (liveness) and `/readyz` (readiness).
-  - In-process sliding-window `RateLimiter` protocol (drop-in swappable to Upstash Redis for Stage 1 multi-instance scale).
-  - `PrivacySanitizer` single choke-point stripping exact GPS coordinates, accuracy, raw altitude, and precise timestamps from all public/social payloads.
-  - `MediaService.finalize` synchronous Pillow EXIF/XMP/IPTC GPS metadata stripper (`<= 2 MB` limit, pixel-only WebP re-encode).
-  - Single-use `check_in_nonce` replay-attack protection bound to `{user_id, spot_id, quest_id}` with 5-minute TTL.
-  - Auth & Profile creation APIs: signup/login/demo-token auth, live `@handle` availability check, onboarding completion, macro-region-only privacy defaults, profile export (`GET /v1/me/export`), and soft-delete (`DELETE /v1/me`).
-  - Seeded dual-track quests (Expedition, City Micro-Quest, Seasonal Drop, Anywhere), verified spots, enamel badges, Co-op Party Quest demo data, and World Pulse feed.
-  - Automated `pytest` suite covering `PrivacySanitizer`, EXIF stripping, `check_in_nonce` replay protection, handle validation/conflict, account deletion, and full happy-path flows.
-- **Mobile (`mobile/`):**
-  - Expo React Native + TypeScript (`strict: true`) + Expo Router app supporting **iOS, Android, and Web Preview**.
-  - Dark-mode-first **iOS-compatible Liquid Glass** theme (`#090D0B` OLED canvas, `expo-blur` fixed-chrome glass tab bar/FAB/modals, solid translucent cards for 60fps Android scrolling).
-  - shadcn-inspired component foundation (`components/ui/`) + toast/animation UX (`ToastProvider` modeled on Sonner) + haptic feedback (`expo-haptics`).
-  - Full interactive flows working out-of-the-box locally (connects to FastAPI when running, with seamless local demo fallback):
-    - Auth / Login / Sign Up (Email, Google/Apple buttons ready for Supabase OAuth)
-    - Onboarding Profile Creation (`@handle` live check, display name, enamel avatar picker, macro-region, terrain preference, locked privacy summary)
-    - `Pulse` (World Pulse Global/Following/Near You feed + Kudos + Bookmark Quest)
-    - `Quests` (Filter by Expedition / City / Seasonal / Anywhere + spot checklist + download offline toggle)
-    - `+ Check In` (Live geofence simulation/real GPS + optional live snap capture + stamp unlock + toast + haptic)
-    - `Parties` (Co-op Friend Quests with Async Relay progress)
-    - `Board` (`Board` pin showcase · `Gallery` live snaps with bottom-right Quest badge · `Activity` timeline · Settings with Data Export & Delete Account)
-  - `app.json` + `eas.json` configured for **Google Play Store (AAB)** and **Apple App Store / TestFlight (IPA)** via EAS Build.
+- **Architecture & Roadmap Docs:**
+  - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — layer-by-layer system diagram, Auth/OTP & multi-stop quest verification sequences, user workflows, and Editorial Purple design workflow.
+  - [docs/NEXT_STEPS_PRODUCTION.md](docs/NEXT_STEPS_PRODUCTION.md) — prioritized production-readiness checklist (Postgres wiring, migrations, Resend domain, OAuth, observability, native builds).
+- **CI/CD Pipeline (GitHub → Cloud Run + GitHub Pages + EAS OTA):**
+  - `.github/workflows/deploy.yml`: runs `verify-backend` (`pytest`), `verify-mobile` (`npm ci` + `tsc --noEmit`), `backend-cloudrun` (Service Account Key / WIF auth, automated `CORS_ORIGINS`, conditional `RESEND_API_KEY` & `EMAIL_FROM_ADDRESS` forwarding), `mobile-ota` (`eas-cli update --branch preview`), and `Deploy Web PWA to GitHub Pages` (`baseUrl: '/Waymark'`, `.nojekyll`, `404.html` SPA fallback).
+- **Editorial Purple Design System & Redesigned Screens:**
+  - Visual direction: Strava data energy + Substack editorial calm (`#FBFAF8` warm paper, `#5B4BD5` primary purple, `Newsreader_500Medium` serif headings, `Inter` tabular numerals).
+  - Reusable inline SVG `Badge.tsx` (`viewBox="0 0 120 136"`, 4 tiers: `starter`, `explorer`, `summit`, `monster`; 7 emblems; `earned`/`locked`/`unlocking` states; `BadgeGrid`).
+  - Redesigned **Feed (`PulseScreen.tsx`)**: flat editorial layout (no card boxes), blurred top bar, chat icon removed, 24h status rings, real `LiveMapView` trail rendering.
+  - Redesigned **Explore (`QuestsScreen.tsx`)**: 2-column Strava-style grid with SVG reward badges, underline tabs, filter pills.
+  - Redesigned **Story Viewer (`StoryViewerModal.tsx`)**: high-contrast dark obsidian poster with 4.5s auto-advancing segmented progress bar across users.
+  - Redesigned **Profile (`BoardScreen.tsx`)**: 4 flat tabs (`Progress` with 7-day streak + 12-week trend chart + 2×2 KPI grid, `Activities`, `Gallery`, `More` with Trophy Case and hairline-divided `Export my data` / `Sign out` / `Delete account`).
+  - Minimal full-screen purple `WelcomeSuccessScreen.tsx` (`Welcome` + plain `Start exploring`, shown only once after initial signup + OTP verification).
+- **Real Quest & Multi-Stop Trail Recording:**
+  - Replaced seeded dummy quests with the single real **`Neighbourhood Quest`** (`q_neighbourhood`) in Picnic Garden, Kolkata: **Sanjay Kirana Store** (`22.527571, 88.388681`, `15 m` radius, `100 pts`) and **Sminka** (`22.52762, 88.38848`, `15 m` radius, `100 pts`).
+  - Continuous multi-stop GPS trail recording (`CheckInModal.tsx` + `LiveMapView.tsx` using free OpenStreetMap tiles + `QuestCompleteModal.tsx`), persistent floating recording bar across tabs, `Exit Quest?` confirmation prompt, `WebLiveCamera` capture on web, `STOPS` metric replacing dummy elevation, and `±35 m` GPS accuracy gate.
+- **Social Backend Production Layer:**
+  - Added `backend/migrations/003_social_prod.sql` and `backend/migrations/004_rls_and_app_user.sql`.
+  - Added `SocialService` (`backend/app/domain/social_services.py`), refresh/logout/password reset endpoints, `GET /v1/users/me/following`, `CommentsSheet.tsx`, `NotificationsScreen.tsx`, `UserSearchModal.tsx`, and Join Squad by invite code.
+
+### Fixed
+- **Duplicate Signup OTP Hijack (`8cb0efa`):**
+  - Stopped `AuthScreen.tsx` from catching `email_taken` (HTTP `409`) and auto-sending a passwordless login OTP; it now clears the password and switches cleanly to **Log in** mode.
+  - Blocked `send_email_otp(purpose="verify_email")` on already-verified accounts (`409 email_already_verified`) in `backend/app/domain/services.py`.
+  - Added regression tests in `backend/tests/test_email_otp.py` (34/34 backend tests passing).
+- **Silent OTP Delivery Failure (`92c8647`):**
+  - Added `UnconfiguredEmailSender` and `EmailDeliveryError` (HTTP `503`) so Cloud Run (`K_SERVICE` / `staging` / `production`) fails loudly instead of silently returning `{"sent": true}` when `RESEND_API_KEY` is missing.
+  - Cleared burned OTP cooldown records when email delivery throws.
+  - Updated `AuthScreen.tsx` so `"code sent"` is only shown when `sendEmailOtp` actually succeeds.
+- **AuthScreen Web Crash (`ea4070f`):**
+  - Isolated `Google.useIdTokenAuthRequest` into `GoogleAuthBridge` (mounted only when `EXPO_PUBLIC_GOOGLE_CLIENT_ID` is configured) so clicking **Let's go** on GitHub Pages no longer throws `webClientId must be defined`.
+- **GitHub Pages Blank Screen (`153f1fd` + `f4b7484` + `25fa8b3`):**
+  - Added `dist/.nojekyll` so GitHub Pages serves `_expo/` static assets.
+  - Pinned `expo-font@13.0.4` and `expo-updates@0.27.5` (SDK 52) to eliminate `Uncaught Error: Module implementation must be a class` caused by `expo-font@58` calling 2-arg `registerWebModule`.
+  - Synced 36 missing `@babel/preset-env` transitive entries in `mobile/package-lock.json` so `npm ci` passes in GitHub Actions.
+- **Workflow & Security Fixes:**
+  - Removed `dev_code` leakage from API responses outside `env == "test"`.
+  - Fixed `delete_account()` to remove `accounts_by_email` and `email_otps` entries so deleted accounts can cleanly re-register.
+  - Gated `WelcomeSuccessScreen` on `!onboarding_completed` so returning logins skip it.
+  - Switched `LiveMapView` from CartoDB (API key required) to free OpenStreetMap tiles.
+
+### Changed
+- **Rebrand & Workspace Layout:** Moved all generated code (`backend/`, `mobile/`, `docker-compose.yml`, `.gitignore`, `README.md`, `CHANGELOG.md`) into `Waymark/` and renamed package IDs (`com.waymark.app`), API service (`waymark-api`), invite codes (`WAYMARK-*`), and UI branding from AtlasQuest to **Waymark**.
+- **Web-First Testing Strategy:** Chosen **GitHub Pages Web PWA** for instant iPhone testing via Safari → Add to Home Screen (bypassing the iOS App Store Expo Go SDK 58 vs project SDK 52 mismatch).
 
 ### Security
 - Blocked `simulate_at_spot` outside `development`/`test` environments (`403 simulation_disabled`).
-- Added fail-fast startup validation rejecting `dev-` placeholder secrets (`APP_SECRET_KEY`, `LOG_HASH_SECRET`) when `ENV=production`.
-- Rejected duplicate `(user_id, spot_id)` check-ins (`409 spot_already_cleared`) to prevent infinite points farming.
-- Evicted empty/stale IP keys from `InMemorySlidingWindowRateLimiter` and expired/used nonces from `CheckInService.create_intent`.
-- Zero public exact GPS coordinates or exact UTC timestamps in any public/social response.
-- All uploaded snaps pass through EXIF GPS metadata stripping before storage/display.
-- No hardcoded secrets; all environment settings validated at startup.
+- Fail-fast startup validation rejecting `dev-` placeholder secrets (`APP_SECRET_KEY`, `LOG_HASH_SECRET`) when `ENV=production`.
+- Duplicate `(user_id, spot_id)` check-in rejection (`409 spot_already_cleared`).
+- Single-use `check_in_nonce` replay protection bound to `{user_id, spot_id, quest_id}` (5-min TTL).
+- Zero public exact GPS coordinates or precise UTC timestamps (`PrivacySanitizer` choke-point).
+- EXIF/XMP/IPTC GPS metadata stripping via Pillow before storing `.webp` snaps.
+- Duplicate signup rejection (`409 email_taken`) and verified-email OTP block (`409 email_already_verified`).
+- No hardcoded secrets; all environment settings validated via `pydantic-settings`.
 
-### Fixed
-- `PulseService.list_feed` and `PulseScreen` no longer fall back to global posts when `Following` or `Near You` is empty.
-- `OnboardingScreen` now checks live handle availability via `GET /v1/profiles/check-handle` and loads `macro_regions` from `GET /v1/meta/options`.
-- Removed dead `QuestService.get_quest_and_spot` method and unused `expo-camera`/`expo-location` dependencies/permissions until native capture is wired.
-- Guarded `AsyncStorage` persistence against oversized base64 snap blobs (>100 KB).
-- Added 6 backend regression tests covering prod secret validation, simulation block, geofence miss, duplicate check-in, rate limiter `429`, empty Pulse filters, kudos/bookmark/party creation, and nonce eviction.
-- Finalized Phase 1 multi-snap check-in (`snap_base64_list`, max 3 EXIF-stripped snaps saved to `gallery_snaps` with a single `+15%` bonus cap) and added `test_multi_snap_check_in_saves_all_three_with_single_bonus`.
-- Migrated backend infrastructure target from Cloudflare R2 / Supabase to **all-in-one GCP** (Cloud Run + Cloud SQL Postgres/PostGIS + Google Cloud Storage + Secret Manager + Firebase Auth): added `backend/cloudbuild.yaml`, `backend/app/infra/gcs.py`, optional `gcp` dependency extra, and updated `.env`/`.env.example` and `config.py`.
-- **Phase 2 complete (`backend/` + `mobile/`):**
-  - **Mystery Buddy** (`MysteryBuddyService`, `/v1/mystery`, `MysteryModal.tsx` embedded in `BoardScreen.tsx`): 6-stage gradual reveal, macro-region/timezone privacy, quest-gated short notes (`note_tokens`), advance/re-pair.
-  - **Community Spot Nominations** (`NominationService`, `/v1/nominations`, inline card in `QuestsScreen.tsx`): automated Layer 1 Safety Gate rejecting restricted keywords (`private`, `school`, `hospital`, `military`, etc.).
-  - **Traveling Digital Relics** (`RelicService`, `/v1/relics`, `PartiesScreen.tsx` `Relics` tab): chain-of-custody stamping using macro-region only.
-  - **Shadow Leagues** (`LeagueService`, `/v1/leagues/me`, `PartiesScreen.tsx` `Leagues` tab): weekly matched mini-bracket rankings.
-  - Added `backend/tests/test_phase2.py` (all 16 backend tests pass).
-- **Phase 3 foundation:**
-  - Added `GCSMediaStore.delete_object` (ignores `404`), called on `delete_account` so deleted users' `.webp` snaps are purged from GCS.
-  - Added `backend/migrations/001_init_schema.sql` (idempotent Cloud SQL Postgres 16 + PostGIS schema inside private `app` schema with GiST spatial indexes).
-  - Wired `expo-location` foreground GPS coordinates & mock-location flag into `CheckInModal.tsx` / `AppContext.tsx`.
-  - Added `.github/workflows/ci.yml` running backend `pytest` and mobile `tsc --noEmit` on push/PR.
-- Updated `README.md` paths for the `Waymark\` folder.
+### Known Gaps (Tracked in [docs/NEXT_STEPS_PRODUCTION.md](docs/NEXT_STEPS_PRODUCTION.md))
+- `PostgresStore` is instantiated in `backend/app/main.py` as `app.state.db`, **but domain services still read/write `InMemoryStore` + ephemeral local SQLite** — Cloud Run restarts reset data until services persist through Postgres.
+- Cloud SQL `waymark-db` is currently `STOPPED` (to avoid ~$9–10/mo idle cost).
+- `EMAIL_FROM_ADDRESS` is not yet configured on Cloud Run (Resend sandbox sender delivers only to the Resend account owner).
+- `EXPO_PUBLIC_GOOGLE_CLIENT_ID` is not yet set in GitHub Actions Secrets for the GitHub Pages web build.
