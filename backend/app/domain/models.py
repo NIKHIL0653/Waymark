@@ -200,6 +200,8 @@ class PulsePost(BaseModel):
     points_awarded: int
     elevation_label: str
     quest_progress: str
+    visited_spots: list[str] = Field(default_factory=list)
+    quest_completed: bool = False
     caption: str
     image_url: str | None = None
     route_points: list[list[float]] = Field(default_factory=list)

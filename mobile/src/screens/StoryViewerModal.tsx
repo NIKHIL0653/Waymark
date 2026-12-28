@@ -1,17 +1,23 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Image, Modal, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { RotateCcw, Share2, X } from 'lucide-react-native';
 import { Avatar } from '@/components/ui/Avatar';
 import { BadgeIcon } from '@/components/BadgeIcon';
+import { LiveMapView } from '@/components/ui/LiveMapView';
 import { theme } from '@/theme/tokens';
 import { PulsePostModel } from '@/types/domain';
 
 const STORY_DURATION_MS = 4500;
 
 function isRealPhoto(url: string | null): url is string {
-  return typeof url === 'string' && url.trim().length > 260;
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return true;
+  if (trimmed.startsWith('data:image/')) return trimmed.length > 60;
+  return false;
 }
 
 interface UserStoryGroup {
@@ -35,68 +41,6 @@ function groupStoriesByUser(stories: PulsePostModel[]): UserStoryGroup[] {
     }
   }
   return Array.from(map.values());
-}
-
-/**
- * Full-bleed Strava-style topographic route poster backdrop.
- */
-function StoryMapPoster({ seed }: { seed: string }): React.ReactElement {
-  let hash = 0;
-  for (let i = 0; i < seed.length; i += 1) {
-    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
-  }
-  const variant = Math.abs(hash) % 3;
-
-  const routePath =
-    variant === 0
-      ? 'M 58 290 L 96 185 L 154 205 L 190 128 L 260 225 L 320 350'
-      : variant === 1
-        ? 'M 52 245 L 125 140 L 185 215 L 245 125 L 295 250 L 332 340'
-        : 'M 64 310 L 118 220 L 160 150 L 222 178 L 278 118 L 326 320';
-
-  const startX = variant === 0 ? 58 : variant === 1 ? 52 : 64;
-  const startY = variant === 0 ? 290 : variant === 1 ? 245 : 310;
-  const endX = variant === 0 ? 320 : variant === 1 ? 332 : 326;
-  const endY = variant === 0 ? 350 : variant === 1 ? 340 : 320;
-
-  return (
-    <Svg
-      width="100%"
-      height="100%"
-      viewBox="0 0 380 560"
-      preserveAspectRatio="xMidYMid slice"
-      style={StyleSheet.absoluteFill}
-    >
-      <Rect x={0} y={0} width={380} height={560} fill="#14131A" />
-      <Path d="M-20 80 Q110 20 220 90 T420 65" fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth={1.2} />
-      <Path d="M-20 155 Q120 95 250 175 T420 140" fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth={1.2} />
-      <Path d="M-20 230 Q105 170 230 250 T420 210" fill="none" stroke="rgba(255,255,255,0.05)" strokeWidth={1.2} />
-      <Path d="M-20 315 Q130 265 265 340 T420 295" fill="none" stroke="rgba(255,255,255,0.05)" strokeWidth={1.2} />
-      <Path d="M-20 400 Q115 355 245 430 T420 385" fill="none" stroke="rgba(255,255,255,0.04)" strokeWidth={1.2} />
-      <Path d="M70 0 L145 560 M185 0 L240 560 M300 0 L215 560" fill="none" stroke="rgba(255,255,255,0.04)" strokeWidth={1} />
-      <Path d="M0 190 L380 120 M0 340 L380 270" fill="none" stroke="rgba(255,255,255,0.04)" strokeWidth={1} />
-      <Path
-        d={routePath}
-        fill="none"
-        stroke="#5B4BD5"
-        strokeWidth={18}
-        strokeOpacity={0.22}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <Path
-        d={routePath}
-        fill="none"
-        stroke="#8B7BEA"
-        strokeWidth={4.5}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <Circle cx={startX} cy={startY} r={6} fill="#0B0A0F" stroke="#FFFFFF" strokeWidth={2.5} />
-      <Circle cx={endX} cy={endY} r={12} fill="#8B7BEA" fillOpacity={0.28} />
-      <Circle cx={endX} cy={endY} r={6} fill="#FFFFFF" stroke="#5B4BD5" strokeWidth={2.5} />
-    </Svg>
-  );
 }
 
 export function StoryViewerModal({
@@ -247,8 +191,16 @@ export function StoryViewerModal({
           <View style={styles.posterCard}>
             {photoUrl ? (
               <Image source={{ uri: photoUrl }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+            ) : activeStory.route_points && activeStory.route_points.length >= 2 ? (
+              <LiveMapView
+                points={activeStory.route_points.map(([lat, lng]) => ({ lat, lng }))}
+                interactive={false}
+                showFinishPin
+                strokeColor={theme.colors.purple500}
+                height="100%"
+              />
             ) : (
-              <StoryMapPoster seed={activeStory.id} />
+              <View style={[StyleSheet.absoluteFill, { backgroundColor: '#14131A' }]} />
             )}
 
             <Svg
@@ -304,7 +256,12 @@ export function StoryViewerModal({
               </View>
 
               <Text style={styles.spotTitle} numberOfLines={2}>
-                {activeStory.spot_name}
+                {activeStory.quest_title || activeStory.spot_name}
+              </Text>
+              <Text style={styles.authorMeta} numberOfLines={2}>
+                {activeStory.visited_spots && activeStory.visited_spots.length > 0
+                  ? activeStory.visited_spots.join(' · ')
+                  : activeStory.spot_name}
               </Text>
 
               {activeStory.caption ? (

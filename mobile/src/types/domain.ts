@@ -101,6 +101,8 @@ export interface PulsePostModel {
   points_awarded: number;
   elevation_label: string;
   quest_progress: string;
+  visited_spots?: string[];
+  quest_completed?: boolean;
   caption: string;
   image_url: string | null;
   route_points?: [number, number][];

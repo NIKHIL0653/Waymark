@@ -1118,10 +1118,25 @@ class CheckInService:
                 ),
             )
 
+            visited_spot_objs = [
+                s
+                for s in quest.spots
+                if any(c.user_id == user_id and c.spot_id == s.id for c in self._store.check_ins)
+            ]
+            cleared_count = len(visited_spot_objs)
+            is_quest_completed = cleared_count >= len(quest.spots)
+            post_badge = self._store.badges[quest.badge_id] if is_quest_completed else badge
+            post_route = _downsample_route_points(route_points, max_points=60)
+            if len(post_route) < 2 and len(visited_spot_objs) >= 2:
+                post_route = [[round(s.lat, 5), round(s.lng, 5)] for s in visited_spot_objs]
+
             pulse_post: PulsePost | None = None
             if publish_to_pulse and updated_profile.pulse_visibility != "private":
-                cleared_count = sum(
-                    1 for s in quest.spots if any(c.user_id == user_id and c.spot_id == s.id for c in self._store.check_ins)
+                visited_names = [s.name for s in visited_spot_objs]
+                default_caption = (
+                    f"Completed {quest.title}."
+                    if is_quest_completed
+                    else f"Verified check-in at {spot.name}."
                 )
                 pulse_post = PulsePost(
                     id=str(uuid.uuid4()),
@@ -1133,14 +1148,16 @@ class CheckInService:
                     quest_title=quest.title,
                     spot_name=spot.name,
                     region=spot.region,
-                    badge_icon=badge.icon,
-                    badge_name=badge.name,
+                    badge_icon=post_badge.icon,
+                    badge_name=post_badge.name,
                     points_awarded=total_award,
                     elevation_label=f"{spot.elevation_meters}m",
                     quest_progress=f"{cleared_count} / {len(quest.spots)} cleared",
-                    caption=caption.strip() or f"Verified check-in at {spot.name}.",
+                    visited_spots=visited_names,
+                    quest_completed=is_quest_completed,
+                    caption=caption.strip() or default_caption,
                     image_url=primary_snap_url,
-                    route_points=_downsample_route_points(route_points, max_points=60),
+                    route_points=post_route,
                     feed_scope="global",
                     kudos_count=1,
                     created_at=now,
@@ -1159,7 +1176,7 @@ class CheckInService:
 
             return {
                 "check_in_id": record.id,
-                "quest_completed": cleared_count >= len(quest.spots),
+                "quest_completed": is_quest_completed,
                 "cleared_spots": cleared_count,
                 "total_spots": len(quest.spots),
                 "points_awarded": spot.points,

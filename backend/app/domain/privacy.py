@@ -98,6 +98,8 @@ class PrivacySanitizer:
             "points_awarded": post.points_awarded,
             "elevation_label": post.elevation_label,
             "quest_progress": post.quest_progress,
+            "visited_spots": post.visited_spots,
+            "quest_completed": post.quest_completed,
             "caption": post.caption,
             "image_url": post.image_url,
             "route_points": post.route_points,

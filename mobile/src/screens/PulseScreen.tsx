@@ -25,8 +25,8 @@ import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { apiRequest } from '@/services/api';
 import { Avatar } from '@/components/ui/Avatar';
+import { Badge } from '@/components/Badge';
 import { BadgeIcon } from '@/components/BadgeIcon';
-import { RouteSketch } from '@/components/ui/MagicUI';
 import { LiveMapView } from '@/components/ui/LiveMapView';
 import { SkeletonShimmer } from '@/components/ui/MotionPrimitives';
 import { CommentsSheet } from '@/screens/CommentsSheet';
@@ -222,21 +222,26 @@ export function PulseScreen({
         {pulse.map((post, idx) => {
           const photoUrl = isRealPhoto(post.image_url) ? post.image_url : null;
           const cleanProgress = post.quest_progress.replace(' cleared', '');
+          const [clearedNum, totalNum] = cleanProgress.split('/').map((n) => Number(n.trim()));
+          const isCompleted =
+            Boolean(post.quest_completed) ||
+            (Number.isFinite(clearedNum) && Number.isFinite(totalNum) && totalNum > 0 && clearedNum >= totalNum);
+          const visitedList =
+            post.visited_spots && post.visited_spots.length > 0
+              ? post.visited_spots.join(' · ')
+              : post.spot_name;
           const isMine = post.author_handle === profile?.handle;
           const isFollowing = followedHandles.includes(post.author_handle);
 
           return (
             <View key={post.id}>
               <View style={styles.flatPost}>
-                {/* Header */}
+                {/* Header (clean — no tag pill next to author name) */}
                 <View style={[styles.postHeader, styles.padX]}>
                   <Avatar name={post.author_name} size={42} />
                   <View style={{ flex: 1, gap: 2 }}>
                     <View style={styles.authorLine}>
                       <Text style={styles.authorName}>{post.author_name}</Text>
-                      <View style={styles.badgeTag}>
-                        <Text style={styles.badgeTagText}>{post.badge_name.split(' ')[0].toUpperCase()}</Text>
-                      </View>
                       {!isMine ? (
                         <Pressable onPress={() => void toggleFollow(post.author_handle)} hitSlop={6}>
                           <Text
@@ -273,48 +278,79 @@ export function PulseScreen({
                   </Pressable>
                 </View>
 
-                {/* Title & Caption */}
-                <View style={[styles.titleBlock, styles.padX]}>
-                  <Text style={styles.postTitle}>{post.spot_name}</Text>
-                  {post.caption ? (
-                    <Text style={styles.caption} numberOfLines={3}>
-                      {post.caption}
+                {/* Title, Visited Locations & Completion Badge (Strava-style row, zero overlap) */}
+                <View style={[styles.titleRow, styles.padX]}>
+                  <View style={styles.titleBlock}>
+                    <Text
+                      style={[styles.postTitle, isCompleted && styles.postTitleHighlight]}
+                      numberOfLines={2}
+                    >
+                      {post.quest_title || post.spot_name}
                     </Text>
+                    <Text style={styles.visitedSpots} numberOfLines={3}>
+                      {visitedList}
+                    </Text>
+                    {post.caption &&
+                    !post.caption.startsWith('Verified check-in at ') &&
+                    !post.caption.startsWith('Completed ') ? (
+                      <Text style={styles.caption} numberOfLines={3}>
+                        {post.caption}
+                      </Text>
+                    ) : null}
+                  </View>
+                  {isCompleted ? (
+                    <View style={styles.earnedBadgeWrap}>
+                      <Badge
+                        name={post.badge_name}
+                        tier="summit"
+                        emblem="trailhead"
+                        state="earned"
+                        size={64}
+                      />
+                    </View>
                   ) : null}
                 </View>
 
-                {/* Flat Left-Aligned 3-Column Stats (exact Strava layout) */}
+                {/* Flat Left-Aligned Stats Row + Achievement on Right (Strava layout) */}
                 <View style={[styles.statsRow, styles.padX]}>
-                  <View style={styles.statCol}>
-                    <Text style={styles.statLabel}>Elevation</Text>
-                    <Text style={styles.statVal}>{post.elevation_label}</Text>
-                  </View>
                   <View style={styles.statCol}>
                     <Text style={styles.statLabel}>Points</Text>
                     <Text style={styles.statVal}>+{post.points_awarded} pts</Text>
                   </View>
                   <View style={styles.statCol}>
-                    <Text style={styles.statLabel}>Progress</Text>
+                    <Text style={styles.statLabel}>Elevation</Text>
+                    <Text style={styles.statVal}>{post.elevation_label}</Text>
+                  </View>
+                  <View style={styles.statCol}>
+                    <Text style={styles.statLabel}>Stops</Text>
                     <Text style={styles.statVal}>{cleanProgress}</Text>
                   </View>
+                  {isCompleted ? (
+                    <View style={[styles.statCol, styles.achievementCol]}>
+                      <Text style={styles.statLabel}>Badge</Text>
+                      <Text style={styles.achievementVal} numberOfLines={1}>
+                        Earned
+                      </Text>
+                    </View>
+                  ) : null}
                 </View>
 
-                {/* Full-Bleed Edge-to-Edge Media (real photo, real tracked map, or route sketch) */}
-                <View style={styles.mediaFull}>
-                  {photoUrl ? (
-                    <Image source={{ uri: photoUrl }} style={styles.mediaImg} resizeMode="cover" />
-                  ) : post.route_points && post.route_points.length >= 2 ? (
-                    <LiveMapView
-                      points={post.route_points.map(([lat, lng]) => ({ lat, lng }))}
-                      interactive={false}
-                      showFinishPin
-                      strokeColor={theme.colors.purple500}
-                      height={240}
-                    />
-                  ) : (
-                    <RouteSketch seed={post.id} height={240} />
-                  )}
-                </View>
+                {/* Full-Bleed Edge-to-Edge Media (real photo or real tracked map — no fake wavy line) */}
+                {photoUrl || (post.route_points && post.route_points.length >= 2) ? (
+                  <View style={styles.mediaFull}>
+                    {photoUrl ? (
+                      <Image source={{ uri: photoUrl }} style={styles.mediaImg} resizeMode="cover" />
+                    ) : (
+                      <LiveMapView
+                        points={post.route_points!.map(([lat, lng]) => ({ lat, lng }))}
+                        interactive={false}
+                        showFinishPin
+                        strokeColor={theme.colors.purple500}
+                        height={240}
+                      />
+                    )}
+                  </View>
+                ) : null}
 
                 {/* Kudos Social Proof Row */}
                 <View style={[styles.kudosRow, styles.padX]}>
@@ -586,8 +622,21 @@ const styles = StyleSheet.create({
     color: theme.colors.ink400,
     fontSize: 12,
   },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
   titleBlock: {
-    gap: 4,
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  earnedBadgeWrap: {
+    flexShrink: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   postTitle: {
     fontFamily: theme.font.sansSemibold,
@@ -596,20 +645,39 @@ const styles = StyleSheet.create({
     lineHeight: 26,
     letterSpacing: -0.35,
   },
+  postTitleHighlight: {
+    color: theme.colors.purple600,
+  },
+  visitedSpots: {
+    fontFamily: theme.font.sansMedium,
+    color: theme.colors.ink600,
+    fontSize: 13.5,
+    lineHeight: 19,
+  },
   caption: {
     fontFamily: theme.font.sans,
     color: theme.colors.ink600,
     fontSize: 14,
     lineHeight: 20,
+    marginTop: 2,
   },
   statsRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: 28,
-    marginTop: 2,
+    gap: 20,
+    marginTop: 4,
   },
   statCol: {
     gap: 2,
+  },
+  achievementCol: {
+    marginLeft: 'auto',
+    alignItems: 'flex-end',
+  },
+  achievementVal: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.purple600,
+    fontSize: 16,
   },
   statLabel: {
     fontFamily: theme.font.sans,
