@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
@@ -26,7 +26,7 @@ from app.api.v1.schemas import (
     SignupRequest,
     SpotNominationRequest,
 )
-from app.core.errors import AuthenticationError
+from app.core.errors import AuthenticationError, DomainError
 from app.domain.constants import AVATAR_PRESETS, MACRO_REGIONS
 from app.domain.models import QuestTrack
 from app.domain.phase2_services import (
@@ -54,47 +54,47 @@ def _ok(request: Request, data: Any) -> ApiEnvelope:
 
 
 def _auth_service(request: Request) -> AuthService:
-    return request.app.state.auth_service
+    return cast(AuthService, request.app.state.auth_service)
 
 
 def _profile_service(request: Request) -> ProfileService:
-    return request.app.state.profile_service
+    return cast(ProfileService, request.app.state.profile_service)
 
 
 def _quest_service(request: Request) -> QuestService:
-    return request.app.state.quest_service
+    return cast(QuestService, request.app.state.quest_service)
 
 
 def _check_in_service(request: Request) -> CheckInService:
-    return request.app.state.check_in_service
+    return cast(CheckInService, request.app.state.check_in_service)
 
 
 def _pulse_service(request: Request) -> PulseService:
-    return request.app.state.pulse_service
+    return cast(PulseService, request.app.state.pulse_service)
 
 
 def _party_service(request: Request) -> PartyService:
-    return request.app.state.party_service
+    return cast(PartyService, request.app.state.party_service)
 
 
 def _mystery_service(request: Request) -> MysteryBuddyService:
-    return request.app.state.mystery_service
+    return cast(MysteryBuddyService, request.app.state.mystery_service)
 
 
 def _nomination_service(request: Request) -> NominationService:
-    return request.app.state.nomination_service
+    return cast(NominationService, request.app.state.nomination_service)
 
 
 def _relic_service(request: Request) -> RelicService:
-    return request.app.state.relic_service
+    return cast(RelicService, request.app.state.relic_service)
 
 
 def _league_service(request: Request) -> LeagueService:
-    return request.app.state.league_service
+    return cast(LeagueService, request.app.state.league_service)
 
 
 def _social_service(request: Request) -> SocialService:
-    return request.app.state.social_service
+    return cast(SocialService, request.app.state.social_service)
 
 
 def require_user_id(
@@ -195,6 +195,13 @@ def oauth_login(body: OAuthLoginRequest, request: Request) -> ApiEnvelope:
 
 @router.post("/auth/email-otp/send", response_model=ApiEnvelope)
 def send_email_otp(body: EmailOtpSendRequest, request: Request) -> ApiEnvelope:
+    cfg = request.app.state.settings
+    if cfg.supabase_url and cfg.env in {"staging", "production"}:
+        raise DomainError(
+            "Email verification is handled by Supabase Auth.",
+            code="legacy_otp_disabled",
+            status_code=410,
+        )
     result = _auth_service(request).send_email_otp(
         email=body.email,
         purpose=body.purpose,

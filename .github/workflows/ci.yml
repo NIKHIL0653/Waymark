@@ -49,8 +49,7 @@ jobs:
       - name: Lint (ruff — advisory until pre-existing backlog is cleared)
         continue-on-error: true
         run: uv run --extra dev ruff check app tests
-      - name: Typecheck (mypy — advisory until pre-existing backlog is cleared)
-        continue-on-error: true
+      - name: Typecheck (mypy)
         run: uv run --extra dev mypy app
       - run: uv run --extra dev pytest -v
 

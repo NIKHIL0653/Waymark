@@ -18,11 +18,15 @@ from app.domain.models import (
     CommentRecord,
     EmailOtpRecord,
     GallerySnap,
+    LeagueMember,
+    MysteryState,
     NotificationRecord,
     PartyQuest,
     PulsePost,
     RefreshTokenRecord,
     ReportRecord,
+    SpotNomination,
+    TravelingRelic,
     UserBadge,
     UserProfile,
 )
@@ -65,6 +69,12 @@ def dump_store_snapshot(store: InMemoryStore) -> dict[str, Any]:
                 for k, v in store.notifications_by_user.items()
             },
             "reports": [item.model_dump(mode="json") for item in store.reports],
+            "mystery_by_user": {
+                k: v.model_dump(mode="json") for k, v in store.mystery_by_user.items()
+            },
+            "nominations": [item.model_dump(mode="json") for item in store.nominations],
+            "relics": [item.model_dump(mode="json") for item in store.relics],
+            "league_seed": [item.model_dump(mode="json") for item in store.league_seed],
         }
 
 
@@ -128,6 +138,20 @@ def load_store_snapshot(store: InMemoryStore, rows: dict[str, Any]) -> None:
             }
         if "reports" in rows:
             store.reports = [ReportRecord.model_validate(item) for item in _parse("reports")]
+        if "mystery_by_user" in rows:
+            store.mystery_by_user = {
+                k: MysteryState.model_validate(v) for k, v in _parse("mystery_by_user").items()
+            }
+        if "nominations" in rows:
+            store.nominations = [
+                SpotNomination.model_validate(item) for item in _parse("nominations")
+            ]
+        if "relics" in rows:
+            store.relics = [TravelingRelic.model_validate(item) for item in _parse("relics")]
+        if "league_seed" in rows:
+            store.league_seed = [
+                LeagueMember.model_validate(item) for item in _parse("league_seed")
+            ]
 
 
 class SQLitePersistence:

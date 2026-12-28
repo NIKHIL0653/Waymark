@@ -137,3 +137,19 @@ def test_verify_email_otp_blocked_once_already_verified() -> None:
     )
     assert resend_res.status_code == 409
     assert resend_res.json()["error"]["code"] == "email_already_verified"
+
+
+def test_email_otp_disabled_in_staging_with_supabase() -> None:
+    settings = Settings(
+        env="staging",
+        app_secret_key="test-secret-key-for-otp-staging-32bytes",
+        log_hash_secret="test-log-hash-secret-for-otp-staging",
+        supabase_url="https://example.supabase.co",
+    )
+    client = TestClient(create_app(settings))
+    res = client.post(
+        "/v1/auth/email-otp/send",
+        json={"email": "anyone@example.com", "purpose": "login"},
+    )
+    assert res.status_code == 410
+    assert res.json()["error"]["code"] == "legacy_otp_disabled"

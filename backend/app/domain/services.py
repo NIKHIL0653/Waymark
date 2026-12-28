@@ -53,7 +53,7 @@ from app.domain.models import (
     UserBadge,
     UserProfile,
 )
-from app.domain.privacy import PrivacySanitizer, bucket_relative_time
+from app.domain.privacy import PrivacySanitizer, bucket_relative_time, haversine_meters as _haversine_meters
 from app.infra.store import InMemoryStore
 
 
@@ -92,16 +92,6 @@ def _verify_password(password: str, stored_hash: str) -> bool:
         "sha256", password.encode("utf-8"), salt.encode("utf-8"), LEGACY_PBKDF2_ITERATIONS
     )
     return hmac.compare_digest(f"{salt}${dk.hex()}", stored_hash)
-
-
-def _haversine_meters(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
-    p1 = math.radians(lat1)
-    p2 = math.radians(lat2)
-    dp = math.radians(lat2 - lat1)
-    dl = math.radians(lng2 - lng1)
-    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-    c = 2 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1 - a)))
-    return EARTH_RADIUS_METERS * c
 
 
 LEVEL_XP_STEP = 250
@@ -486,6 +476,7 @@ class AuthService:
 
     def _verify_oauth_id_token(self, provider: str, id_token: str) -> dict[str, Any]:
         """Verify Google or Apple RS256 ID token against official JWKS."""
+        issuers: tuple[str, ...]
         if provider == "google":
             jwks_url = "https://www.googleapis.com/oauth2/v3/certs"
             issuers = ("https://accounts.google.com", "accounts.google.com")

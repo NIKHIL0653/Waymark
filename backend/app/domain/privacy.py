@@ -2,10 +2,50 @@
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 from typing import Any
 
+from app.domain.constants import EARTH_RADIUS_METERS
 from app.domain.models import ActivityItem, PulsePost, UserProfile
+
+PUBLIC_ROUTE_TRIM_METERS = 200.0
+
+
+def haversine_meters(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = math.radians(lat2 - lat1), math.radians(lng2 - lng1)
+    h = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return EARTH_RADIUS_METERS * 2 * math.atan2(math.sqrt(h), math.sqrt(max(0.0, 1 - h)))
+
+
+def _trim_route_endpoints(
+    points: list[list[float]], trim_meters: float = PUBLIC_ROUTE_TRIM_METERS
+) -> list[list[float]]:
+    """Trim start/end of public trails so home/work endpoints are never exposed."""
+    if len(points) < 3:
+        return []
+    start_idx = 0
+    acc = 0.0
+    for i in range(1, len(points)):
+        acc += haversine_meters(points[i - 1][0], points[i - 1][1], points[i][0], points[i][1])
+        if acc >= trim_meters:
+            start_idx = i
+            break
+    else:
+        return []
+
+    end_idx = len(points) - 1
+    acc = 0.0
+    for i in range(len(points) - 2, -1, -1):
+        acc += haversine_meters(points[i + 1][0], points[i + 1][1], points[i][0], points[i][1])
+        if acc >= trim_meters:
+            end_idx = i
+            break
+    else:
+        return []
+
+    return points[start_idx : end_idx + 1] if start_idx < end_idx else []
 
 FORBIDDEN_PUBLIC_KEYS: frozenset[str] = frozenset(
     {
@@ -91,7 +131,7 @@ class PrivacySanitizer:
             "quest_progress": post.quest_progress,
             "caption": post.caption,
             "image_url": post.image_url,
-            "route_points": post.route_points,
+            "route_points": _trim_route_endpoints(post.route_points),
             "feed_scope": post.feed_scope,
             "kudos_count": post.kudos_count,
             "liked_by_me": liked_by_me,

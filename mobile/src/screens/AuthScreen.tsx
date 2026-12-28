@@ -17,6 +17,7 @@ import { ShieldCheck, X } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { isOAuthConfigured, OAuthProvider } from '@/services/oauth';
+import { isSupabaseAuthConfigured } from '@/services/supabase';
 import { BrandSplashMark } from '@/screens/SplashScreen';
 import { Button, InputField } from '@/components/ui/Primitives';
 import { theme } from '@/theme/tokens';
@@ -300,6 +301,9 @@ export function AuthScreen({
             return;
           }
           throw err;
+        }
+        if (isSupabaseAuthConfigured()) {
+          return;
         }
         setOtpPurpose('verify_email');
         setOtpCode('');

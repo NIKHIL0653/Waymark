@@ -14,6 +14,7 @@ class RateLimiter(Protocol):
 
 class InMemorySlidingWindowRateLimiter:
     """Single-instance sliding-window rate limiter for v1 free tier."""
+    # shortcut: per-process counters reset on Cloud Run cold starts and do not share state across instances; swap to Upstash Redis before scaling past max-instances=1.
 
     def __init__(self, max_requests: int = 120, window_seconds: int = 60) -> None:
         self._max_requests = max_requests

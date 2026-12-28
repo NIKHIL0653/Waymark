@@ -76,6 +76,9 @@ const VISIBILITY_OPTIONS: ReadonlyArray<{
   },
 ];
 
+const CITY_SEARCH_CACHE = new Map<string, Array<{ label: string; lat: number; lng: number }>>();
+// shortcut: direct browser calls to public Nominatim (1 req/s policy); proxy/cache via backend or Geoapify before scaling past 5-10 testers.
+
 export function OnboardingScreen(): React.ReactElement {
   const insets = useSafeAreaInsets();
   const { profile, token, demoMode, backendOnline, completeOnboarding } = useApp();
@@ -188,6 +191,12 @@ export function OnboardingScreen(): React.ReactElement {
       setCityResults([]);
       return;
     }
+    const cacheKey = query.toLowerCase();
+    const cached = CITY_SEARCH_CACHE.get(cacheKey);
+    if (cached) {
+      setCityResults(cached);
+      return;
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => {
       setSearchingCities(true);
@@ -208,6 +217,7 @@ export function OnboardingScreen(): React.ReactElement {
               return label && Number.isFinite(lat) && Number.isFinite(lng) ? { label, lat, lng } : null;
             })
             .filter((x): x is { label: string; lat: number; lng: number } => x !== null);
+          CITY_SEARCH_CACHE.set(cacheKey, mapped);
           setCityResults(mapped);
         })
         .catch(() => {})

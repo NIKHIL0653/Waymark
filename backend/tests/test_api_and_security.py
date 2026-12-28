@@ -503,3 +503,39 @@ def test_onboarding_persists_coarse_home_location_and_filters_quests_by_proximit
     q_far = client.get("/v1/quests", headers=h2)
     assert q_far.status_code == 200
     assert q_far.json()["data"] == []
+
+
+def test_public_pulse_trims_route_endpoints_by_200m() -> None:
+    from datetime import datetime, timezone
+    from app.domain.models import PulsePost
+    from app.domain.privacy import PrivacySanitizer
+
+    # Short trail (<400m) must be stripped completely from public payload
+    short_post = PulsePost(
+        id="p-short",
+        user_id="u1",
+        author_handle="a",
+        author_name="A",
+        author_avatar_preset="pine_compass",
+        quest_id="q1",
+        quest_title="Q",
+        spot_name="S",
+        region="R",
+        badge_icon="compass",
+        badge_name="B",
+        points_awarded=50,
+        elevation_label="10m",
+        quest_progress="1/2",
+        caption="Short walk",
+        route_points=[[22.5270, 88.3880], [22.5275, 88.3885]],
+        created_at=datetime.now(timezone.utc),
+    )
+    assert PrivacySanitizer.sanitize_pulse_post(short_post)["route_points"] == []
+
+    # Longer trail (~1km) must drop exact start and end coordinates
+    long_points = [[22.5200 + i * 0.001, 88.3880] for i in range(10)]
+    long_post = short_post.model_copy(update={"route_points": long_points})
+    trimmed = PrivacySanitizer.sanitize_pulse_post(long_post)["route_points"]
+    assert len(trimmed) > 0
+    assert trimmed[0] != long_points[0]
+    assert trimmed[-1] != long_points[-1]

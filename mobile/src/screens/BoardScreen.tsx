@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { apiRequest } from '@/services/api';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg';
@@ -93,6 +94,8 @@ export function BoardScreen(): React.ReactElement {
   const insets = useSafeAreaInsets();
   const {
     profile,
+    token,
+    demoMode,
     quests,
     pulse,
     badges,
@@ -107,6 +110,14 @@ export function BoardScreen(): React.ReactElement {
   const [mysteryOpen, setMysteryOpen] = useState(false);
   const [recapOpen, setRecapOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [followingCount, setFollowingCount] = useState<number>(0);
+
+  useEffect(() => {
+    if (!token || demoMode) return;
+    apiRequest<string[]>('/v1/users/me/following', { token })
+      .then((handles) => setFollowingCount(handles.length))
+      .catch(() => {});
+  }, [demoMode, token]);
 
   const myPosts = useMemo(
     () => pulse.filter((p) => p.author_handle === profile?.handle),
@@ -133,10 +144,6 @@ export function BoardScreen(): React.ReactElement {
     () => quests.filter((q) => q.total_spots > 0 && q.cleared_spots >= q.total_spots).length,
     [quests],
   );
-
-  // Honest estimate from logged activities when exact timer duration isn't stored
-  const exploringMinutes = myPosts.length * 15;
-  const exploringTimeLabel = `${Math.floor(exploringMinutes / 60)}h ${String(exploringMinutes % 60).padStart(2, '0')}m`;
 
   const todayIdx = new Date().getDay();
   const activeDayIndex = myPosts.length > 0 || activity.length > 0 ? todayIdx : -1;
@@ -231,16 +238,10 @@ export function BoardScreen(): React.ReactElement {
           </View>
 
           <Text style={styles.followSummary}>
-            0 followers · 0 following
+            {followingCount} following
           </Text>
 
           <View style={styles.actionRow}>
-            <Pressable
-              onPress={() => showToast({ kind: 'info', title: 'Edit profile', description: 'Profile editing coming soon.' })}
-              style={({ pressed }) => [styles.outlinePill, pressed && { opacity: 0.72 }]}
-            >
-              <Text style={styles.outlinePillText}>Edit profile</Text>
-            </Pressable>
             <Pressable
               onPress={() => setShareOpen(true)}
               style={({ pressed }) => [styles.outlinePill, pressed && { opacity: 0.72 }]}
@@ -314,8 +315,8 @@ export function BoardScreen(): React.ReactElement {
             {/* Flat 2x2 KPI Grid (no cards, hairline crosshairs) */}
             <View style={styles.kpiGrid}>
               <View style={[styles.kpiCell, styles.kpiBorderRight, styles.kpiBorderBottom]}>
-                <Text style={styles.statEyebrow}>TIME EXPLORING</Text>
-                <Text style={styles.kpiVal}>{exploringTimeLabel}</Text>
+                <Text style={styles.statEyebrow}>EXPLORER LEVEL</Text>
+                <Text style={styles.kpiVal}>Lv. {profile.explorer_level}</Text>
               </View>
               <View style={[styles.kpiCell, styles.kpiBorderBottom]}>
                 <Text style={styles.statEyebrow}>KMS TRAVELLED</Text>

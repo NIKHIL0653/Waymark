@@ -2,7 +2,14 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { SEED_QUESTS } from '@/data/seed';
-import { ApiError, apiRequest, pingBackend } from '@/services/api';
+import { ApiError, apiRequest, pingBackend, setTokenRefreshHandler } from '@/services/api';
+import {
+  isSupabaseAuthConfigured,
+  supabaseRefresh,
+  supabaseSignIn,
+  supabaseSignOut,
+  supabaseSignUp,
+} from '@/services/supabase';
 import {
   clearOfflineQueue,
   enqueueCheckIn,
@@ -26,6 +33,8 @@ const STORAGE_KEY = 'waymark_state_v1';
 
 interface PersistedState {
   token: string | null;
+  refreshToken: string | null;
+  authProvider: 'supabase' | 'legacy';
   demoMode: boolean;
   onboardingCompleted: boolean;
   profile: ProfilePublic | null;
@@ -104,6 +113,8 @@ export function useApp(): AppContextValue {
 
 const DEFAULT_STATE: PersistedState = {
   token: null,
+  refreshToken: null,
+  authProvider: 'legacy',
   demoMode: false,
   onboardingCompleted: false,
   profile: null,
@@ -143,6 +154,37 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       // Non-blocking storage fallback
     }
   }, []);
+
+  useEffect(() => {
+    setTokenRefreshHandler(async () => {
+      const current = stateRef.current;
+      if (!current.refreshToken || current.demoMode) return null;
+      try {
+        if (current.authProvider === 'supabase' && isSupabaseAuthConfigured()) {
+          const refreshed = await supabaseRefresh(current.refreshToken);
+          await persist({
+            ...current,
+            token: refreshed.access_token,
+            refreshToken: refreshed.refresh_token,
+          });
+          return refreshed.access_token;
+        }
+        const refreshed = await apiRequest<{ access_token: string; refresh_token: string }>(
+          '/v1/auth/refresh',
+          { method: 'POST', body: { refresh_token: current.refreshToken } },
+        );
+        await persist({
+          ...current,
+          token: refreshed.access_token,
+          refreshToken: refreshed.refresh_token,
+        });
+        return refreshed.access_token;
+      } catch {
+        return null;
+      }
+    });
+    return () => setTokenRefreshHandler(null);
+  }, [persist]);
 
   useEffect(() => {
     let active = true;
@@ -249,9 +291,49 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const signup = useCallback(
     async (email: string, password: string, displayName: string) => {
+      if (isSupabaseAuthConfigured()) {
+        try {
+          const { session, needsEmailConfirm } = await supabaseSignUp(email, password, displayName);
+          setBackendOnline(true);
+          if (session) {
+            const nextBase: PersistedState = {
+              ...stateRef.current,
+              token: session.access_token,
+              refreshToken: session.refresh_token,
+              authProvider: 'supabase',
+            };
+            await persist(nextBase);
+            try {
+              await refreshFromBackend(session.access_token, nextBase);
+            } catch (syncErr) {
+              showToast({
+                kind: 'warning',
+                title: 'Account created — reconnecting',
+                description: 'Tap Log in if the feed does not load right away.',
+              });
+              throw syncErr;
+            }
+            setPendingWelcome(true);
+            return;
+          }
+          if (needsEmailConfirm) {
+            showToast({
+              kind: 'info',
+              title: 'Check your email',
+              description: 'Confirm your email link, then log in.',
+            });
+          }
+          return;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Could not create account.';
+          showToast({ kind: 'error', title: msg });
+          throw err;
+        }
+      }
       try {
         await apiRequest<{
           access_token: string;
+          refresh_token?: string;
           profile: ProfilePublic;
           onboarding_completed: boolean;
         }>('/v1/auth/signup', {
@@ -273,14 +355,35 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         throw err;
       }
     },
-    [showToast],
+    [persist, refreshFromBackend, showToast],
   );
 
   const login = useCallback(
     async (email: string, password: string) => {
+      if (isSupabaseAuthConfigured()) {
+        try {
+          const session = await supabaseSignIn(email, password);
+          setBackendOnline(true);
+          const nextBase: PersistedState = {
+            ...stateRef.current,
+            token: session.access_token,
+            refreshToken: session.refresh_token,
+            authProvider: 'supabase',
+          };
+          await persist(nextBase);
+          await refreshFromBackend(session.access_token, nextBase);
+          showToast({ kind: 'success', title: 'Welcome back' });
+          return;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Invalid email or password.';
+          showToast({ kind: 'error', title: msg });
+          throw err;
+        }
+      }
       try {
         const res = await apiRequest<{
           access_token: string;
+          refresh_token?: string;
           profile: ProfilePublic;
           onboarding_completed: boolean;
         }>('/v1/auth/login', {
@@ -291,6 +394,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         await refreshFromBackend(res.access_token, {
           ...state,
           token: res.access_token,
+          refreshToken: res.refresh_token ?? null,
+          authProvider: 'legacy',
           profile: res.profile,
           onboardingCompleted: res.onboarding_completed,
         });
@@ -308,7 +413,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         throw err;
       }
     },
-    [refreshFromBackend, showToast, state],
+    [persist, refreshFromBackend, showToast, state],
   );
 
   const loginWithOAuth = useCallback(
@@ -342,7 +447,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         throw err;
       }
     },
-    [refreshFromBackend, showToast, state],
+    [persist, refreshFromBackend, showToast, state],
   );
 
   const sendEmailOtp = useCallback(
@@ -384,7 +489,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         showToast({ kind: 'success', title: 'Welcome back', description: `Signed in as ${res.profile.display_name}` });
       }
     },
-    [refreshFromBackend, showToast, state],
+    [persist, refreshFromBackend, showToast, state],
   );
 
   const continueWithDemo = useCallback(
@@ -792,13 +897,16 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   );
 
   const signOut = useCallback(async () => {
+    if (state.token && state.authProvider === 'supabase' && isSupabaseAuthConfigured()) {
+      await supabaseSignOut(state.token);
+    }
     await AsyncStorage.removeItem(STORAGE_KEY);
     await clearOfflineQueue();
     setPendingWelcome(false);
     setPendingOfflineCount(0);
     setState(DEFAULT_STATE);
     showToast({ kind: 'info', title: 'Signed out' });
-  }, [showToast]);
+  }, [showToast, state.authProvider, state.token]);
 
   const deleteAccount = useCallback(async () => {
     if (state.token && !state.demoMode) {

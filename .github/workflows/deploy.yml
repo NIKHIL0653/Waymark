@@ -124,8 +124,6 @@ jobs:
         if: steps.check_gcp.outputs.mode != 'none'
         env:
           CORS_ORIGINS_VALUE: ${{ vars.CORS_ORIGINS || 'https://nikhil0653.github.io,http://localhost:8081' }}
-          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          EMAIL_FROM_ADDRESS: ${{ secrets.EMAIL_FROM_ADDRESS }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_JWT_SECRET: ${{ secrets.SUPABASE_JWT_SECRET }}
@@ -141,8 +139,6 @@ jobs:
               "CORS_ORIGINS": os.environ["CORS_ORIGINS_VALUE"],
           }
           for key in (
-              "RESEND_API_KEY",
-              "EMAIL_FROM_ADDRESS",
               "DATABASE_URL",
               "SUPABASE_URL",
               "SUPABASE_JWT_SECRET",
@@ -182,7 +178,7 @@ jobs:
           source: ./backend
           flags: >-
             --min-instances=0
-            --max-instances=2
+            --max-instances=1
             --memory=512Mi
             --allow-unauthenticated
             --env-vars-file=./cloudrun-env.yaml

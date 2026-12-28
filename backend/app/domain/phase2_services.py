@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 
 from app.core.config import Settings
 from app.core.errors import ForbiddenError, NotFoundError, ValidationDomainError
@@ -192,7 +192,9 @@ class NominationService:
             (kw for kw in RESTRICTED_KEYWORDS if re.search(rf"\b{re.escape(kw)}\b", combined)),
             None,
         )
-        status = "rejected_safety" if blocked else "pending_review"
+        status: Literal["pending_review", "rejected_safety", "approved"] = (
+            "rejected_safety" if blocked else "pending_review"
+        )
         reason = f"Safety Gate blocked restricted keyword: '{blocked}'" if blocked else "Passed Layer 1 pre-check."
 
         row = SpotNomination(
