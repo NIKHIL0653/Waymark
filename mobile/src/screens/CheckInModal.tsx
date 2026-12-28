@@ -93,7 +93,7 @@ function LivePathCanvas({ points }: { points: RoutePoint[] }): React.ReactElemen
             <Path
               d={pathData.d}
               fill="none"
-              stroke="rgba(243,74,13,0.22)"
+              stroke="rgba(96,97,182,0.22)"
               strokeWidth={6}
               strokeLinecap="round"
               strokeLinejoin="round"

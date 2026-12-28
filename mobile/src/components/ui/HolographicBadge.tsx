@@ -1,14 +1,16 @@
-import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 import { BadgeIcon } from '@/components/BadgeIcon';
 import { theme } from '@/theme/tokens';
 import { BadgeModel } from '@/types/domain';
 
-const RARITY_LABELS: Record<BadgeModel['rarity'], string> = {
-  common: 'STANDARD',
-  rare: 'RARE',
-  summit: 'SUMMIT',
-  seasonal: 'SEASONAL',
+type BadgeRarity = BadgeModel['rarity'];
+
+const BADGE_TIERS: Record<BadgeRarity, { label: string; color: string; softColor: string; holographic: boolean }> = {
+  common: { label: 'EASY', color: theme.colors.questEasy, softColor: theme.colors.questEasySoft, holographic: false },
+  rare: { label: 'DIFFICULT', color: theme.colors.questDifficult, softColor: theme.colors.questDifficultSoft, holographic: false },
+  summit: { label: 'MONSTER', color: theme.colors.questMonster, softColor: theme.colors.questMonsterSoft, holographic: true },
+  seasonal: { label: 'SEASONAL', color: theme.colors.questMonster, softColor: theme.colors.questMonsterSoft, holographic: true },
 };
 
 export function HolographicBadgeCard({
@@ -18,26 +20,45 @@ export function HolographicBadgeCard({
   badge: BadgeModel;
   unlocked: boolean;
 }): React.ReactElement {
+  const shine = useRef(new Animated.Value(0)).current;
+  const tier = BADGE_TIERS[badge.rarity];
+  const edgeColor = shine.interpolate({
+    inputRange: [0, 0.5, 1],
+    outputRange: [tier.color, '#FFFFFF', tier.color],
+  });
+
+  useEffect(() => {
+    if (!tier.holographic) return;
+    const sweep = Animated.loop(
+      Animated.sequence([
+        Animated.timing(shine, { toValue: 1, duration: 1150, easing: Easing.inOut(Easing.ease), useNativeDriver: false }),
+        Animated.timing(shine, { toValue: 0, duration: 1150, easing: Easing.inOut(Easing.ease), useNativeDriver: false }),
+      ]),
+    );
+    sweep.start();
+    return () => sweep.stop();
+  }, [shine, tier.holographic]);
+
   return (
-    <View style={styles.tile} accessibilityLabel={`${badge.name}, ${unlocked ? 'earned' : 'locked'}`}>
-      <View style={[styles.stamp, unlocked ? styles.stampEarned : styles.stampLocked]}>
-        <BadgeIcon name={badge.icon} size={28} color={unlocked ? theme.colors.accent : theme.colors.textMuted} />
+    <View style={[styles.tile, !unlocked && styles.lockedTile]} accessibilityLabel={`${badge.name}, ${tier.label.toLowerCase()} badge${unlocked ? ', earned' : ', locked'}`}>
+      <View style={[styles.stamp, { backgroundColor: tier.softColor, borderColor: tier.color }]}>
+        <BadgeIcon name={badge.icon} size={30} color={tier.color} />
+        {tier.holographic ? <Animated.View pointerEvents="none" style={[styles.holoEdge, { borderColor: edgeColor }]} /> : null}
       </View>
       <Text style={[styles.name, !unlocked && styles.lockedText]} numberOfLines={2}>{badge.name}</Text>
       <Text style={styles.subtitle} numberOfLines={2}>{badge.subtitle}</Text>
-      <Text style={[styles.rarity, unlocked && styles.rarityEarned]}>{unlocked ? RARITY_LABELS[badge.rarity] : 'LOCKED'}</Text>
+      <Text style={[styles.tier, { color: tier.color }]}>{unlocked ? tier.label : `LOCKED · ${tier.label}`}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  tile: { width: '48%', alignItems: 'flex-start', gap: 5, paddingBottom: 16 },
-  stamp: { width: 64, height: 64, alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
-  stampEarned: { backgroundColor: theme.colors.accentSoft, borderWidth: 1, borderColor: theme.colors.accentBorder },
-  stampLocked: { backgroundColor: theme.colors.surfaceMuted, borderWidth: 1, borderColor: theme.colors.glassBorderSubtle },
+  tile: { width: '48%', alignItems: 'flex-start', gap: 5, paddingBottom: 15 },
+  lockedTile: { opacity: 0.62 },
+  stamp: { position: 'relative', width: 68, height: 68, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, marginBottom: 4 },
+  holoEdge: { ...StyleSheet.absoluteFillObject, borderWidth: 2.5 },
   name: { color: theme.colors.textPrimary, fontFamily: theme.font.family, fontSize: 14, lineHeight: 18, fontWeight: '700' },
   subtitle: { color: theme.colors.textSecondary, fontFamily: theme.font.family, fontSize: 12, lineHeight: 17 },
-  rarity: { color: theme.colors.textMuted, fontFamily: theme.font.family, fontSize: 9, fontWeight: '700', letterSpacing: 0.8, marginTop: 2 },
-  rarityEarned: { color: theme.colors.accent },
+  tier: { fontFamily: theme.font.family, fontSize: 9, fontWeight: '800', letterSpacing: 0.8, marginTop: 2 },
   lockedText: { color: theme.colors.textMuted },
 });

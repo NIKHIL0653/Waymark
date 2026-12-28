@@ -21,6 +21,12 @@ function maxElevation(quest: QuestModel): number {
   return quest.spots.reduce((highest, spot) => Math.max(highest, spot.elevation_meters), 0);
 }
 
+function difficultyColor(difficulty: QuestModel['difficulty']): string {
+  if (difficulty === 'Easy') return theme.colors.questEasy;
+  if (difficulty === 'Moderate') return theme.colors.questDifficult;
+  return theme.colors.questMonster;
+}
+
 export function QuestsScreen({
   onSelectSpot,
   onOpenSquads,
@@ -139,7 +145,7 @@ export function QuestsScreen({
                   <View style={styles.questCopy}>
                     <Text style={styles.questTitle} numberOfLines={2}>{quest.title}</Text>
                     <View style={styles.questFacts}>
-                      <Text style={styles.difficultyTag}>{quest.difficulty}</Text>
+                      <Text style={[styles.difficultyTag, { color: difficultyColor(quest.difficulty) }]}>{quest.difficulty}</Text>
                       <Footprints size={13} color={theme.colors.textSecondary} strokeWidth={1.7} />
                       <Text style={styles.questFact}>{quest.estimated_time}</Text>
                     </View>

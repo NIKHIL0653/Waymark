@@ -8,6 +8,12 @@ import { Button, ProgressBar } from '@/components/ui/Primitives';
 import { QuestModel, SpotModel } from '@/types/domain';
 import { theme } from '@/theme/tokens';
 
+function difficultyColor(difficulty: QuestModel['difficulty']): string {
+  if (difficulty === 'Easy') return theme.colors.questEasy;
+  if (difficulty === 'Moderate') return theme.colors.questDifficult;
+  return theme.colors.questMonster;
+}
+
 export function QuestDetailsSheet({
   visible,
   quest,
@@ -55,7 +61,7 @@ export function QuestDetailsSheet({
               <Text style={styles.locationText}>{quest.region}</Text>
             </View>
             <View style={styles.factsLine}>
-              <Text style={styles.fact}>{quest.difficulty}</Text>
+              <Text style={[styles.fact, { color: difficultyColor(quest.difficulty), fontWeight: '700' }]}>{quest.difficulty}</Text>
               <Text style={styles.factDivider}>·</Text>
               <Clock3 size={14} color={theme.colors.textSecondary} strokeWidth={1.8} />
               <Text style={styles.fact}>{quest.estimated_time}</Text>

@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
 import {
   Bell,
   Bookmark,
@@ -15,6 +14,7 @@ import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { apiRequest } from '@/services/api';
 import { BadgeIcon } from '@/components/BadgeIcon';
+import { BrandSplashMark } from '@/screens/SplashScreen';
 import { Avatar } from '@/components/ui/Avatar';
 import { RouteSketch } from '@/components/ui/MagicUI';
 import { CommentsSheet } from '@/screens/CommentsSheet';
@@ -25,16 +25,7 @@ import { PulsePostModel } from '@/types/domain';
 import { theme } from '@/theme/tokens';
 
 function WaymarkMark({ size = 20 }: { size?: number }): React.ReactElement {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 28 28" fill="none">
-      <Path d="M14 2L24 23L14 18L4 23L14 2Z" fill={theme.colors.accent} />
-      <Path
-        d="M14 8.5L18.5 18L14 15.8L9.5 18L14 8.5Z"
-        fill={theme.colors.canvas}
-        opacity={0.75}
-      />
-    </Svg>
-  );
+  return <BrandSplashMark size={size} />;
 }
 
 function isRealPhoto(url: string | null): url is string {
@@ -146,12 +137,6 @@ export function PulseScreen({
           />
         }
       >
-        <View style={styles.feedTitleBlock}>
-          <Text style={styles.feedEyebrow}>WAYMARK · FIELD NOTES</Text>
-          <Text style={styles.feedTitle}>Good days outside.</Text>
-          <Text style={styles.feedSubtitle}>Small quests, shared with your crew.</Text>
-        </View>
-
         <View style={styles.statusHeading}>
           <Text style={styles.statusTitle}>Today&apos;s stories</Text>
           <Text style={styles.statusMeta}>24 hours</Text>
@@ -433,10 +418,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   scroll: { paddingBottom: 100, gap: 11 },
-  feedTitleBlock: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 2, gap: 4 },
-  feedEyebrow: { fontFamily: theme.font.family, color: theme.colors.accent, fontSize: 10, fontWeight: '700', letterSpacing: 1.1 },
-  feedTitle: { fontFamily: theme.font.display, color: theme.colors.textPrimary, fontSize: 29, lineHeight: 36, letterSpacing: -0.6 },
-  feedSubtitle: { fontFamily: theme.font.family, color: theme.colors.textSecondary, fontSize: 14, lineHeight: 21 },
   statusHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 8 },
   statusTitle: { fontFamily: theme.font.display, color: theme.colors.textPrimary, fontSize: 17 },
   statusMeta: { fontFamily: theme.font.family, color: theme.colors.textMuted, fontSize: 11 },

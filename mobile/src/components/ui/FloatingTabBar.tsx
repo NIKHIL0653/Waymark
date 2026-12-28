@@ -49,7 +49,7 @@ export function FloatingTabBar({
   };
 
   return (
-    <View style={[styles.dock, { paddingBottom: Math.max(6, insets.bottom) }]}>
+    <View style={[styles.dock, { bottom: Math.max(12, insets.bottom + 10) }]}>
       <View style={styles.row}>
         {ITEMS.slice(0, 2).map(({ key, label, Icon }) => (
           <TabButton key={key} active={activeTab === key} label={label} Icon={Icon} onPress={() => selectTab(key)} />
@@ -115,19 +115,20 @@ function TabButton({
 const styles = StyleSheet.create({
   dock: {
     position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
+    left: 12,
+    right: 12,
     zIndex: 40,
     backgroundColor: theme.colors.surface,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.glassBorder,
+    borderWidth: 1,
+    borderColor: theme.colors.glassBorder,
+    borderRadius: 999,
+    ...theme.shadow.float,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 58,
-    paddingHorizontal: 3,
+    minHeight: 62,
+    paddingHorizontal: 4,
   },
   navItem: {
     flex: 1,

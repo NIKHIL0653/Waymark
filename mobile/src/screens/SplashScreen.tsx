@@ -2,21 +2,12 @@ import React, { useEffect, useRef } from 'react';
 import { Animated, Easing, ImageBackground, Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
+import { Compass } from 'lucide-react-native';
 import { Button } from '@/components/ui/Primitives';
 import { theme } from '@/theme/tokens';
 
-export function BrandSplashMark({ size = 56 }: { size?: number }): React.ReactElement {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 28 28" fill="none" accessibilityLabel="Waymark">
-      <Path d="M14 2L24 23L14 18L4 23L14 2Z" fill={theme.colors.accent} />
-      <Path
-        d="M14 8.5L18.5 18L14 15.8L9.5 18L14 8.5Z"
-        fill={theme.colors.surface}
-        opacity={0.92}
-      />
-    </Svg>
-  );
+export function BrandSplashMark({ size = 56, color = theme.colors.accent }: { size?: number; color?: string }): React.ReactElement {
+  return <Compass size={size} color={color} strokeWidth={2} accessibilityLabel="Waymark" />;
 }
 
 export function SplashScreen({
