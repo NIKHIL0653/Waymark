@@ -70,11 +70,16 @@ export function StepProgressBar({
 export function RouteSketch({
   seed = 'a',
   height = 148,
+  appearance = 'dark',
 }: {
   seed?: string;
   width?: number;
   height?: number;
+  appearance?: 'dark' | 'light';
 }): React.ReactElement {
+  const light = appearance === 'light';
+  const mapSurface = light ? theme.colors.surfaceMuted : theme.colors.mapLand;
+  const gridColor = light ? theme.colors.glassBorderSubtle : theme.colors.mapGrid;
   let hash = 0;
   for (let i = 0; i < seed.length; i += 1) {
     hash = (hash * 31 + seed.charCodeAt(i)) | 0;
@@ -93,20 +98,20 @@ export function RouteSketch({
   const startY = variant === 0 ? 106 : variant === 1 ? 102 : 96;
 
   return (
-    <View style={{ backgroundColor: theme.colors.mapLand, height, justifyContent: 'center' }}>
+    <View style={{ backgroundColor: mapSurface, height, justifyContent: 'center' }}>
       <Svg width="100%" height={height} viewBox="0 0 300 140" preserveAspectRatio="xMidYMid meet">
-        <Rect x={0} y={0} width={300} height={140} fill={theme.colors.mapLand} />
+        <Rect x={0} y={0} width={300} height={140} fill={mapSurface} />
 
         {/* Subtle horizontal elevation gridlines */}
         <Path
           d="M20 34 H280 M20 64 H280 M20 94 H280 M20 124 H280"
-          stroke={theme.colors.mapGrid}
+          stroke={gridColor}
           strokeWidth={1}
           strokeDasharray="3,4"
         />
 
         {/* Subtle filled area under trail elevation profile */}
-        <Path d={areaPath} fill={theme.colors.accent} opacity={0.08} />
+        <Path d={areaPath} fill={theme.colors.accent} opacity={light ? 0.12 : 0.08} />
 
         <Path
           d={linePath}
@@ -117,7 +122,7 @@ export function RouteSketch({
           strokeLinejoin="round"
         />
 
-        <Circle cx={28} cy={startY} r={4} fill={theme.colors.mapLand} stroke={theme.colors.textMuted} strokeWidth={1.5} />
+        <Circle cx={28} cy={startY} r={4} fill={mapSurface} stroke={theme.colors.textMuted} strokeWidth={1.5} />
         <Circle cx={272} cy={endY} r={7} fill={theme.colors.accent} opacity={0.2} />
         <Circle cx={272} cy={endY} r={3.5} fill={theme.colors.accent} />
       </Svg>
