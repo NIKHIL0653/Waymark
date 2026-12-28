@@ -65,7 +65,7 @@ class PostgresStore:
         with self._pool.connection() as conn, conn.cursor() as cur:
             cur.execute("SELECT collection, payload FROM app.kv_snapshot")
             rows = dict(cur.fetchall())
-        load_store_snapshot(store, rows)
+        load_store_snapshot(store, rows, reset_missing=True)
 
     def save_from(self, store: InMemoryStore) -> None:
         """Persist current InMemoryStore state atomically into Postgres app.kv_snapshot."""

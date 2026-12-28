@@ -1046,207 +1046,218 @@ class CheckInService:
             raise
         primary_snap_url: str | None = cleaned_snap_urls[0] if cleaned_snap_urls else None
 
-        with self._store.lock:
-            nonce_row = self._store.nonces.get(nonce)
-            if nonce_row is None or nonce_row.used or nonce_row.expires_at < now:
-                self._cleanup_uploaded_keys(uploaded_keys, request_id)
-                raise NonceInvalidError("Check-in nonce is invalid or already used.")
-            if any(c.user_id == user_id and c.spot_id == spot_id for c in self._store.check_ins):
-                self._cleanup_uploaded_keys(uploaded_keys, request_id)
-                raise ConflictError("You have already checked in at this spot.", code="spot_already_cleared")
+        try:
+            with self._store.lock:
+                nonce_row = self._store.nonces.get(nonce)
+                if nonce_row is None or nonce_row.used or nonce_row.expires_at < now:
+                    raise NonceInvalidError("Check-in nonce is invalid or already used.")
+                if any(c.user_id == user_id and c.spot_id == spot_id for c in self._store.check_ins):
+                    raise ConflictError(
+                        "You have already checked in at this spot.", code="spot_already_cleared"
+                    )
 
-            # Consume nonce atomically (single-use).
-            self._store.nonces[nonce] = nonce_row.model_copy(update={"used": True})
+                # Consume nonce atomically (single-use).
+                self._store.nonces[nonce] = nonce_row.model_copy(update={"used": True})
 
-            badge = self._store.badges[spot.badge_id]
-            snap_bonus = round(spot.points * 0.15) if cleaned_snap_urls else 0
-            total_award = spot.points + snap_bonus
+                badge = self._store.badges[spot.badge_id]
+                snap_bonus = round(spot.points * 0.15) if cleaned_snap_urls else 0
+                total_award = spot.points + snap_bonus
 
-            record = CheckInRecord(
-                id=str(uuid.uuid4()),
-                user_id=user_id,
-                quest_id=quest_id,
-                spot_id=spot_id,
-                spot_name=spot.name,
-                region=spot.region,
-                lat_raw=spot.lat if simulate_at_spot else lat,
-                lng_raw=spot.lng if simulate_at_spot else lng,
-                accuracy_meters=accuracy_meters,
-                altitude_raw=float(spot.elevation_meters),
-                points_awarded=spot.points,
-                snap_bonus_points=snap_bonus,
-                created_at=now,
-            )
-            self._store.check_ins.append(record)
-
-            profile = self._store.profiles_by_id[user_id]
-            new_points = profile.total_points + total_award
-            updated_profile = profile.model_copy(
-                update={
-                    "total_points": new_points,
-                    "explorer_level": _compute_level(new_points),
-                    "updated_at": now,
-                }
-            )
-            self._store.profiles_by_id[user_id] = updated_profile
-
-            already_has_badge = any(
-                b.user_id == user_id and b.badge.id == badge.id for b in self._store.user_badges
-            )
-            earned_badge: UserBadge | None = None
-            if not already_has_badge:
-                earned_badge = UserBadge(
-                    id=str(uuid.uuid4()),
-                    user_id=user_id,
-                    badge=badge,
-                    quest_id=quest_id,
-                    spot_id=spot_id,
-                    earned_at_bucket=bucket_relative_time(now),
-                    points_awarded=total_award,
-                )
-                self._store.user_badges.insert(0, earned_badge)
-
-            saved_snaps: list[GallerySnap] = []
-            for url in cleaned_snap_urls:
-                snap_model = GallerySnap(
+                record = CheckInRecord(
                     id=str(uuid.uuid4()),
                     user_id=user_id,
                     quest_id=quest_id,
-                    quest_title=quest.title,
                     spot_id=spot_id,
                     spot_name=spot.name,
-                    badge_icon=badge.icon,
-                    badge_name=badge.name,
-                    image_data_url=url,
-                    exif_stripped=True,
-                    captured_at_bucket=bucket_relative_time(now),
-                )
-                self._store.gallery_snaps.insert(0, snap_model)
-                saved_snaps.append(snap_model)
-            first_snap_model = saved_snaps[0] if saved_snaps else None
-
-            self._store.activities.insert(
-                0,
-                ActivityItem(
-                    id=str(uuid.uuid4()),
-                    user_id=user_id,
-                    kind="check_in",
-                    title=f"Cleared {spot.name}",
-                    subtitle=f"{quest.title} · {spot.region}",
-                    points_delta=total_award,
+                    region=spot.region,
+                    lat_raw=spot.lat if simulate_at_spot else lat,
+                    lng_raw=spot.lng if simulate_at_spot else lng,
+                    accuracy_meters=accuracy_meters,
+                    altitude_raw=float(spot.elevation_meters),
+                    points_awarded=spot.points,
+                    snap_bonus_points=snap_bonus,
                     created_at=now,
-                ),
-            )
+                )
+                self._store.check_ins.append(record)
 
-            # Award quest completion badge when all spots in the quest are cleared.
-            visited_spot_objs = [
-                s
-                for s in quest.spots
-                if any(c.user_id == user_id and c.spot_id == s.id for c in self._store.check_ins)
-            ]
-            cleared_count = len(visited_spot_objs)
-            is_quest_completed = cleared_count >= len(quest.spots)
-            quest_badge = self._store.badges[quest.badge_id]
-            post_badge = quest_badge if is_quest_completed else badge
-            if is_quest_completed and not any(
-                b.user_id == user_id and b.badge.id == quest_badge.id for b in self._store.user_badges
-            ):
-                self._store.user_badges.insert(
-                    0,
-                    UserBadge(
+                profile = self._store.profiles_by_id[user_id]
+                new_points = profile.total_points + total_award
+                updated_profile = profile.model_copy(
+                    update={
+                        "total_points": new_points,
+                        "explorer_level": _compute_level(new_points),
+                        "updated_at": now,
+                    }
+                )
+                self._store.profiles_by_id[user_id] = updated_profile
+
+                already_has_badge = any(
+                    b.user_id == user_id and b.badge.id == badge.id for b in self._store.user_badges
+                )
+                earned_badge: UserBadge | None = None
+                if not already_has_badge:
+                    earned_badge = UserBadge(
                         id=str(uuid.uuid4()),
                         user_id=user_id,
-                        badge=quest_badge,
+                        badge=badge,
                         quest_id=quest_id,
                         spot_id=spot_id,
                         earned_at_bucket=bucket_relative_time(now),
                         points_awarded=total_award,
+                    )
+                    self._store.user_badges.insert(0, earned_badge)
+
+                saved_snaps: list[GallerySnap] = []
+                for url in cleaned_snap_urls:
+                    snap_model = GallerySnap(
+                        id=str(uuid.uuid4()),
+                        user_id=user_id,
+                        quest_id=quest_id,
+                        quest_title=quest.title,
+                        spot_id=spot_id,
+                        spot_name=spot.name,
+                        badge_icon=badge.icon,
+                        badge_name=badge.name,
+                        image_data_url=url,
+                        exif_stripped=True,
+                        captured_at_bucket=bucket_relative_time(now),
+                    )
+                    self._store.gallery_snaps.insert(0, snap_model)
+                    saved_snaps.append(snap_model)
+                first_snap_model = saved_snaps[0] if saved_snaps else None
+
+                self._store.activities.insert(
+                    0,
+                    ActivityItem(
+                        id=str(uuid.uuid4()),
+                        user_id=user_id,
+                        kind="check_in",
+                        title=f"Cleared {spot.name}",
+                        subtitle=f"{quest.title} · {spot.region}",
+                        points_delta=total_award,
+                        created_at=now,
                     ),
                 )
-            post_route = _downsample_route_points(route_points, max_points=60)
-            if len(post_route) < 2 and len(visited_spot_objs) >= 2:
-                post_route = [[round(s.lat, 5), round(s.lng, 5)] for s in visited_spot_objs]
 
-            pulse_post: PulsePost | None = None
-            if publish_to_pulse and updated_profile.pulse_visibility != "private":
-                visited_names = [s.name for s in visited_spot_objs]
-                default_caption = (
-                    f"Completed {quest.title}."
-                    if is_quest_completed
-                    else f"Verified check-in at {spot.name}."
-                )
-                pulse_post = PulsePost(
-                    id=str(uuid.uuid4()),
-                    user_id=user_id,
-                    author_handle=updated_profile.handle or "explorer",
-                    author_name=updated_profile.display_name,
-                    author_avatar_preset=updated_profile.avatar_preset_id,
-                    quest_id=quest_id,
-                    quest_title=quest.title,
-                    spot_name=spot.name,
-                    region=spot.region,
-                    badge_icon=post_badge.icon,
-                    badge_name=post_badge.name,
-                    points_awarded=total_award,
-                    elevation_label=f"{spot.elevation_meters}m",
-                    quest_progress=f"{cleared_count} / {len(quest.spots)} cleared",
-                    visited_spots=visited_names,
-                    quest_completed=is_quest_completed,
-                    caption=caption.strip() or default_caption,
-                    image_url=primary_snap_url,
-                    route_points=post_route,
-                    feed_scope="global",
-                    kudos_count=0,
-                    created_at=now,
-                )
-                self._store.pulse_posts.insert(0, pulse_post)
-
-            self._store.audit_logs.append(
-                AuditLogEntry(
-                    id=str(uuid.uuid4()),
-                    actor_user_id_hash=hash_user_id(user_id, self._settings.log_hash_secret),
-                    action="check_in_verified",
-                    request_id=request_id,
-                    created_at=now,
-                )
-            )
-
-            return {
-                "check_in_id": record.id,
-                "quest_completed": is_quest_completed,
-                "cleared_spots": cleared_count,
-                "total_spots": len(quest.spots),
-                "points_awarded": spot.points,
-                "snap_bonus_points": snap_bonus,
-                "total_award": total_award,
-                "new_total_points": updated_profile.total_points,
-                "explorer_level": updated_profile.explorer_level,
-                "badge_unlocked": badge.model_dump(),
-                "snap_saved": (
-                    {
-                        **first_snap_model.model_dump(),
-                        "image_data_url": _resolve_media_url(first_snap_model.image_data_url, self._object_store),
-                    }
-                    if first_snap_model
-                    else None
-                ),
-                "snaps_saved": [
-                    {
-                        **s.model_dump(),
-                        "image_data_url": _resolve_media_url(s.image_data_url, self._object_store),
-                    }
-                    for s in saved_snaps
-                ],
-                "pulse_post": (
-                    PrivacySanitizer.sanitize_pulse_post(
-                        pulse_post.model_copy(
-                            update={"image_url": _resolve_media_url(pulse_post.image_url, self._object_store)}
-                        )
+                # Award quest completion badge when all spots in the quest are cleared.
+                visited_spot_objs = [
+                    s
+                    for s in quest.spots
+                    if any(c.user_id == user_id and c.spot_id == s.id for c in self._store.check_ins)
+                ]
+                cleared_count = len(visited_spot_objs)
+                is_quest_completed = cleared_count >= len(quest.spots)
+                quest_badge = self._store.badges[quest.badge_id]
+                post_badge = quest_badge if is_quest_completed else badge
+                if is_quest_completed and not any(
+                    b.user_id == user_id and b.badge.id == quest_badge.id
+                    for b in self._store.user_badges
+                ):
+                    self._store.user_badges.insert(
+                        0,
+                        UserBadge(
+                            id=str(uuid.uuid4()),
+                            user_id=user_id,
+                            badge=quest_badge,
+                            quest_id=quest_id,
+                            spot_id=spot_id,
+                            earned_at_bucket=bucket_relative_time(now),
+                            points_awarded=total_award,
+                        ),
                     )
-                    if pulse_post
-                    else None
-                ),
-            }
+                post_route = _downsample_route_points(route_points, max_points=60)
+                if len(post_route) < 2 and len(visited_spot_objs) >= 2:
+                    post_route = [[round(s.lat, 5), round(s.lng, 5)] for s in visited_spot_objs]
+
+                pulse_post: PulsePost | None = None
+                if publish_to_pulse and updated_profile.pulse_visibility != "private":
+                    visited_names = [s.name for s in visited_spot_objs]
+                    default_caption = (
+                        f"Completed {quest.title}."
+                        if is_quest_completed
+                        else f"Verified check-in at {spot.name}."
+                    )
+                    pulse_post = PulsePost(
+                        id=str(uuid.uuid4()),
+                        user_id=user_id,
+                        author_handle=updated_profile.handle or "explorer",
+                        author_name=updated_profile.display_name,
+                        author_avatar_preset=updated_profile.avatar_preset_id,
+                        quest_id=quest_id,
+                        quest_title=quest.title,
+                        spot_name=spot.name,
+                        region=spot.region,
+                        badge_icon=post_badge.icon,
+                        badge_name=post_badge.name,
+                        points_awarded=total_award,
+                        elevation_label=f"{spot.elevation_meters}m",
+                        quest_progress=f"{cleared_count} / {len(quest.spots)} cleared",
+                        visited_spots=visited_names,
+                        quest_completed=is_quest_completed,
+                        caption=caption.strip() or default_caption,
+                        image_url=primary_snap_url,
+                        route_points=post_route,
+                        feed_scope="global",
+                        kudos_count=0,
+                        created_at=now,
+                    )
+                    self._store.pulse_posts.insert(0, pulse_post)
+
+                self._store.audit_logs.append(
+                    AuditLogEntry(
+                        id=str(uuid.uuid4()),
+                        actor_user_id_hash=hash_user_id(user_id, self._settings.log_hash_secret),
+                        action="check_in_verified",
+                        request_id=request_id,
+                        created_at=now,
+                    )
+                )
+
+                return {
+                    "check_in_id": record.id,
+                    "quest_completed": is_quest_completed,
+                    "cleared_spots": cleared_count,
+                    "total_spots": len(quest.spots),
+                    "points_awarded": spot.points,
+                    "snap_bonus_points": snap_bonus,
+                    "total_award": total_award,
+                    "new_total_points": updated_profile.total_points,
+                    "explorer_level": updated_profile.explorer_level,
+                    "badge_unlocked": badge.model_dump(),
+                    "snap_saved": (
+                        {
+                            **first_snap_model.model_dump(),
+                            "image_data_url": _resolve_media_url(
+                                first_snap_model.image_data_url, self._object_store
+                            ),
+                        }
+                        if first_snap_model
+                        else None
+                    ),
+                    "snaps_saved": [
+                        {
+                            **s.model_dump(),
+                            "image_data_url": _resolve_media_url(s.image_data_url, self._object_store),
+                        }
+                        for s in saved_snaps
+                    ],
+                    "pulse_post": (
+                        PrivacySanitizer.sanitize_pulse_post(
+                            pulse_post.model_copy(
+                                update={
+                                    "image_url": _resolve_media_url(
+                                        pulse_post.image_url, self._object_store
+                                    )
+                                }
+                            )
+                        )
+                        if pulse_post
+                        else None
+                    ),
+                }
+        except Exception:
+            self._cleanup_uploaded_keys(uploaded_keys, request_id)
+            raise
 
 
 class PulseService:

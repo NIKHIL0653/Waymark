@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 from datetime import UTC
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -575,30 +576,21 @@ def test_trim_route_privacy_buffer_radial_on_out_and_back_loop() -> None:
         assert haversine_meters(pt[0], pt[1], loop_pts[-1][0], loop_pts[-1][1]) >= 200.0
 
 
-def test_store_rollback_on_save_failure_returns_503() -> None:
+def test_store_rollback_on_save_failure_returns_503(tmp_path: Path) -> None:
     from app.infra import persistence as persistence_mod
 
-    orig_init = persistence_mod.SQLitePersistence.__init__
-    orig_load = persistence_mod.SQLitePersistence.load_into
+    db_file = tmp_path / "rollback_empty.db"
     orig_save = persistence_mod.SQLitePersistence.save_from
-
-    def _fake_init(self: object, _path: object) -> None:
-        return None
-
-    def _fake_load(self: object, _store: object) -> None:
-        return None
 
     def _fake_save(self: object, _store: object) -> None:
         raise RuntimeError("simulated db save failure")
 
-    persistence_mod.SQLitePersistence.__init__ = _fake_init  # type: ignore[method-assign]
-    persistence_mod.SQLitePersistence.load_into = _fake_load  # type: ignore[method-assign]
     persistence_mod.SQLitePersistence.save_from = _fake_save  # type: ignore[method-assign]
     try:
         fail_app = create_app(
             Settings(
                 env="development",
-                sqlite_path="ignored_in_test.db",
+                sqlite_path=str(db_file),
                 app_secret_key="test-secret-key-for-waymark-unit-tests-1234",
                 log_hash_secret="test-log-hash-secret-for-waymark-1234",
             )
@@ -616,10 +608,134 @@ def test_store_rollback_on_save_failure_returns_503() -> None:
         assert res.json()["error"]["code"] == "db_save_failed"
         assert "rollback@example.com" not in fail_app.state.store.accounts_by_email
         assert len(fail_app.state.store.profiles_by_id) == 0
+        assert fail_app.state.store.nonces == {}
+        assert fail_app.state.store.audit_logs == []
     finally:
-        persistence_mod.SQLitePersistence.__init__ = orig_init  # type: ignore[method-assign]
-        persistence_mod.SQLitePersistence.load_into = orig_load  # type: ignore[method-assign]
         persistence_mod.SQLitePersistence.save_from = orig_save  # type: ignore[method-assign]
+
+
+def test_failed_request_does_not_clobber_committed_request_state(tmp_path: Path) -> None:
+    from app.infra import persistence as persistence_mod
+
+    db_file = tmp_path / "rollback_preserve_committed.db"
+    app = create_app(
+        Settings(
+            env="development",
+            sqlite_path=str(db_file),
+            app_secret_key="test-secret-key-for-waymark-unit-tests-1234",
+            log_hash_secret="test-log-hash-secret-for-waymark-1234",
+        )
+    )
+    client = TestClient(app)
+
+    # Request B commits durably to SQLite.
+    res_b = client.post(
+        "/v1/auth/signup",
+        json={
+            "email": "committed_b@example.com",
+            "password": "StrongPassword123!",
+            "display_name": "Committed B",
+        },
+    )
+    assert res_b.status_code == 200
+    assert "committed_b@example.com" in app.state.store.accounts_by_email
+
+    # Request A fails during persistence; reload must keep Request B and revert Request A.
+    orig_save = persistence_mod.SQLitePersistence.save_from
+
+    def _fail_save(self: object, _store: object) -> None:
+        raise RuntimeError("simulated request A save failure")
+
+    persistence_mod.SQLitePersistence.save_from = _fail_save  # type: ignore[method-assign]
+    try:
+        res_a = client.post(
+            "/v1/auth/signup",
+            json={
+                "email": "failed_a@example.com",
+                "password": "StrongPassword123!",
+                "display_name": "Failed A",
+            },
+        )
+        assert res_a.status_code == 503
+        assert res_a.json()["error"]["code"] == "db_save_failed"
+        assert "committed_b@example.com" in app.state.store.accounts_by_email
+        assert "failed_a@example.com" not in app.state.store.accounts_by_email
+        assert len(app.state.store.profiles_by_id) == 1
+        assert app.state.store.nonces == {}
+        assert app.state.store.audit_logs == []
+    finally:
+        persistence_mod.SQLitePersistence.save_from = orig_save  # type: ignore[method-assign]
+
+
+def test_cleanup_uploaded_keys_runs_outside_store_lock_on_checkin_failure() -> None:
+    import threading
+
+    import pytest
+
+    from app.core.errors import NonceInvalidError
+    from app.domain.services import CheckInService
+    from app.infra.store import InMemoryStore
+
+    store = InMemoryStore()
+    cfg = Settings(
+        env="test",
+        app_secret_key="test-secret-key-for-waymark-unit-tests-1234",
+        log_hash_secret="test-log-hash-secret-for-waymark-1234",
+    )
+    media = MediaService(max_bytes=cfg.max_media_bytes)
+
+    deleted_keys: list[str] = []
+    lock_was_free_during_delete: list[bool] = []
+    created_nonce: list[str] = []
+
+    class _RaceObjectStore:
+        def upload_webp(self, key: str, _raw_webp: bytes) -> None:
+            # Simulate a concurrent request consuming the nonce while upload is in flight.
+            nonce_val = created_nonce[0]
+            with store.lock:
+                row = store.nonces[nonce_val]
+                store.nonces[nonce_val] = row.model_copy(update={"used": True})
+
+        def delete_object(self, key: str) -> None:
+            deleted_keys.append(key)
+            # Check from another thread because store.lock is an RLock (reentrant in same thread).
+            acquired = []
+
+            def _probe() -> None:
+                got = store.lock.acquire(blocking=False)
+                acquired.append(got)
+                if got:
+                    store.lock.release()
+
+            t = threading.Thread(target=_probe)
+            t.start()
+            t.join(timeout=2.0)
+            lock_was_free_during_delete.append(bool(acquired and acquired[0]))
+            raise RuntimeError("simulated cleanup failure must not mask domain error")
+
+    svc = CheckInService(store, cfg, media, object_store=_RaceObjectStore())
+    nonce_record = svc.create_intent("user-1", "q_neighbourhood", "sp_sanjay_kirana")
+    created_nonce.append(nonce_record.nonce)
+
+    with pytest.raises(NonceInvalidError):
+        svc.complete_check_in(
+            user_id="user-1",
+            nonce=nonce_record.nonce,
+            quest_id="q_neighbourhood",
+            spot_id="sp_sanjay_kirana",
+            lat=22.527571,
+            lng=88.388681,
+            accuracy_meters=5.0,
+            is_mock_location=False,
+            simulate_at_spot=True,
+            snap_base64=_make_jpeg_with_gps_exif(),
+            caption="",
+            publish_to_pulse=False,
+            request_id="req-lock-test",
+        )
+
+    assert len(deleted_keys) == 1
+    assert lock_was_free_during_delete == [True]
 
 
 def test_completing_quest_awards_quest_badge_and_lists_all_visited_spots() -> None:
