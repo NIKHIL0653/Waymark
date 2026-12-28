@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ImageBackground, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Bookmark, Check, ChevronRight, ShieldCheck } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
@@ -20,8 +20,10 @@ const FILTERS = [
 
 export function QuestsScreen({
   onSelectSpot,
+  onOpenSquads,
 }: {
   onSelectSpot: (questId: string, spotId: string) => void;
+  onOpenSquads?: () => void;
 }): React.ReactElement {
   const insets = useSafeAreaInsets();
   const { quests, profile, token, demoMode, toggleBookmark } = useApp();
@@ -99,6 +101,23 @@ export function QuestsScreen({
             );
           })}
         </ScrollView>
+
+        <ImageBackground
+          source={require('../../assets/group-trail.png')}
+          style={styles.challengeHero}
+          imageStyle={styles.challengeHeroImage}
+          resizeMode="cover"
+          accessibilityLabel="Friends heading out on a trail together"
+        >
+          <View style={styles.challengeScrim} pointerEvents="none" />
+          <Text style={styles.challengeEyebrow}>MOVE TOGETHER</Text>
+          <Text style={styles.challengeTitle}>Group challenges</Text>
+          <Text style={styles.challengeCopy}>Set a shared goal and see what your crew can clear.</Text>
+          <Pressable onPress={onOpenSquads} style={styles.challengeAction} accessibilityRole="button">
+            <Text style={styles.challengeActionText}>Explore squads</Text>
+            <ChevronRight size={17} color={theme.colors.surface} />
+          </Pressable>
+        </ImageBackground>
 
         <View style={styles.nomCard}>
           <Pressable onPress={() => setNomOpen((v) => !v)} style={styles.nomHeader}>
@@ -222,80 +241,46 @@ const styles = StyleSheet.create({
   },
   topTitle: { fontFamily: theme.font.display, color: theme.colors.textPrimary, fontSize: 27, fontWeight: '400', letterSpacing: -0.5 },
   topSub: { fontFamily: theme.font.family, color: theme.colors.textMuted, fontSize: 13, fontWeight: '400' },
-  scroll: { paddingBottom: 120, gap: 14 },
-  filterRow: { paddingHorizontal: 18, gap: 8 },
+  scroll: { paddingBottom: 92, gap: 0 },
+  filterRow: { paddingHorizontal: 14, gap: 0, borderBottomWidth: 1, borderBottomColor: theme.colors.glassBorder },
   filterPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorderSubtle,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    borderRadius: 0,
+    backgroundColor: 'transparent',
+    borderBottomWidth: 2,
+    borderColor: 'transparent',
   },
-  filterPillActive: {
-    backgroundColor: theme.colors.surfaceRaised,
-    borderColor: theme.colors.glassHighlight,
-  },
+  filterPillActive: { borderBottomColor: theme.colors.accent },
   filterText: { fontFamily: theme.font.family, color: theme.colors.textSecondary, fontSize: 13, fontWeight: '400' },
   filterTextActive: { color: theme.colors.textPrimary, fontWeight: '500' },
-  nomCard: {
-    marginHorizontal: 16,
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.xl,
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorderSubtle,
-    padding: 14,
-    gap: 12,
-  },
+  challengeHero: { minHeight: 212, justifyContent: 'flex-end', padding: 18, gap: 8, overflow: 'hidden' },
+  challengeHeroImage: { width: '100%', height: '100%' },
+  challengeScrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(18,22,20,0.5)' },
+  challengeEyebrow: { color: theme.colors.surface, fontFamily: theme.font.family, fontSize: 10, fontWeight: '700', letterSpacing: 1.2 },
+  challengeTitle: { color: theme.colors.surface, fontFamily: theme.font.family, fontSize: 25, lineHeight: 30, fontWeight: '800' },
+  challengeCopy: { maxWidth: 260, color: 'rgba(255,255,255,0.9)', fontFamily: theme.font.family, fontSize: 13, lineHeight: 19 },
+  challengeAction: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.72)', paddingBottom: 7, marginTop: 4, alignSelf: 'flex-start', minWidth: 142 },
+  challengeActionText: { color: theme.colors.surface, fontFamily: theme.font.family, fontSize: 13, fontWeight: '700' },
+  nomCard: { marginHorizontal: 18, paddingVertical: 13, gap: 10, borderBottomWidth: 1, borderBottomColor: theme.colors.glassBorderSubtle },
   nomHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  nomIconWrap: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: theme.colors.accentSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  nomIconWrap: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center' },
   nomTitle: { fontFamily: theme.font.family, color: theme.colors.textPrimary, fontSize: 14, fontWeight: '500' },
   nomSub: { fontFamily: theme.font.family, color: theme.colors.textMuted, fontSize: 12, fontWeight: '400', marginTop: 1 },
   nomForm: { gap: 10, paddingTop: 4 },
-  questStack: { paddingHorizontal: 16, gap: 14 },
-  card: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.xl,
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorderSubtle,
-    paddingTop: 16,
-    gap: 14,
-    overflow: 'hidden',
-    ...theme.shadow.card,
-  },
+  questStack: { paddingHorizontal: 18 },
+  card: { paddingVertical: 18, gap: 13, borderBottomWidth: 1, borderBottomColor: theme.colors.glassBorderSubtle },
   cardHeader: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 12,
-    paddingHorizontal: 16,
+    paddingHorizontal: 0,
   },
   questTitle: { fontFamily: theme.font.family, color: theme.colors.textPrimary, fontSize: 17, fontWeight: '500', letterSpacing: -0.25 },
   questMeta: { fontFamily: theme.font.family, color: theme.colors.textMuted, fontSize: 12, fontWeight: '400' },
-  bookmarkBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: theme.colors.surfaceMuted,
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorderSubtle,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  mapWrap: {
-    marginHorizontal: 16,
-    borderRadius: theme.radius.md,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorder,
-  },
-  progressWrap: { paddingHorizontal: 16, gap: 7 },
+  bookmarkBtn: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+  mapWrap: { overflow: 'hidden' },
+  progressWrap: { gap: 7 },
   progressRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   progressLabel: { fontFamily: theme.font.family, color: theme.colors.textSecondary, fontSize: 12, fontWeight: '400' },
   rewardText: { fontFamily: theme.font.family, color: theme.colors.accent, fontSize: 12, fontWeight: '500' },
@@ -304,7 +289,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    paddingHorizontal: 16,
+    paddingHorizontal: 0,
     paddingVertical: 13,
   },
   spotBorder: { borderTopWidth: 1, borderTopColor: theme.colors.glassBorderSubtle },
@@ -313,7 +298,7 @@ const styles = StyleSheet.create({
     height: 22,
     borderRadius: 11,
     borderWidth: 1.5,
-    borderColor: theme.colors.glassHighlight,
+    borderColor: theme.colors.textMuted,
     alignItems: 'center',
     justifyContent: 'center',
   },

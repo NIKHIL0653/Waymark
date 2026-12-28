@@ -87,10 +87,10 @@ function Shell(): React.ReactElement {
         />
       ) : null}
       {tab === 'quests' ? (
-        <QuestsScreen onSelectSpot={(questId, spotId) => openCheckIn(questId, spotId)} />
+        <QuestsScreen onSelectSpot={(questId, spotId) => openCheckIn(questId, spotId)} onOpenSquads={() => setTab('parties')} />
       ) : null}
       {tab === 'parties' ? <PartiesScreen /> : null}
-      {tab === 'board' ? <BoardScreen /> : null}
+      {tab === 'board' ? <BoardScreen onPressRecord={() => openCheckIn()} /> : null}
       </Animated.View>
 
       <FloatingTabBar

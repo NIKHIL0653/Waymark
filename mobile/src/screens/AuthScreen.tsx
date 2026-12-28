@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as WebBrowser from 'expo-web-browser';
 import * as Google from 'expo-auth-session/providers/google';
 import * as AppleAuthentication from 'expo-apple-authentication';
@@ -9,11 +9,12 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import { ShieldCheck, X } from 'lucide-react-native';
+import { ArrowLeft, ShieldCheck, X } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { isOAuthConfigured } from '@/services/oauth';
@@ -140,10 +141,15 @@ export function AuthScreen({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [otpCode, setOtpCode] = useState('');
+  const otpInputRef = useRef<TextInput | null>(null);
+  const [otpFocused, setOtpFocused] = useState(false);
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [loading, setLoading] = useState(false);
   const [oauthLoading, setOauthLoading] = useState<'apple' | null>(null);
+  const showGoogleAuth = isOAuthConfigured('google');
+  const showAppleAuth = Platform.OS === 'ios' || Boolean(process.env.EXPO_PUBLIC_APPLE_CLIENT_ID);
+  const showSocialAuth = showGoogleAuth || showAppleAuth;
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -288,24 +294,20 @@ export function AuthScreen({
       >
         {/* Top Bar with Close button */}
         <View style={styles.topRow}>
-          <View style={styles.brandChip}>
-            <BrandSplashMark size={16} />
-            <Text style={styles.brandChipText}>Waymark</Text>
-            <View
-              style={[
-                styles.statusDot,
-                { backgroundColor: backendOnline ? theme.colors.positive : theme.colors.gold },
-              ]}
-            />
+          <View style={styles.brandRow}>
+            <BrandSplashMark size={18} />
+            <Text style={styles.brandName}>Waymark</Text>
+            <View style={[styles.statusDot, { backgroundColor: backendOnline ? theme.colors.positive : theme.colors.textMuted }]} />
           </View>
           {onClose ? (
             <Pressable
-              onPress={onClose}
-              style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.72 }]}
+              onPress={() => (mode === 'otp' ? setMode('login') : onClose())}
+              style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.65 }]}
               hitSlop={10}
-              accessibilityLabel="Back to welcome"
+              accessibilityRole="button"
+              accessibilityLabel={mode === 'otp' ? 'Back to sign in' : 'Back to welcome'}
             >
-              <X size={20} color={theme.colors.textPrimary} strokeWidth={2} />
+              {mode === 'otp' ? <ArrowLeft size={21} color={theme.colors.textPrimary} strokeWidth={1.8} /> : <X size={20} color={theme.colors.textPrimary} strokeWidth={1.8} />}
             </Pressable>
           ) : null}
         </View>
@@ -314,33 +316,47 @@ export function AuthScreen({
         <View style={styles.headerBlock}>
           <Text style={styles.headline}>
             {mode === 'otp'
-              ? 'Check your email'
+              ? 'We sent you a code'
               : mode === 'signup'
                 ? 'Create an Account'
                 : 'Welcome back'}
           </Text>
           <Text style={styles.subhead}>
-            {mode === 'otp'
-              ? `Enter the 6-digit code sent to ${email.trim().toLowerCase()}.`
-              : mode === 'signup'
-                ? 'Save your quests, badges, and streaks securely.'
-                : Platform.OS === 'ios' || Boolean(process.env.EXPO_PUBLIC_APPLE_CLIENT_ID)
-                  ? 'Sign in with Google, Apple, password, or an email code.'
-                  : 'Sign in with Google, password, or a 6-digit email code.'}
+            {mode === 'otp' ? (
+              <>Please enter the 6-digit code sent to{' '}<Text style={styles.emailEmphasis}>{email.trim().toLowerCase()}.</Text></>
+            ) : mode === 'signup' ? (
+              'Save your quests, badges, and streaks securely.'
+            ) : (
+              'Sign in with your email and password, or request a one-time code.'
+            )}
           </Text>
         </View>
 
         {mode === 'otp' ? (
-          <View style={styles.form}>
-            <InputField
-              label="6-digit verification code"
-              placeholder="000000"
-              value={otpCode}
-              onChangeText={(t) => setOtpCode(t.replace(/\D/g, '').slice(0, 6))}
-              keyboardType="number-pad"
-              maxLength={6}
-              style={{ letterSpacing: 6, textAlign: 'center', fontSize: 20 }}
-            />
+          <View style={styles.otpForm}>
+            <Text style={styles.otpLabel}>6-digit verification code</Text>
+            <Pressable onPress={() => otpInputRef.current?.focus()} style={styles.otpCellRow} accessibilityLabel="Enter your six-digit code">
+              <TextInput
+                ref={otpInputRef}
+                value={otpCode}
+                onChangeText={(value) => setOtpCode(value.replace(/\D/g, '').slice(0, 6))}
+                onFocus={() => setOtpFocused(true)}
+                onBlur={() => setOtpFocused(false)}
+                keyboardType="number-pad"
+                textContentType="oneTimeCode"
+                autoComplete="sms-otp"
+                maxLength={6}
+                accessibilityLabel="Six-digit verification code"
+                style={styles.otpInput}
+              />
+              <View style={styles.otpCells} pointerEvents="none">
+                {Array.from({ length: 6 }, (_, index) => (
+                  <View key={index} style={[styles.otpCell, otpFocused && index === Math.min(otpCode.length, 5) && styles.otpCellActive]}>
+                    <Text style={styles.otpDigit}>{otpCode[index] ?? ''}</Text>
+                  </View>
+                ))}
+              </View>
+            </Pressable>
             {devOtpHint ? (
               <Text style={styles.legalText}>
                 Dev mode code: <Text style={styles.switchAccent}>{devOtpHint}</Text> (add{' '}
@@ -373,27 +389,28 @@ export function AuthScreen({
           </View>
         ) : (
           <>
-            {/* Social SSO Pill Buttons */}
-            <View style={styles.socialGroup}>
-          {isOAuthConfigured('google') ? <GoogleSignInButton /> : null}
-              {Platform.OS === 'ios' || Boolean(process.env.EXPO_PUBLIC_APPLE_CLIENT_ID) ? (
-                <Button
-                  label="Continue with Apple"
-                  variant="social"
-                  icon={<AppleLogo />}
-                  loading={oauthLoading === 'apple'}
-                  disabled={oauthLoading !== null}
-                  onPress={() => void handleAppleOAuth()}
-                />
-              ) : null}
-            </View>
-
-            {/* Clean Divider */}
-            <View style={styles.dividerRow}>
-              <View style={styles.dividerLine} />
-              <Text style={styles.dividerText}>or</Text>
-              <View style={styles.dividerLine} />
-            </View>
+            {showSocialAuth ? (
+              <>
+                <View style={styles.socialGroup}>
+                  {showGoogleAuth ? <GoogleSignInButton /> : null}
+                  {showAppleAuth ? (
+                    <Button
+                      label="Continue with Apple"
+                      variant="social"
+                      icon={<AppleLogo />}
+                      loading={oauthLoading === 'apple'}
+                      disabled={oauthLoading !== null}
+                      onPress={() => void handleAppleOAuth()}
+                    />
+                  ) : null}
+                </View>
+                <View style={styles.dividerRow}>
+                  <View style={styles.dividerLine} />
+                  <Text style={styles.dividerText}>or</Text>
+                  <View style={styles.dividerLine} />
+                </View>
+              </>
+            ) : null}
 
             {/* Email Form */}
             <View style={styles.form}>
@@ -483,73 +500,54 @@ const styles = StyleSheet.create({
   },
   scroll: {
     flexGrow: 1,
-    paddingHorizontal: 22,
-    gap: 20,
+    paddingHorizontal: 20,
+    gap: 22,
   },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  brandChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorder,
-  },
-  brandChipText: {
-    fontFamily: theme.font.family,
-    color: theme.colors.textPrimary,
-    fontSize: 13,
-    fontWeight: '500',
-  },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  brandName: { fontFamily: theme.font.family, color: theme.colors.textPrimary, fontSize: 16, fontWeight: '700' },
   statusDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
   },
-  closeBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  closeBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   headerBlock: {
     gap: 6,
     marginTop: 4,
   },
   headline: {
-    fontFamily: theme.font.display,
+    fontFamily: theme.font.family,
     color: theme.colors.textPrimary,
-    fontSize: 28,
-    fontWeight: '500',
-    letterSpacing: -0.6,
-    lineHeight: 34,
+    fontSize: 30,
+    fontWeight: '800',
+    letterSpacing: -0.7,
+    lineHeight: 36,
   },
+  emailEmphasis: { color: theme.colors.textPrimary, fontWeight: '700' },
+  otpForm: { gap: 18, paddingTop: 8 },
+  otpLabel: { color: theme.colors.textSecondary, fontFamily: theme.font.family, fontSize: 14, fontWeight: '600' },
+  otpCellRow: { position: 'relative' },
+  otpInput: { ...StyleSheet.absoluteFillObject, zIndex: 1, opacity: 0.01, color: 'transparent', fontSize: 24 },
+  otpCells: { flexDirection: 'row', gap: 7 },
+  otpCell: { flex: 1, minWidth: 0, height: 56, borderWidth: 1, borderColor: theme.colors.glassBorder, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.surface },
+  otpCellActive: { borderColor: theme.colors.accent, borderBottomWidth: 2 },
+  otpDigit: { color: theme.colors.textPrimary, fontFamily: theme.font.family, fontSize: 23, fontWeight: '600', fontVariant: ['tabular-nums'] },
   subhead: {
     fontFamily: theme.font.family,
     color: theme.colors.textSecondary,
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '400',
-    lineHeight: 24,
+    lineHeight: 22,
   },
   socialGroup: {
     gap: 12,
   },
-  dividerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
+  dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 2 },
   dividerLine: {
     flex: 1,
     height: 1,
