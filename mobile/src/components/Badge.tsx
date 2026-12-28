@@ -49,6 +49,7 @@ export interface BadgeProps {
   progress?: number;
   progressLabel?: string;
   size?: BadgeSize;
+  showLabel?: boolean;
   style?: ViewStyle;
 }
 
@@ -154,6 +155,7 @@ export function Badge({
   progress = 0,
   progressLabel,
   size = 96,
+  showLabel = true,
   style,
 }: BadgeProps): React.ReactElement {
   const uid = useId().replace(/:/g, '');
@@ -419,34 +421,40 @@ export function Badge({
             </G>
           ) : null}
 
-          {/* Layer 5: Bottom plate (white fill, 1px ink-200 border, 9px semibold uppercase label) */}
-          <Rect
-            x={14}
-            y={104}
-            width={92}
-            height={22}
-            rx={6}
-            fill="#FFFFFF"
-            stroke={theme.colors.ink200}
-            strokeWidth={1}
-          />
-          <SvgText
-            x={60}
-            y={118}
-            textAnchor="middle"
-            fontSize={9}
-            fontWeight="600"
-            letterSpacing={0.6}
-            fill={isLocked ? theme.colors.ink600 : theme.colors.ink900}
-          >
-            {plateText}
-          </SvgText>
+          {/* Layer 5: Bottom plate only for locked progress (avoids clipped text on earned badges) */}
+          {isLocked ? (
+            <>
+              <Rect
+                x={14}
+                y={104}
+                width={92}
+                height={22}
+                rx={6}
+                fill="#FFFFFF"
+                stroke={theme.colors.ink200}
+                strokeWidth={1}
+              />
+              <SvgText
+                x={60}
+                y={118}
+                textAnchor="middle"
+                fontSize={9}
+                fontWeight="600"
+                letterSpacing={0.6}
+                fill={theme.colors.ink600}
+              >
+                {plateText}
+              </SvgText>
+            </>
+          ) : null}
         </Svg>
       </Animated.View>
 
-      <Text style={styles.captionName} numberOfLines={2}>
-        {name}
-      </Text>
+      {showLabel ? (
+        <Text style={styles.captionName} numberOfLines={2}>
+          {name}
+        </Text>
+      ) : null}
     </View>
   );
 }

@@ -440,7 +440,9 @@ export function BoardScreen(): React.ReactElement {
             <View style={styles.paddedSection}>
               <View style={styles.rowBetween}>
                 <Text style={styles.sectionHeading}>Trophy Case</Text>
-                <Text style={styles.countMeta}>{badges.length}</Text>
+                <Text style={styles.countMeta}>
+                  {derivedBadges.filter((b) => b.state === 'earned').length}
+                </Text>
               </View>
               <BadgeGrid badges={derivedBadges} size={96} />
             </View>

@@ -52,7 +52,7 @@ export function PulseScreen({
   onPressProfile?: () => void;
 }): React.ReactElement {
   const insets = useSafeAreaInsets();
-  const { profile, pulse, stories, token, demoMode, toggleKudos, refreshFeed } = useApp();
+  const { profile, pulse, stories, quests, token, demoMode, toggleKudos, refreshFeed } = useApp();
   const { showToast } = useToast();
   const [refreshing, setRefreshing] = useState(false);
   const [storyViewerOpen, setStoryViewerOpen] = useState(false);
@@ -230,6 +230,8 @@ export function PulseScreen({
             post.visited_spots && post.visited_spots.length > 0
               ? post.visited_spots.join(' · ')
               : post.spot_name;
+          const questMatch = quests.find((q) => q.id === post.quest_id);
+          const displayBadgeName = isCompleted && questMatch ? questMatch.badge.name : post.badge_name;
           const isMine = post.author_handle === profile?.handle;
           const isFollowing = followedHandles.includes(post.author_handle);
 
@@ -301,11 +303,12 @@ export function PulseScreen({
                   {isCompleted ? (
                     <View style={styles.earnedBadgeWrap}>
                       <Badge
-                        name={post.badge_name}
+                        name={displayBadgeName}
                         tier="summit"
                         emblem="trailhead"
                         state="earned"
                         size={64}
+                        showLabel={false}
                       />
                     </View>
                   ) : null}

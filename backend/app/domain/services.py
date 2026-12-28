@@ -698,6 +698,29 @@ class ProfileService:
     def get_board_payload(self, user_id: str) -> dict[str, Any]:
         with self._store.lock:
             profile = self.get_me(user_id)
+            # Backfill missing quest completion badge for any quest already fully cleared.
+            user_cleared = {c.spot_id for c in self._store.check_ins if c.user_id == user_id}
+            owned_badge_ids = {b.badge.id for b in self._store.user_badges if b.user_id == user_id}
+            for quest in self._store.quests.values():
+                if (
+                    quest.spots
+                    and all(s.id in user_cleared for s in quest.spots)
+                    and quest.badge_id not in owned_badge_ids
+                ):
+                    q_badge = self._store.badges[quest.badge_id]
+                    self._store.user_badges.insert(
+                        0,
+                        UserBadge(
+                            id=str(uuid.uuid4()),
+                            user_id=user_id,
+                            badge=q_badge,
+                            quest_id=quest.id,
+                            spot_id=quest.spots[-1].id,
+                            earned_at_bucket=bucket_relative_time(_utcnow()),
+                            points_awarded=0,
+                        ),
+                    )
+                    owned_badge_ids.add(quest.badge_id)
             badges = [b.model_dump() for b in self._store.user_badges if b.user_id == user_id]
             snaps = [
                 {
@@ -1118,6 +1141,7 @@ class CheckInService:
                 ),
             )
 
+            # Award quest completion badge when all spots in the quest are cleared.
             visited_spot_objs = [
                 s
                 for s in quest.spots
@@ -1125,7 +1149,23 @@ class CheckInService:
             ]
             cleared_count = len(visited_spot_objs)
             is_quest_completed = cleared_count >= len(quest.spots)
-            post_badge = self._store.badges[quest.badge_id] if is_quest_completed else badge
+            quest_badge = self._store.badges[quest.badge_id]
+            post_badge = quest_badge if is_quest_completed else badge
+            if is_quest_completed and not any(
+                b.user_id == user_id and b.badge.id == quest_badge.id for b in self._store.user_badges
+            ):
+                self._store.user_badges.insert(
+                    0,
+                    UserBadge(
+                        id=str(uuid.uuid4()),
+                        user_id=user_id,
+                        badge=quest_badge,
+                        quest_id=quest_id,
+                        spot_id=spot_id,
+                        earned_at_bucket=bucket_relative_time(now),
+                        points_awarded=total_award,
+                    ),
+                )
             post_route = _downsample_route_points(route_points, max_points=60)
             if len(post_route) < 2 and len(visited_spot_objs) >= 2:
                 post_route = [[round(s.lat, 5), round(s.lng, 5)] for s in visited_spot_objs]

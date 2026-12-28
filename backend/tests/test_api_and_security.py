@@ -535,3 +535,57 @@ def test_public_pulse_preserves_full_traced_route() -> None:
     long_points = [[22.5200 + i * 0.001, 88.3880] for i in range(10)]
     long_post = short_post.model_copy(update={"route_points": long_points})
     assert PrivacySanitizer.sanitize_pulse_post(long_post)["route_points"] == long_points
+
+
+def test_completing_quest_awards_quest_badge_and_lists_all_visited_spots() -> None:
+    client = _make_client()
+    token = _signup_and_onboard(client, email="badge@example.com", handle="badge_hero")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Stop 1 (quiet mid-quest checkpoint)
+    n1 = client.post(
+        "/v1/check-ins/intent",
+        headers=headers,
+        json={"quest_id": "q_neighbourhood", "spot_id": "sp_sanjay_kirana"},
+    ).json()["data"]["nonce"]
+    r1 = client.post(
+        "/v1/check-ins/complete",
+        headers=headers,
+        json={
+            "nonce": n1,
+            "quest_id": "q_neighbourhood",
+            "spot_id": "sp_sanjay_kirana",
+            "simulate_at_spot": True,
+            "publish_to_pulse": False,
+        },
+    )
+    assert r1.status_code == 200
+    assert r1.json()["data"]["quest_completed"] is False
+
+    # Stop 2 (final stop -> unlocks quest completion badge + publishes combined post)
+    n2 = client.post(
+        "/v1/check-ins/intent",
+        headers=headers,
+        json={"quest_id": "q_neighbourhood", "spot_id": "sp_sminka"},
+    ).json()["data"]["nonce"]
+    r2 = client.post(
+        "/v1/check-ins/complete",
+        headers=headers,
+        json={
+            "nonce": n2,
+            "quest_id": "q_neighbourhood",
+            "spot_id": "sp_sminka",
+            "simulate_at_spot": True,
+            "publish_to_pulse": True,
+        },
+    )
+    assert r2.status_code == 200
+    post = r2.json()["data"]["pulse_post"]
+    assert post["quest_completed"] is True
+    assert post["badge_name"] == "Neighbourhood Explorer"
+    assert post["visited_spots"] == ["Sanjay Kirana Store", "Sminka"]
+    assert len(post["route_points"]) == 2
+
+    board = client.get("/v1/me/board", headers=headers).json()["data"]
+    badge_ids = {b["badge"]["id"] for b in board["badges"]}
+    assert "bdg_neighbourhood" in badge_ids
