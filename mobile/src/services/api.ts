@@ -1,5 +1,13 @@
 const API_BASE = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8000';
 const REQUEST_TIMEOUT_MS = 15000;
+const TRANSIENT_RETRY_DELAY_MS = 400;
+
+type RefreshHandler = () => Promise<string | null>;
+let tokenRefreshHandler: RefreshHandler | null = null;
+
+export function setTokenRefreshHandler(handler: RefreshHandler | null): void {
+  tokenRefreshHandler = handler;
+}
 
 interface ApiEnvelope<T> {
   ok: boolean;
@@ -22,18 +30,21 @@ export class ApiError extends Error {
 export async function apiRequest<T>(
   path: string,
   options: {
-    method?: 'GET' | 'POST' | 'DELETE';
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     token?: string | null;
     body?: Record<string, unknown>;
+    _retried?: boolean;
+    _refreshed?: boolean;
   } = {},
 ): Promise<T> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const method = options.method ?? 'GET';
   const requestId = `mob_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 
   try {
     const response = await fetch(`${API_BASE}${path}`, {
-      method: options.method ?? 'GET',
+      method,
       signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
@@ -42,6 +53,28 @@ export async function apiRequest<T>(
       },
       body: options.body ? JSON.stringify(options.body) : undefined,
     });
+
+    if (
+      response.status === 401 &&
+      options.token &&
+      !options._refreshed &&
+      !path.startsWith('/v1/auth/') &&
+      tokenRefreshHandler
+    ) {
+      const nextToken = await tokenRefreshHandler();
+      if (nextToken) {
+        return apiRequest<T>(path, { ...options, token: nextToken, _refreshed: true });
+      }
+    }
+
+    if (
+      (response.status === 502 || response.status === 503) &&
+      method === 'GET' &&
+      !options._retried
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, TRANSIENT_RETRY_DELAY_MS));
+      return apiRequest<T>(path, { ...options, _retried: true });
+    }
 
     let json: ApiEnvelope<T>;
     try {

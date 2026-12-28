@@ -151,20 +151,29 @@ function Shell(): React.ReactElement {
 
 class RootErrorBoundary extends React.Component<
   { children: React.ReactNode },
-  { error: Error | null }
+  { hasError: boolean; message: string }
 > {
-  state: { error: Error | null } = { error: null };
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
 
-  static getDerivedStateFromError(error: Error): { error: Error } {
-    return { error };
+  static getDerivedStateFromError(error: Error): { hasError: boolean; message: string } {
+    return { hasError: true, message: error?.message || 'Unexpected error occurred.' };
   }
 
   render(): React.ReactNode {
-    if (this.state.error) {
+    if (this.state.hasError) {
       return (
-        <View style={styles.errorRoot}>
-          <Text style={styles.errorTitle}>Waymark hit a snag</Text>
-          <Text style={styles.errorBody}>{this.state.error.message}</Text>
+        <View style={styles.errorFallback}>
+          <Text style={styles.errorTitle}>Something went wrong</Text>
+          <Text style={styles.errorSub}>{this.state.message}</Text>
+          <Pressable
+            onPress={() => this.setState({ hasError: false, message: '' })}
+            style={styles.errorBtn}
+          >
+            <Text style={styles.errorBtnText}>Try again</Text>
+          </Pressable>
         </View>
       );
     }
@@ -209,24 +218,6 @@ export default function App(): React.ReactElement {
 }
 
 const styles = StyleSheet.create({
-  errorRoot: {
-    flex: 1,
-    backgroundColor: theme.colors.canvas,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 28,
-    gap: 10,
-  },
-  errorTitle: {
-    fontSize: 20,
-    fontWeight: '600',
-    color: theme.colors.ink900,
-  },
-  errorBody: {
-    fontSize: 13,
-    color: theme.colors.ink600,
-    textAlign: 'center',
-  },
   fontLoading: {
     flex: 1,
     backgroundColor: theme.colors.canvas,
@@ -283,5 +274,35 @@ const styles = StyleSheet.create({
     borderLeftWidth: 1,
     borderRightWidth: 1,
     borderColor: theme.colors.ink200,
+  },
+  errorFallback: {
+    flex: 1,
+    backgroundColor: theme.colors.canvas,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+    gap: 10,
+  },
+  errorTitle: {
+    fontSize: 20,
+    fontWeight: '600',
+    color: theme.colors.ink900,
+  },
+  errorSub: {
+    fontSize: 14,
+    color: theme.colors.ink600,
+    textAlign: 'center',
+  },
+  errorBtn: {
+    marginTop: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.colors.purple500,
+  },
+  errorBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
   },
 });

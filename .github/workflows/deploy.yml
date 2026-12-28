@@ -107,16 +107,23 @@ jobs:
         env:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           EMAIL_FROM_ADDRESS: ${{ secrets.EMAIL_FROM_ADDRESS }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_JWT_SECRET: ${{ secrets.SUPABASE_JWT_SECRET }}
+          GCS_BUCKET_NAME: ${{ secrets.GCS_BUCKET_NAME }}
+          APP_SECRET_KEY: ${{ secrets.APP_SECRET_KEY }}
+          LOG_HASH_SECRET: ${{ secrets.LOG_HASH_SECRET }}
         run: |
-          ENV_VARS="CORS_ORIGINS=https://nikhil0653.github.io,http://localhost:8081"
-          if [ -n "$RESEND_API_KEY" ]; then
-            ENV_VARS="${ENV_VARS}@RESEND_API_KEY=${RESEND_API_KEY}"
-          fi
-          if [ -n "$EMAIL_FROM_ADDRESS" ]; then
-            ENV_VARS="${ENV_VARS}@EMAIL_FROM_ADDRESS=${EMAIL_FROM_ADDRESS}"
-          fi
+          ENV_VARS="ENV=production@CORS_ORIGINS=https://nikhil0653.github.io,http://localhost:8081"
+          for var in RESEND_API_KEY EMAIL_FROM_ADDRESS DATABASE_URL SUPABASE_URL SUPABASE_JWT_SECRET GCS_BUCKET_NAME APP_SECRET_KEY LOG_HASH_SECRET; do
+            val="${!var}"
+            if [ -n "$val" ]; then
+              ENV_VARS="${ENV_VARS}@${var}=${val}"
+            fi
+          done
           echo "vars=${ENV_VARS}" >> "$GITHUB_OUTPUT"
       - name: Deploy FastAPI to Cloud Run
+        id: deploy_run
         if: steps.check_gcp.outputs.mode != 'none'
         uses: google-github-actions/deploy-cloudrun@v2
         with:
@@ -129,6 +136,12 @@ jobs:
             --memory=512Mi
             --allow-unauthenticated
             --update-env-vars=^@^${{ steps.cloudrun_env.outputs.vars }}
+      - name: Smoke test deployed /readyz
+        if: steps.check_gcp.outputs.mode != 'none'
+        run: |
+          SERVICE_URL="${{ steps.deploy_run.outputs.url }}"
+          echo "Checking ${SERVICE_URL}/readyz"
+          curl -sf --retry 5 --retry-delay 3 "${SERVICE_URL}/readyz" | tee /dev/stderr | grep -q '"status":"ready"'
 
   deploy-web-pages:
     name: Deploy Web PWA to GitHub Pages
@@ -150,6 +163,8 @@ jobs:
         env:
           EXPO_PUBLIC_API_URL: ${{ secrets.EXPO_PUBLIC_API_URL }}
           EXPO_PUBLIC_GOOGLE_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_CLIENT_ID }}
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
         run: |
           node -e "const fs=require('fs');const p='app.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.expo.experiments={...(c.expo.experiments||{}),baseUrl:'/Waymark'};fs.writeFileSync(p,JSON.stringify(c,null,2));"
           npx expo export --platform web --output-dir dist

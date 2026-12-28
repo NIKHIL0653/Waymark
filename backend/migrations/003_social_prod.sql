@@ -106,3 +106,22 @@ CREATE TABLE IF NOT EXISTS app.route_recordings (
 );
 
 CREATE INDEX IF NOT EXISTS idx_pulse_created_id ON app.pulse_posts (created_at DESC, id DESC);
+
+-- Schema drift alignment for existing 001 databases
+ALTER TABLE app.pulse_posts
+    ADD COLUMN IF NOT EXISTS image_urls JSONB NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS route_points JSONB NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS comments_count INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS visibility VARCHAR(24) NOT NULL DEFAULT 'public_buffered';
+
+ALTER TABLE app.spots
+    DROP CONSTRAINT IF EXISTS spots_radius_meters_check;
+ALTER TABLE app.spots
+    ADD CONSTRAINT spots_radius_meters_check CHECK (radius_meters BETWEEN 10 AND 250);
+
+-- Transactional state snapshot table for zero-data-loss Cloud Run restarts
+CREATE TABLE IF NOT EXISTS app.kv_snapshot (
+    collection VARCHAR(64) PRIMARY KEY,
+    payload JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
 from app.domain.models import AuthAccount, UserProfile
+from app.infra.persistence import dump_store_snapshot, load_store_snapshot
+from app.infra.store import InMemoryStore
 
 
 class PostgresStore:
@@ -40,6 +43,47 @@ class PostgresStore:
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(sql)
+            conn.commit()
+
+    def ensure_kv_table(self) -> None:
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("CREATE SCHEMA IF NOT EXISTS app")
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS app.kv_snapshot (
+                        collection VARCHAR(64) PRIMARY KEY,
+                        payload JSONB NOT NULL,
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    )
+                    """
+                )
+            conn.commit()
+
+    def load_into(self, store: InMemoryStore) -> None:
+        """Hydrate an InMemoryStore instance from Postgres app.kv_snapshot."""
+        self.ensure_kv_table()
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT collection, payload FROM app.kv_snapshot")
+                rows = dict(cur.fetchall())
+        load_store_snapshot(store, rows)
+
+    def save_from(self, store: InMemoryStore) -> None:
+        """Persist current InMemoryStore state atomically into Postgres app.kv_snapshot."""
+        snapshot = dump_store_snapshot(store)
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    """
+                    INSERT INTO app.kv_snapshot (collection, payload, updated_at)
+                    VALUES (%s, %s::jsonb, NOW())
+                    ON CONFLICT (collection) DO UPDATE SET
+                        payload = EXCLUDED.payload,
+                        updated_at = NOW()
+                    """,
+                    [(k, json.dumps(v)) for k, v in snapshot.items()],
+                )
             conn.commit()
 
     def upsert_account_and_profile(self, account: AuthAccount, profile: UserProfile) -> None:

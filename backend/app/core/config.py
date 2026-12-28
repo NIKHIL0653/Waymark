@@ -38,16 +38,19 @@ class Settings(BaseSettings):
 
     rate_limit_requests: int = Field(default=120, ge=1)
     rate_limit_window_seconds: int = Field(default=60, ge=1)
+    auth_rate_limit_requests: int = Field(default=20, ge=1)
 
     max_media_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)
     check_in_nonce_ttl_seconds: int = Field(default=300, ge=30, le=900)
 
-    # All-in-one GCP settings (optional in local/test mode)
+    # All-in-one cloud settings (Supabase Free Tier Postgres + Auth + optional GCS)
     gcp_project_id: str = ""
     gcp_region: str = "us-central1"
     gcs_bucket_name: str = ""
     database_url: str = ""
     firebase_project_id: str = ""
+    supabase_url: str = ""
+    supabase_jwt_secret: str = ""
 
     # Comma-separated OAuth client IDs allowed as JWT `aud` claims
     google_oauth_client_ids: str = ""
@@ -75,6 +78,8 @@ class Settings(BaseSettings):
         self.app_secret_key = self.app_secret_key.strip()
         self.log_hash_secret = self.log_hash_secret.strip()
         self.database_url = self.database_url.strip()
+        self.supabase_url = self.supabase_url.strip().rstrip("/")
+        self.supabase_jwt_secret = self.supabase_jwt_secret.strip()
         if self.env == "production":
             if self.app_secret_key.startswith("dev-"):
                 raise ValueError("APP_SECRET_KEY must be overridden in production.")

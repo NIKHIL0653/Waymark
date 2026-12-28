@@ -64,17 +64,34 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _hash_password(password: str, salt: str) -> str:
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100_000)
-    return f"{salt}${dk.hex()}"
+PBKDF2_ITERATIONS = 600_000
+LEGACY_PBKDF2_ITERATIONS = 100_000
+
+
+def _hash_password(password: str, salt: str, iterations: int = PBKDF2_ITERATIONS) -> str:
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iterations)
+    return f"pbkdf2_sha256${iterations}${salt}${dk.hex()}"
 
 
 def _verify_password(password: str, stored_hash: str) -> bool:
+    if stored_hash.startswith("pbkdf2_sha256$"):
+        parts = stored_hash.split("$")
+        if len(parts) != 4:
+            return False
+        try:
+            iterations = int(parts[1])
+        except ValueError:
+            return False
+        salt = parts[2]
+        candidate = _hash_password(password, salt, iterations)
+        return hmac.compare_digest(candidate, stored_hash)
     if "$" not in stored_hash:
         return False
     salt, _ = stored_hash.split("$", 1)
-    candidate = _hash_password(password, salt)
-    return hmac.compare_digest(candidate, stored_hash)
+    dk = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt.encode("utf-8"), LEGACY_PBKDF2_ITERATIONS
+    )
+    return hmac.compare_digest(f"{salt}${dk.hex()}", stored_hash)
 
 
 def _haversine_meters(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
@@ -303,6 +320,83 @@ class AuthService:
         }
         return str(jwt.encode(payload, self._settings.app_secret_key, algorithm=self._settings.jwt_algorithm))
 
+    def _verify_supabase_token(self, token: str) -> str | None:
+        """Verify a Supabase Auth JWT (HS256 secret or JWKS) and auto-provision profile."""
+        if not self._settings.supabase_jwt_secret and not self._settings.supabase_url:
+            return None
+        payload: dict[str, Any] | None = None
+        if self._settings.supabase_jwt_secret:
+            try:
+                payload = jwt.decode(
+                    token,
+                    self._settings.supabase_jwt_secret,
+                    algorithms=["HS256"],
+                    audience="authenticated",
+                )
+            except jwt.PyJWTError:
+                payload = None
+        if payload is None and self._settings.supabase_url:
+            try:
+                jwks_client = jwt.PyJWKClient(
+                    f"{self._settings.supabase_url}/auth/v1/.well-known/jwks.json",
+                    timeout=5,
+                )
+                signing_key = jwks_client.get_signing_key_from_jwt(token)
+                payload = jwt.decode(
+                    token,
+                    signing_key.key,
+                    algorithms=["RS256", "ES256"],
+                    audience="authenticated",
+                )
+            except jwt.PyJWTError:
+                return None
+        if payload is None:
+            return None
+        user_id = str(payload.get("sub", "")).strip()
+        if not user_id:
+            return None
+        email = str(payload.get("email", "")).strip().lower()
+        raw_meta = payload.get("user_metadata")
+        meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+        display_name = str(meta.get("full_name") or meta.get("name") or "").strip()
+        if not display_name:
+            display_name = (email.split("@", 1)[0] if email else "Explorer")[:40]
+        now = _utcnow()
+        with self._store.lock:
+            existing = self._store.profiles_by_id.get(user_id)
+            if existing is not None:
+                if existing.deleted_at is not None:
+                    raise AuthenticationError("Account not found or deleted.")
+                return user_id
+            profile = UserProfile(
+                id=user_id,
+                display_name=display_name[:40],
+                created_at=now,
+                updated_at=now,
+            )
+            self._store.profiles_by_id[user_id] = profile
+            if email and email not in self._store.accounts_by_email:
+                self._store.accounts_by_email[email] = AuthAccount(
+                    user_id=user_id,
+                    email=email,
+                    password_hash="supabase_managed",
+                    email_verified=bool(payload.get("email_confirmed_at") or meta.get("email_verified", True)),
+                    created_at=now,
+                )
+            self._store.activities.insert(
+                0,
+                ActivityItem(
+                    id=str(uuid.uuid4()),
+                    user_id=user_id,
+                    kind="profile",
+                    title="Joined Waymark",
+                    subtitle="Explorer passport created via Supabase Auth",
+                    points_delta=0,
+                    created_at=now,
+                ),
+            )
+        return user_id
+
     def verify_token(self, token: str) -> str:
         try:
             payload = jwt.decode(
@@ -312,6 +406,9 @@ class AuthService:
                 issuer=self._settings.service_name,
             )
         except jwt.PyJWTError as exc:
+            supabase_user_id = self._verify_supabase_token(token)
+            if supabase_user_id is not None:
+                return supabase_user_id
             raise AuthenticationError("Invalid or expired session token.") from exc
 
         user_id = str(payload.get("sub", ""))

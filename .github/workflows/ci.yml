@@ -28,14 +28,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
-      - name: Verify Postgres schema is idempotent
+      - name: Verify Postgres migrations (001-004) are idempotent
         env:
           PGPASSWORD: waymark_ci_password
         run: |
-          psql -h localhost -U waymark -d waymark_test -v ON_ERROR_STOP=1 -f migrations/001_init_schema.sql
-          psql -h localhost -U waymark -d waymark_test -v ON_ERROR_STOP=1 -f migrations/001_init_schema.sql
-          psql -h localhost -U waymark -d waymark_test -v ON_ERROR_STOP=1 -f migrations/002_seed_catalog.sql
-          psql -h localhost -U waymark -d waymark_test -v ON_ERROR_STOP=1 -f migrations/002_seed_catalog.sql
+          for f in migrations/001_init_schema.sql migrations/002_seed_catalog.sql migrations/003_social_prod.sql migrations/004_rls_and_app_user.sql; do
+            psql -h localhost -U waymark -d waymark_test -v ON_ERROR_STOP=1 -f "$f"
+            psql -h localhost -U waymark -d waymark_test -v ON_ERROR_STOP=1 -f "$f"
+          done
+      - name: Lint (ruff — advisory until pre-existing backlog is cleared)
+        continue-on-error: true
+        run: uv run --extra dev ruff check app tests
+      - name: Typecheck (mypy — advisory until pre-existing backlog is cleared)
+        continue-on-error: true
+        run: uv run --extra dev mypy app
       - run: uv run --extra dev pytest -v
 
   mobile:

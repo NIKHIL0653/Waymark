@@ -37,7 +37,12 @@ import { PulsePostModel } from '@/types/domain';
 import { theme } from '@/theme/tokens';
 
 function isRealPhoto(url: string | null): url is string {
-  return typeof url === 'string' && url.trim().length > 260;
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return true;
+  if (trimmed.startsWith('data:image/')) return trimmed.length > 60;
+  return false;
 }
 
 export function PulseScreen({
@@ -116,10 +121,18 @@ export function PulseScreen({
   };
 
   const handleSharePost = async (post: PulsePostModel) => {
+    const shareText = `${post.author_name} completed ${post.spot_name} (${post.elevation_label}, +${post.points_awarded} pts) on Waymark.`;
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
+      try {
+        await navigator.clipboard.writeText(shareText);
+        showToast({ kind: 'success', title: 'Copied share text', description: 'Ready to paste anywhere.' });
+        return;
+      } catch {
+        // Fall through to Share.share
+      }
+    }
     try {
-      await Share.share({
-        message: `${post.author_name} completed ${post.spot_name} (${post.elevation_label}, +${post.points_awarded} pts) on Waymark.`,
-      });
+      await Share.share({ message: shareText });
     } catch {
       // cancelled
     }

@@ -137,16 +137,19 @@ def get_meta_options(request: Request) -> ApiEnvelope:
 
 @router.post("/auth/signup", response_model=ApiEnvelope)
 def signup(body: SignupRequest, request: Request) -> ApiEnvelope:
-    token, profile = _auth_service(request).signup(
+    auth = _auth_service(request)
+    token, profile = auth.signup(
         email=body.email,
         password=body.password,
         display_name=body.display_name,
         request_id=request.state.request_id,
     )
+    refresh_token = auth.issue_refresh_token(profile.id, "signup")
     return _ok(
         request,
         {
             "access_token": token,
+            "refresh_token": refresh_token,
             "profile": PrivacySanitizer.sanitize_profile_public(profile),
             "onboarding_completed": profile.onboarding_completed_at is not None,
         },
@@ -155,11 +158,14 @@ def signup(body: SignupRequest, request: Request) -> ApiEnvelope:
 
 @router.post("/auth/login", response_model=ApiEnvelope)
 def login(body: LoginRequest, request: Request) -> ApiEnvelope:
-    token, profile = _auth_service(request).login(email=body.email, password=body.password)
+    auth = _auth_service(request)
+    token, profile = auth.login(email=body.email, password=body.password)
+    refresh_token = auth.issue_refresh_token(profile.id, "login")
     return _ok(
         request,
         {
             "access_token": token,
+            "refresh_token": refresh_token,
             "profile": PrivacySanitizer.sanitize_profile_public(profile),
             "onboarding_completed": profile.onboarding_completed_at is not None,
         },
@@ -168,16 +174,19 @@ def login(body: LoginRequest, request: Request) -> ApiEnvelope:
 
 @router.post("/auth/oauth", response_model=ApiEnvelope)
 def oauth_login(body: OAuthLoginRequest, request: Request) -> ApiEnvelope:
-    token, profile = _auth_service(request).oauth_login(
+    auth = _auth_service(request)
+    token, profile = auth.oauth_login(
         provider=body.provider,
         id_token=body.id_token,
         display_name=body.display_name,
         request_id=request.state.request_id,
     )
+    refresh_token = auth.issue_refresh_token(profile.id, body.provider)
     return _ok(
         request,
         {
             "access_token": token,
+            "refresh_token": refresh_token,
             "profile": PrivacySanitizer.sanitize_profile_public(profile),
             "onboarding_completed": profile.onboarding_completed_at is not None,
         },
@@ -196,16 +205,19 @@ def send_email_otp(body: EmailOtpSendRequest, request: Request) -> ApiEnvelope:
 
 @router.post("/auth/email-otp/verify", response_model=ApiEnvelope)
 def verify_email_otp(body: EmailOtpVerifyRequest, request: Request) -> ApiEnvelope:
-    token, profile = _auth_service(request).verify_email_otp(
+    auth = _auth_service(request)
+    token, profile = auth.verify_email_otp(
         email=body.email,
         code=body.code,
         purpose=body.purpose,
         request_id=request.state.request_id,
     )
+    refresh_token = auth.issue_refresh_token(profile.id, "email_otp")
     return _ok(
         request,
         {
             "access_token": token,
+            "refresh_token": refresh_token,
             "profile": PrivacySanitizer.sanitize_profile_public(profile),
             "onboarding_completed": profile.onboarding_completed_at is not None,
         },

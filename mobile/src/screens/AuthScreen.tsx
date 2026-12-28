@@ -139,7 +139,7 @@ export function AuthScreen({
 
   const webRedirectUri =
     Platform.OS === 'web' && typeof window !== 'undefined'
-      ? window.location.origin
+      ? `${window.location.origin}${window.location.pathname.startsWith('/Waymark') ? '/Waymark' : ''}`
       : undefined;
 
   const handleGooglePromptReady = useCallback((prompt: (() => Promise<unknown>) | null) => {

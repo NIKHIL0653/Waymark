@@ -56,17 +56,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if db_store is not None:
                 db_store.close()
 
+    is_prod = cfg.env == "production"
     app = FastAPI(
         title="Waymark API",
         version=cfg.api_version,
-        docs_url="/docs",
-        redoc_url="/redoc",
+        docs_url=None if is_prod else "/docs",
+        redoc_url=None if is_prod else "/redoc",
         lifespan=lifespan,
     )
 
     store = InMemoryStore()
     sqlite_store = None
-    if cfg.env != "test" and cfg.sqlite_path.strip():
+    if db_store is not None:
+        try:
+            db_store.load_into(store)
+        except Exception as exc:
+            logger.error("postgres_load_failed", error_code="db_load_failed", detail=str(exc))
+    elif cfg.env != "test" and cfg.sqlite_path.strip():
         from app.infra.persistence import SQLitePersistence
 
         sqlite_store = SQLitePersistence(cfg.sqlite_path)
@@ -74,6 +80,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     media = MediaService(max_bytes=cfg.max_media_bytes)
     rate_limiter = InMemorySlidingWindowRateLimiter(
         max_requests=cfg.rate_limit_requests,
+        window_seconds=cfg.rate_limit_window_seconds,
+    )
+    auth_rate_limiter = InMemorySlidingWindowRateLimiter(
+        max_requests=cfg.auth_rate_limit_requests,
         window_seconds=cfg.rate_limit_window_seconds,
     )
 
@@ -129,9 +139,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_origin_list,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
     )
 
     @app.middleware("http")
@@ -149,7 +159,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if forwarded
             else (request.client.host if request.client else "unknown")
         )
-        if request.url.path not in {"/health", "/healthz", "/readyz"} and not rate_limiter.allow(client_ip):
+        is_auth_path = request.url.path.startswith("/v1/auth/")
+        is_limited = (
+            request.url.path not in {"/health", "/healthz", "/readyz"}
+            and (
+                not rate_limiter.allow(client_ip)
+                or (is_auth_path and not auth_rate_limiter.allow(f"auth:{client_ip}"))
+            )
+        )
+        if is_limited:
             latency_ms = round((time.perf_counter() - start) * 1000, 2)
             logger.warning(
                 "request_rate_limited",
@@ -178,11 +196,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         response = await call_next(request)
         if (
-            sqlite_store is not None
-            and request.method in {"POST", "DELETE", "PUT", "PATCH"}
+            request.method in {"POST", "DELETE", "PUT", "PATCH"}
             and response.status_code < 400
         ):
-            sqlite_store.save_from(store)
+            if db_store is not None:
+                try:
+                    db_store.save_from(store)
+                except Exception as exc:
+                    logger.error("postgres_save_failed", error_code="db_save_failed", detail=str(exc))
+            elif sqlite_store is not None:
+                sqlite_store.save_from(store)
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
         response.headers["X-Request-ID"] = req_id
         response.headers["X-Content-Type-Options"] = "nosniff"

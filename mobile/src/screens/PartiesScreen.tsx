@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Compass, Copy, Trophy, Users } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
@@ -214,7 +214,24 @@ export function PartiesScreen(): React.ReactElement {
                         {party.members.length} member{party.members.length === 1 ? '' : 's'}
                       </Text>
                       <Pressable
-                        onPress={() => showToast({ kind: 'info', title: `Invite code: ${party.invite_code}` })}
+                        onPress={() => {
+                          if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
+                            navigator.clipboard
+                              .writeText(party.invite_code)
+                              .then(() =>
+                                showToast({
+                                  kind: 'success',
+                                  title: 'Invite code copied',
+                                  description: party.invite_code,
+                                }),
+                              )
+                              .catch(() =>
+                                showToast({ kind: 'info', title: `Invite code: ${party.invite_code}` }),
+                              );
+                          } else {
+                            showToast({ kind: 'info', title: `Invite code: ${party.invite_code}` });
+                          }
+                        }}
                         style={styles.copyPill}
                       >
                         <Copy size={12} color={theme.colors.purple700} strokeWidth={2} />

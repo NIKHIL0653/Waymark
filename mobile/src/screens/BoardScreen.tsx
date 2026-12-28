@@ -28,31 +28,22 @@ type ProfileTab = 'progress' | 'activities' | 'gallery' | 'more';
 
 const WEEK_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'] as const;
 
-function TrendChart({ points }: { points: number }): React.ReactElement {
-  const hasData = points > 0;
-  const coords = hasData
-    ? [
-        [8, 76],
-        [44, 76],
-        [80, 76],
-        [116, 76],
-        [152, 76],
-        [188, 66],
-        [224, 24],
-        [260, 48],
-        [292, 18],
-      ]
-    : [
-        [8, 76],
-        [44, 76],
-        [80, 76],
-        [116, 76],
-        [152, 76],
-        [188, 76],
-        [224, 76],
-        [260, 76],
-        [292, 76],
-      ];
+function TrendChart({ points, postsCount }: { points: number; postsCount: number }): React.ReactElement {
+  const hasData = points > 0 || postsCount > 0;
+  // Honest trend: flat baseline for past weeks until server-side weekly buckets exist,
+  // with the current week reflecting real logged points/activity.
+  const currentY = hasData ? Math.max(18, 76 - Math.min(58, Math.round(points / 4))) : 76;
+  const coords: [number, number][] = [
+    [8, 76],
+    [44, 76],
+    [80, 76],
+    [116, 76],
+    [152, 76],
+    [188, 76],
+    [224, 76],
+    [260, 76],
+    [292, currentY],
+  ];
 
   const linePath = coords.map(([x, y], i) => `${i === 0 ? 'M' : 'L'} ${x} ${y}`).join(' ');
   const areaPath = `${linePath} L 292 84 L 8 84 Z`;
@@ -315,7 +306,7 @@ export function BoardScreen(): React.ReactElement {
             <View style={styles.paddedSection}>
               <Text style={styles.statEyebrow}>POINTS</Text>
               <Text style={styles.bigStat}>{profile.total_points} pts</Text>
-              <TrendChart points={profile.total_points} />
+              <TrendChart points={profile.total_points} postsCount={myPosts.length} />
             </View>
 
             <View style={styles.thickDivider} />
