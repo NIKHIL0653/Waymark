@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as WebBrowser from 'expo-web-browser';
 import * as Google from 'expo-auth-session/providers/google';
 import * as AppleAuthentication from 'expo-apple-authentication';
@@ -56,6 +56,50 @@ function AppleLogo(): React.ReactElement {
   );
 }
 
+function GoogleAuthBridge({
+  redirectUri,
+  onPromptReady,
+  onToken,
+  onError,
+  onCancel,
+}: {
+  redirectUri: string | undefined;
+  onPromptReady: (prompt: (() => Promise<unknown>) | null) => void;
+  onToken: (idToken: string) => void;
+  onError: (message: string) => void;
+  onCancel: () => void;
+}): null {
+  const [googleRequest, googleResponse, promptGoogleAsync] = Google.useIdTokenAuthRequest({
+    webClientId: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID || undefined,
+    iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || undefined,
+    androidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || undefined,
+    redirectUri,
+  });
+
+  useEffect(() => {
+    onPromptReady(googleRequest ? () => promptGoogleAsync() : null);
+    return () => onPromptReady(null);
+  }, [googleRequest, onPromptReady, promptGoogleAsync]);
+
+  useEffect(() => {
+    if (!googleResponse) return;
+    if (googleResponse.type === 'success') {
+      const idToken = googleResponse.params?.id_token;
+      if (!idToken) {
+        onError('No ID token returned.');
+        return;
+      }
+      onToken(idToken);
+    } else if (googleResponse.type === 'error') {
+      onError(googleResponse.error?.message || 'Please check OAuth redirect URI settings.');
+    } else {
+      onCancel();
+    }
+  }, [googleResponse, onCancel, onError, onToken]);
+
+  return null;
+}
+
 export function AuthScreen({
   initialMode = 'signup',
   onClose,
@@ -89,45 +133,42 @@ export function AuthScreen({
     return () => clearTimeout(timer);
   }, [resendCooldown]);
 
+  const googleConfigured = isOAuthConfigured('google');
+  const googlePromptRef = useRef<(() => Promise<unknown>) | null>(null);
+
   const webRedirectUri =
     Platform.OS === 'web' && typeof window !== 'undefined'
       ? window.location.origin
       : undefined;
 
-  const [googleRequest, googleResponse, promptGoogleAsync] = Google.useIdTokenAuthRequest({
-    webClientId: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID || undefined,
-    iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || undefined,
-    androidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || undefined,
-    redirectUri: webRedirectUri,
-  });
+  const handleGooglePromptReady = useCallback((prompt: (() => Promise<unknown>) | null) => {
+    googlePromptRef.current = prompt;
+  }, []);
 
-  useEffect(() => {
-    if (!googleResponse) return;
-    if (googleResponse.type === 'success') {
-      const idToken = googleResponse.params?.id_token;
-      if (!idToken) {
-        showToast({ kind: 'error', title: 'Google sign-in failed', description: 'No ID token returned.' });
-        setOauthLoading(null);
-        return;
-      }
+  const handleGoogleToken = useCallback(
+    (idToken: string) => {
       loginWithOAuth('google', idToken)
         .catch(() => {})
         .finally(() => setOauthLoading(null));
-    } else if (googleResponse.type === 'error') {
-      showToast({
-        kind: 'error',
-        title: 'Google sign-in failed',
-        description: googleResponse.error?.message || 'Please check OAuth redirect URI settings.',
-      });
+    },
+    [loginWithOAuth]
+  );
+
+  const handleGoogleError = useCallback(
+    (description: string) => {
+      showToast({ kind: 'error', title: 'Google sign-in failed', description });
       setOauthLoading(null);
-    } else {
-      setOauthLoading(null);
-    }
-  }, [googleResponse, loginWithOAuth, showToast]);
+    },
+    [showToast]
+  );
+
+  const handleGoogleCancel = useCallback(() => {
+    setOauthLoading(null);
+  }, []);
 
   const handleOAuth = async (provider: OAuthProvider) => {
     if (provider === 'google') {
-      if (!isOAuthConfigured('google') || !googleRequest) {
+      if (!googleConfigured || !googlePromptRef.current) {
         showToast({
           kind: 'warning',
           title: 'Google sign-in not ready',
@@ -137,7 +178,7 @@ export function AuthScreen({
       }
       setOauthLoading('google');
       try {
-        await promptGoogleAsync();
+        await googlePromptRef.current();
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Please try again.';
         showToast({ kind: 'error', title: 'Google sign-in failed', description: msg });
@@ -284,6 +325,15 @@ export function AuthScreen({
       style={styles.root}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
+      {googleConfigured ? (
+        <GoogleAuthBridge
+          redirectUri={webRedirectUri}
+          onPromptReady={handleGooglePromptReady}
+          onToken={handleGoogleToken}
+          onError={handleGoogleError}
+          onCancel={handleGoogleCancel}
+        />
+      ) : null}
       <ScrollView
         contentContainerStyle={[
           styles.scroll,
