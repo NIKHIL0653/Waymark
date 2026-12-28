@@ -113,6 +113,7 @@ jobs:
             --max-instances=2
             --memory=512Mi
             --allow-unauthenticated
+            --update-env-vars=^@^CORS_ORIGINS=https://nikhil0653.github.io,http://localhost:8081
 
   deploy-web-pages:
     name: Deploy Web PWA to GitHub Pages
@@ -138,6 +139,7 @@ jobs:
           node -e "const fs=require('fs');const p='app.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.expo.experiments={...(c.expo.experiments||{}),baseUrl:'/Waymark'};fs.writeFileSync(p,JSON.stringify(c,null,2));"
           npx expo export --platform web --output-dir dist
           cp dist/index.html dist/404.html
+          touch dist/.nojekyll
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
