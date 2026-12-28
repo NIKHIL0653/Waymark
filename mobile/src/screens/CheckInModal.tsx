@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { StatusBar } from 'expo-status-bar';
 import {
   Image,
   Modal,
@@ -92,7 +93,7 @@ function LivePathCanvas({ points }: { points: RoutePoint[] }): React.ReactElemen
             <Path
               d={pathData.d}
               fill="none"
-              stroke="rgba(255,255,255,0.16)"
+              stroke="rgba(96,97,182,0.22)"
               strokeWidth={6}
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -100,14 +101,14 @@ function LivePathCanvas({ points }: { points: RoutePoint[] }): React.ReactElemen
             <Path
               d={pathData.d}
               fill="none"
-              stroke="#FFFFFF"
+              stroke={theme.colors.accent}
               strokeWidth={2}
               strokeLinecap="round"
               strokeLinejoin="round"
             />
             <Circle cx={pathData.start.x} cy={pathData.start.y} r={4} fill="#0A0A0A" stroke="#888888" strokeWidth={1.5} />
-            <Circle cx={pathData.end.x} cy={pathData.end.y} r={7} fill="#E5484D" opacity={0.25} />
-            <Circle cx={pathData.end.x} cy={pathData.end.y} r={3.5} fill="#E5484D" />
+            <Circle cx={pathData.end.x} cy={pathData.end.y} r={7} fill={theme.colors.accent} opacity={0.25} />
+            <Circle cx={pathData.end.x} cy={pathData.end.y} r={3.5} fill={theme.colors.accent} />
           </>
         ) : null}
       </Svg>
@@ -148,6 +149,11 @@ export function CheckInModal({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
   const watchRef = useRef<Location.LocationSubscription | null>(null);
+  const wasVisibleRef = useRef(false);
+  const questsRef = useRef(quests);
+  const recordingRef = useRef(isRecording);
+  questsRef.current = quests;
+  recordingRef.current = isRecording;
 
   const [selectedQuestId, setSelectedQuestId] = useState<string>(quests[0]?.id ?? '');
   const [selectedSpotId, setSelectedSpotId] = useState<string>(quests[0]?.spots[0]?.id ?? '');
@@ -165,22 +171,28 @@ export function CheckInModal({
     onRecordingChange?.(isRecording);
   }, [isRecording, onRecordingChange]);
 
-  // Reset spot selection only when modal opens freshly while NOT actively recording
   useEffect(() => {
-    if (!visible) return;
-    if (!isRecording) {
-      setStep('record');
-      setSnaps([]);
-      setCaption('');
-      setElapsedSec(0);
-      setRoutePoints([]);
+    if (!visible) {
+      wasVisibleRef.current = false;
+      return;
     }
+    if (wasVisibleRef.current) return;
+    wasVisibleRef.current = true;
+    if (recordingRef.current) return;
+
+    setStep('record');
+    setSnaps([]);
+    setCaption('');
+    setElapsedSec(0);
+    setRoutePoints([]);
     setCelebration(null);
+
+    const currentQuests = questsRef.current;
     const targetQuest =
-      (initialQuestId && quests.find((q) => q.id === initialQuestId)) ||
-      quests.find((q) => q.spots.some((s) => !s.cleared)) ||
-      quests[0];
-    if (targetQuest && !isRecording) {
+      (initialQuestId && currentQuests.find((q) => q.id === initialQuestId)) ||
+      currentQuests.find((q) => q.spots.some((s) => !s.cleared)) ||
+      currentQuests[0];
+    if (targetQuest) {
       setSelectedQuestId(targetQuest.id);
       const targetSpot =
         (initialSpotId && targetQuest.spots.find((s) => s.id === initialSpotId)) ||
@@ -188,7 +200,7 @@ export function CheckInModal({
         targetQuest.spots[0];
       if (targetSpot) setSelectedSpotId(targetSpot.id);
     }
-  }, [initialQuestId, initialSpotId, isRecording, quests, visible]);
+  }, [initialQuestId, initialSpotId, visible]);
 
   // Live timer + GPS path tracking while recording
   useEffect(() => {
@@ -349,6 +361,7 @@ export function CheckInModal({
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <StatusBar style={step === 'camera' || celebration !== null ? 'light' : 'dark'} />
       {step === 'record' ? (
         <View style={styles.recordRoot}>
           <View style={styles.topBar}>
@@ -534,11 +547,11 @@ export function CheckInModal({
             <Pressable onPress={() => setStep('record')} hitSlop={10}>
               <ArrowLeft size={20} color={theme.colors.textPrimary} strokeWidth={2} />
             </Pressable>
-            <Text style={styles.topTitle}>Complete Quest Spot</Text>
+            <Text style={styles.topTitle}>Save Activity</Text>
             <Text style={styles.snapCount}>{snaps.length}/3</Text>
           </View>
 
-          <ScrollView contentContainerStyle={styles.scroll}>
+          <ScrollView style={styles.detailsScroll} contentContainerStyle={styles.scroll}>
             {elapsedSec > 0 ? (
               <View style={styles.summaryStrip}>
                 <Text style={styles.summaryText}>
@@ -617,13 +630,16 @@ export function CheckInModal({
               />
             </View>
 
+          </ScrollView>
+          <View style={styles.detailsFooter}>
             <Button
-              label={`Verify & Complete (+${activeSpot.points + bonusPts} pts)`}
+              label={`Save Activity · +${activeSpot.points + bonusPts} pts`}
               variant="accent"
               onPress={() => void handleSave()}
               loading={submitting}
+              style={styles.saveActivityButton}
             />
-          </ScrollView>
+          </View>
         </View>
       ) : null}
 
@@ -657,7 +673,7 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.glassBorder,
   },
   liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: theme.colors.textMuted },
-  liveDotOn: { backgroundColor: '#E5484D' },
+  liveDotOn: { backgroundColor: theme.colors.accent },
   liveStatusText: {
     fontFamily: theme.font.family,
     color: theme.colors.textPrimary,
@@ -819,6 +835,9 @@ const styles = StyleSheet.create({
   },
   nextPillText: { color: theme.colors.textOnAccent, fontSize: 12, fontWeight: '500' },
   detailsRoot: { flex: 1, backgroundColor: theme.colors.canvas },
+  detailsScroll: { flex: 1 },
+  detailsFooter: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 20, backgroundColor: theme.colors.canvas, borderTopWidth: 1, borderTopColor: theme.colors.glassBorder },
+  saveActivityButton: { height: 54 },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',

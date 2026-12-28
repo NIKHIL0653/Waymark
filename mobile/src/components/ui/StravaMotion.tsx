@@ -16,8 +16,8 @@ import { theme } from '@/theme/tokens';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 
-const SWEEP_PATH = 'M -40 520 C 120 420, 40 220, 220 180 C 380 145, 310 -30, 440 -60';
-const SWEEP_LENGTH = 980;
+const SWEEP_PATH = 'M -180 740 Q 200 -640 580 740';
+const SWEEP_LENGTH = 1700;
 
 function useReduceMotion(): boolean {
   const [reduced, setReduced] = useState(false);
@@ -62,53 +62,40 @@ export function CheckInCelebrationOverlay({
   const fade = useRef(new Animated.Value(0)).current;
   const pathOffset = useRef(new Animated.Value(SWEEP_LENGTH)).current;
   const contentScale = useRef(new Animated.Value(0.92)).current;
-  const doneRef = useRef(onDone);
-  doneRef.current = onDone;
-
   useEffect(() => {
     if (!visible) return;
-    let dismissed = false;
-    const finish = () => {
-      if (dismissed) return;
-      dismissed = true;
-      doneRef.current();
-    };
-
     if (reducedMotion) {
       fade.setValue(1);
       pathOffset.setValue(0);
       contentScale.setValue(1);
-    } else {
-      fade.setValue(0);
-      pathOffset.setValue(SWEEP_LENGTH);
-      contentScale.setValue(0.92);
-      Animated.parallel([
-        Animated.timing(fade, {
-          toValue: 1,
-          duration: 240,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-        Animated.timing(pathOffset, {
-          toValue: 0,
-          duration: 680,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: false,
-        }),
-        Animated.spring(contentScale, {
-          toValue: 1,
-          tension: 65,
-          friction: 9,
-          useNativeDriver: true,
-        }),
-      ]).start();
+      return;
     }
 
-    const timer = setTimeout(finish, reducedMotion ? 1400 : 1900);
-    return () => {
-      dismissed = true;
-      clearTimeout(timer);
-    };
+    fade.setValue(0);
+    pathOffset.setValue(SWEEP_LENGTH);
+    contentScale.setValue(0.94);
+    const animation = Animated.parallel([
+      Animated.timing(fade, {
+        toValue: 1,
+        duration: 260,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(pathOffset, {
+        toValue: 0,
+        duration: 1050,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }),
+      Animated.spring(contentScale, {
+        toValue: 1,
+        tension: 65,
+        friction: 9,
+        useNativeDriver: true,
+      }),
+    ]);
+    animation.start();
+    return () => animation.stop();
   }, [contentScale, fade, pathOffset, reducedMotion, visible]);
 
   if (!visible) return null;
@@ -125,9 +112,9 @@ export function CheckInCelebrationOverlay({
           d={SWEEP_PATH}
           fill="none"
           stroke={theme.colors.accent}
-          strokeWidth={28}
+          strokeWidth={42}
           strokeLinecap="round"
-          strokeOpacity={0.08}
+          strokeOpacity={0.95}
           strokeDasharray={SWEEP_LENGTH}
           strokeDashoffset={pathOffset}
         />
@@ -143,19 +130,20 @@ export function CheckInCelebrationOverlay({
           style={[styles.celebCenter, { transform: [{ scale: contentScale }] }]}
           accessibilityLiveRegion="polite"
         >
-          <View style={styles.celebBadgeRing}>
-            <BadgeIcon name={badgeIcon} size={34} color={theme.colors.textOnAccent} />
+          <Text style={styles.celebEyebrow}>QUEST COMPLETE</Text>
+          <Text style={styles.celebHeadline}>Nice work!</Text>
+          <Text style={styles.celebSub} numberOfLines={2}>{spotName}</Text>
+          <View style={styles.celebPointsRow}>
+            <Text style={styles.celebPoints}>+{pointsEarned}</Text>
+            <Text style={styles.celebPointsLabel}>POINTS</Text>
           </View>
-          <Text style={styles.celebHeadline}>Nice work</Text>
-          <Text style={styles.celebSub} numberOfLines={2}>
-            {spotName}
-          </Text>
-          <View style={styles.celebPill}>
-            <Text style={styles.celebPillText}>
-              +{pointsEarned} pts · {badgeName}
-            </Text>
+          <View style={styles.celebBadgeLine}>
+            <View style={styles.celebBadgeMark}>
+              <BadgeIcon name={badgeIcon} size={18} color={theme.colors.surface} />
+            </View>
+            <Text style={styles.celebBadgeName}>{badgeName}</Text>
           </View>
-          <Text style={styles.celebHint}>Tap anywhere to continue</Text>
+          <Text style={styles.celebContinue}>CONTINUE</Text>
         </Animated.View>
       </Pressable>
     </Animated.View>
@@ -356,7 +344,7 @@ export function RecapStoryModal({
 
           {index === 3 ? (
             <>
-              <View style={styles.celebBadgeRing}>
+              <View style={styles.celebBadgeMark}>
                 <BadgeIcon name={latestBadgeIcon ?? 'compass'} size={34} color={theme.colors.textOnAccent} />
               </View>
               <Text style={styles.storyTitle}>
@@ -411,47 +399,19 @@ export function RecapStoryModal({
 }
 
 const styles = StyleSheet.create({
-  celebRoot: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#09090B',
-    zIndex: 50,
-  },
-  celebPress: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 28,
-  },
-  celebCenter: {
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: 'rgba(9,9,11,0.72)',
-    paddingHorizontal: 28,
-    paddingVertical: 30,
-    borderRadius: 24,
-  },
-  celebBadgeRing: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 2,
-    borderColor: theme.colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 4,
-  },
-  celebHeadline: { color: '#FFFFFF', fontSize: 32, fontWeight: '800', letterSpacing: -0.6 },
-  celebSub: { color: 'rgba(255,255,255,0.85)', fontSize: 16, fontWeight: '600', textAlign: 'center' },
-  celebPill: {
-    marginTop: 4,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.accent,
-  },
-  celebPillText: { color: theme.colors.textOnAccent, fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  celebHint: { color: 'rgba(255,255,255,0.55)', fontSize: 12, marginTop: 8 },
+  celebRoot: { ...StyleSheet.absoluteFillObject, backgroundColor: theme.colors.deep, zIndex: 50 },
+  celebPress: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 26 },
+  celebCenter: { alignItems: 'center', gap: 13, width: '100%', maxWidth: 330, paddingHorizontal: 18 },
+  celebEyebrow: { color: theme.colors.accent, fontSize: 11, fontWeight: '800', letterSpacing: 1.6 },
+  celebHeadline: { color: theme.colors.surface, fontSize: 42, lineHeight: 48, fontWeight: '800', letterSpacing: -1.2, textAlign: 'center' },
+  celebSub: { color: 'rgba(255,255,255,0.9)', fontSize: 17, fontWeight: '500', textAlign: 'center', lineHeight: 24 },
+  celebPointsRow: { flexDirection: 'row', alignItems: 'baseline', gap: 9, marginTop: 7 },
+  celebPoints: { color: theme.colors.accent, fontSize: 35, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  celebPointsLabel: { color: theme.colors.surface, fontSize: 11, fontWeight: '700', letterSpacing: 1.1 },
+  celebBadgeLine: { flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 4 },
+  celebBadgeMark: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.accent },
+  celebBadgeName: { color: theme.colors.surface, fontSize: 14, fontWeight: '600' },
+  celebContinue: { color: theme.colors.surface, fontSize: 11, fontWeight: '800', letterSpacing: 1.4, marginTop: 28, borderBottomWidth: 1, borderBottomColor: theme.colors.accent, paddingBottom: 6 },
 
   storyRoot: {
     flex: 1,

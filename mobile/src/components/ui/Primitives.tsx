@@ -54,7 +54,7 @@ export function Button({
       : variant === 'outlineAccent'
         ? theme.colors.accentBorder
         : variant === 'danger'
-          ? 'rgba(251, 113, 133, 0.35)'
+          ? theme.colors.accentBorder
           : variant === 'social'
             ? theme.colors.glassHighlight
             : variant === 'ghost'
@@ -70,7 +70,7 @@ export function Button({
         (variant === 'primary' || variant === 'accent') && !disabled && theme.shadow.glowAccent,
         {
           backgroundColor: disabled
-            ? '#222222'
+            ? theme.colors.surfaceMuted
             : pressed && (variant === 'primary' || variant === 'accent')
               ? theme.colors.accentPressed
               : bg,
@@ -82,11 +82,11 @@ export function Button({
       ]}
     >
       {loading ? (
-        <ActivityIndicator color={disabled ? '#888888' : color} size="small" />
+        <ActivityIndicator color={disabled ? theme.colors.textMuted : color} size="small" />
       ) : (
         <View style={styles.innerRow}>
           {icon ? <View style={styles.iconSlot}>{icon}</View> : null}
-          <Text style={[styles.buttonText, { color: disabled ? '#7A7A7A' : color }]}>{label}</Text>
+          <Text style={[styles.buttonText, { color: disabled ? theme.colors.textMuted : color }]}>{label}</Text>
         </View>
       )}
     </Pressable>
@@ -124,9 +124,9 @@ export function InputField({
 
   const hintColor =
     hintTone === 'positive'
-      ? '#4ADE80'
+      ? theme.colors.accent
       : hintTone === 'danger'
-        ? '#F87171'
+        ? theme.colors.accent
         : theme.colors.textMuted;
 
   return (
@@ -171,8 +171,8 @@ export function ProgressBar({
 
 const styles = StyleSheet.create({
   button: {
-    height: 42,
-    borderRadius: theme.radius.sm,
+    height: 48,
+    borderRadius: theme.radius.md,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -190,8 +190,8 @@ const styles = StyleSheet.create({
   },
   buttonText: {
     fontFamily: theme.font.family,
-    fontSize: 13.5,
-    fontWeight: '500',
+    fontSize: 14,
+    fontWeight: '600',
     letterSpacing: -0.1,
   },
   chip: {

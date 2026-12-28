@@ -1,5 +1,6 @@
 import React from 'react';
 import { Coffee, Compass, Mountain, Sun, Sunset, Trees, Users } from 'lucide-react-native';
+import { theme } from '@/theme/tokens';
 
 interface BadgeIconProps {
   name: string;
@@ -7,7 +8,7 @@ interface BadgeIconProps {
   color?: string;
 }
 
-export function BadgeIcon({ name, size = 20, color = '#F4F7F5' }: BadgeIconProps): React.ReactElement {
+export function BadgeIcon({ name, size = 20, color = theme.colors.textPrimary }: BadgeIconProps): React.ReactElement {
   switch (name) {
     case 'mountain':
       return <Mountain size={size} color={color} strokeWidth={2} />;

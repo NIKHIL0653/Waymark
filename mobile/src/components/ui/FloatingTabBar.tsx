@@ -3,15 +3,10 @@ import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Home, Map, User, Users } from 'lucide-react-native';
-import { GlassSurface } from '@/components/ui/GlassSurface';
 import { theme } from '@/theme/tokens';
 import { TabKey } from '@/types/domain';
 
-const ITEMS: ReadonlyArray<{
-  key: TabKey;
-  label: string;
-  Icon: typeof Home;
-}> = [
+const ITEMS: ReadonlyArray<{ key: TabKey; label: string; Icon: typeof Home }> = [
   { key: 'pulse', label: 'Home', Icon: Home },
   { key: 'quests', label: 'Explore', Icon: Map },
   { key: 'parties', label: 'Squads', Icon: Users },
@@ -30,178 +25,140 @@ export function FloatingTabBar({
   onPressCheckIn: () => void;
 }): React.ReactElement {
   const insets = useSafeAreaInsets();
-  const bottomOffset = Math.max(12, insets.bottom + 6);
-  const fabScale = useRef(new Animated.Value(1)).current;
-  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const recordScale = useRef(new Animated.Value(1)).current;
+  const pulseScale = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
     if (!isRecording) {
-      pulseAnim.setValue(1);
+      pulseScale.setValue(1);
       return;
     }
-    const loop = Animated.loop(
+    const pulse = Animated.loop(
       Animated.sequence([
-        Animated.timing(pulseAnim, { toValue: 1.18, duration: 750, useNativeDriver: true }),
-        Animated.timing(pulseAnim, { toValue: 1, duration: 750, useNativeDriver: true }),
+        Animated.timing(pulseScale, { toValue: 1.12, duration: 760, useNativeDriver: true }),
+        Animated.timing(pulseScale, { toValue: 1, duration: 760, useNativeDriver: true }),
       ]),
     );
-    loop.start();
-    return () => loop.stop();
-  }, [isRecording, pulseAnim]);
+    pulse.start();
+    return () => pulse.stop();
+  }, [isRecording, pulseScale]);
 
-  const animateFab = (toValue: number) => {
-    Animated.spring(fabScale, {
-      toValue,
-      friction: 6,
-      tension: 180,
-      useNativeDriver: true,
-    }).start();
+  const selectTab = (key: TabKey) => {
+    void Haptics.selectionAsync().catch(() => {});
+    onSelectTab(key);
   };
 
   return (
-    <View style={[styles.wrap, { bottom: bottomOffset }]} pointerEvents="box-none">
-      <GlassSurface variant="pill" intensity={48} style={styles.pill}>
-        {ITEMS.map(({ key, label, Icon }) => {
-          const active = activeTab === key;
-          return (
-            <Pressable
-              key={key}
-              onPress={() => {
-                void Haptics.selectionAsync().catch(() => {});
-                onSelectTab(key);
-              }}
-              style={({ pressed }) => [
-                styles.navItem,
-                active && styles.navItemActive,
-                pressed && styles.navItemPressed,
-              ]}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={label}
-            >
-              <Icon
-                size={18}
-                color={active ? theme.colors.accent : theme.colors.textSecondary}
-                strokeWidth={active ? 1.9 : 1.5}
-              />
-              <Text
-                style={[
-                  styles.navLabel,
-                  { color: active ? theme.colors.accent : theme.colors.textMuted },
-                ]}
+    <View style={[styles.dock, { bottom: Math.max(12, insets.bottom + 10) }]}>
+      <View style={styles.row}>
+        {ITEMS.slice(0, 2).map(({ key, label, Icon }) => (
+          <TabButton key={key} active={activeTab === key} label={label} Icon={Icon} onPress={() => selectTab(key)} />
+        ))}
+        <View style={styles.recordSlot}>
+          {isRecording ? (
+            <Animated.View style={[styles.recordPulse, { transform: [{ scale: pulseScale }] }]} pointerEvents="none" />
+          ) : null}
+          <View style={styles.recordContent}>
+            <Animated.View style={{ transform: [{ scale: recordScale }] }}>
+              <Pressable
+                onPressIn={() => Animated.spring(recordScale, { toValue: 0.92, useNativeDriver: true, speed: 24, bounciness: 4 }).start()}
+                onPressOut={() => Animated.spring(recordScale, { toValue: 1, useNativeDriver: true, speed: 20, bounciness: 5 }).start()}
+                onPress={() => {
+                  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                  onPressCheckIn();
+                }}
+                style={styles.recordButton}
+                accessibilityRole="button"
+                accessibilityLabel={isRecording ? 'Open active quest recording' : 'Record quest path'}
               >
-                {label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </GlassSurface>
-
-      {/* Concentric Strava-meets-Vercel Record / Capture Button */}
-      <View style={styles.recordWrap}>
-        {isRecording ? (
-          <Animated.View
-            style={[styles.recordPulseRing, { transform: [{ scale: pulseAnim }] }]}
-            pointerEvents="none"
-          />
-        ) : null}
-        <Animated.View style={{ transform: [{ scale: fabScale }] }}>
-          <Pressable
-            onPressIn={() => animateFab(0.92)}
-            onPressOut={() => animateFab(1)}
-            onPress={() => {
-              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-              onPressCheckIn();
-            }}
-            style={styles.recordOuter}
-            accessibilityRole="button"
-            accessibilityLabel={isRecording ? 'Open active quest recording' : 'Record quest path'}
-          >
-            <View style={[styles.recordInner, isRecording && styles.recordInnerActive]} />
-          </Pressable>
-        </Animated.View>
+                <View style={styles.recordIconRing}>
+                  <View style={[styles.recordIconDot, isRecording && styles.recordIconStop]} />
+                </View>
+              </Pressable>
+            </Animated.View>
+            <Text style={styles.navLabel}>Record</Text>
+          </View>
+        </View>
+        {ITEMS.slice(2).map(({ key, label, Icon }) => (
+          <TabButton key={key} active={activeTab === key} label={label} Icon={Icon} onPress={() => selectTab(key)} />
+        ))}
       </View>
     </View>
   );
 }
 
+function TabButton({
+  active,
+  label,
+  Icon,
+  onPress,
+}: {
+  active: boolean;
+  label: string;
+  Icon: typeof Home;
+  onPress: () => void;
+}): React.ReactElement {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [styles.navItem, pressed && styles.navItemPressed]}
+      accessibilityRole="tab"
+      accessibilityState={{ selected: active }}
+      accessibilityLabel={label}
+    >
+      <Icon size={19} color={active ? theme.colors.accent : theme.colors.textSecondary} strokeWidth={active ? 2 : 1.7} />
+      <Text style={[styles.navLabel, { color: active ? theme.colors.accent : theme.colors.textMuted }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
-  wrap: {
+  dock: {
     position: 'absolute',
-    left: 14,
-    right: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
+    left: 12,
+    right: 12,
     zIndex: 40,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.glassBorder,
+    borderRadius: 999,
+    ...theme.shadow.float,
   },
-  pill: {
-    flex: 1,
-    height: 54,
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 5,
+    minHeight: 62,
+    paddingHorizontal: 4,
   },
   navItem: {
     flex: 1,
-    height: 42,
-    borderRadius: theme.radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
-  },
-  navItemActive: {
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
-  },
-  navItemPressed: {
-    transform: [{ scale: 0.96 }],
-    opacity: 0.85,
-  },
-  navLabel: {
-    fontFamily: theme.font.family,
-    fontSize: 10,
-    fontWeight: '500',
-    letterSpacing: 0,
-  },
-  recordWrap: {
-    width: 52,
+    minWidth: 0,
     height: 52,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 3,
   },
-  recordPulseRing: {
+  navItemPressed: { opacity: 0.65 },
+  navLabel: { fontFamily: theme.font.family, fontSize: 10, fontWeight: '600' },
+  recordSlot: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center' },
+  recordContent: { alignItems: 'center', gap: 2 },
+  recordButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.colors.accent,
+  },
+  recordIconRing: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: theme.colors.textOnAccent, alignItems: 'center', justifyContent: 'center' },
+  recordIconDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: theme.colors.textOnAccent },
+  recordIconStop: { width: 8, height: 8, borderRadius: 1 },
+  recordPulse: {
     position: 'absolute',
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
     borderWidth: 1.5,
-    borderColor: '#E5484D',
-    opacity: 0.7,
-  },
-  recordOuter: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    backgroundColor: 'rgba(18, 18, 18, 0.88)',
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...theme.shadow.float,
-  },
-  recordInner: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: '#FFFFFF',
-  },
-  recordInnerActive: {
-    width: 16,
-    height: 16,
-    borderRadius: 4,
-    backgroundColor: '#E5484D',
+    borderColor: theme.colors.accent,
   },
 });

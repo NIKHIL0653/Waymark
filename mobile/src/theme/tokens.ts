@@ -1,16 +1,19 @@
-/**
- * Waymark — Quiet Vercel Minimal Black & White Design System.
- * Pure monochrome surfaces, crisp 1px hairlines, light Saans typography (400/500),
- * zero neon or loud color accents.
- */
+const ink = '#171A18';
+const white = '#FFFFFF';
+const muted = 'rgba(23, 26, 24, 0.62)';
+const waymarkPurple = '#6061B6';
+const easyLime = '#B8D957';
+const difficultRed = '#D5484D';
+
 export const theme = {
   font: {
-    family: 'saans, "saans Fallback", sans-serif',
+    family: 'System',
+    display: 'Georgia',
     body: {
-      fontFamily: 'saans, "saans Fallback", sans-serif',
-      fontSize: 14.5,
+      fontFamily: 'System',
+      fontSize: 15,
       fontWeight: '400' as const,
-      lineHeight: 21.5,
+      lineHeight: 23,
     },
     weights: {
       regular: '400' as const,
@@ -19,75 +22,66 @@ export const theme = {
     },
   },
   colors: {
-    // Pure Vercel black & white surfaces
-    canvas: '#000000',
-    deep: '#000000',
-    surface: '#0A0A0A',
-    surfaceMuted: '#111111',
-    surfaceRaised: '#1A1A1A',
-    surfaceOverlay: 'rgba(10, 10, 10, 0.88)',
-
-    // Quiet glass chrome tokens
-    glassFill: 'rgba(10, 10, 10, 0.78)',
-    glassFillElevated: 'rgba(18, 18, 18, 0.86)',
-    glassBorder: 'rgba(255, 255, 255, 0.12)',
-    glassBorderSubtle: 'rgba(255, 255, 255, 0.08)',
-    glassHighlight: 'rgba(255, 255, 255, 0.18)',
-
-    // Monochrome typography hierarchy
-    textPrimary: '#EDEDED',
-    textSecondary: '#888888',
-    textMuted: '#666666',
-    textOnAccent: '#000000',
-
-    // Monochrome primary accent (crisp white on black)
-    accent: '#FFFFFF',
-    accentPressed: '#E5E5E5',
-    accentSoft: 'rgba(255, 255, 255, 0.08)',
-    accentBorder: 'rgba(255, 255, 255, 0.22)',
-    accentGlow: 'rgba(255, 255, 255, 0.06)',
-
-    // Quiet supporting monochrome tones
-    cyan: '#A1A1A1',
-    cyanSoft: 'rgba(255, 255, 255, 0.06)',
-    gold: '#D4D4D4',
-    goldSoft: 'rgba(255, 255, 255, 0.06)',
-    coral: '#A1A1A1',
-    coralSoft: 'rgba(255, 255, 255, 0.06)',
-
-    // Monochrome dark topographic map
-    mapLand: '#0A0A0A',
-    mapPark: '#121212',
-    mapWater: '#141414',
-    mapRoad: '#1F1F1F',
-    mapGrid: 'rgba(255, 255, 255, 0.04)',
-
-    // Minimal semantic status
-    positive: '#EDEDED',
-    positiveSoft: 'rgba(255, 255, 255, 0.08)',
-    warning: '#A1A1A1',
-    warningSoft: 'rgba(255, 255, 255, 0.06)',
-    danger: '#E5484D',
-    dangerSoft: 'rgba(229, 72, 77, 0.10)',
-
-    // Legacy aliases mapped strictly to monochrome
-    accentForest: '#FFFFFF',
-    accentForestSoft: 'rgba(255, 255, 255, 0.08)',
-    accentAmber: '#D4D4D4',
-    accentAmberSoft: 'rgba(255, 255, 255, 0.06)',
-    accentCoral: '#A1A1A1',
-    accentCoralSoft: 'rgba(255, 255, 255, 0.06)',
-    accentSky: '#A1A1A1',
-    accentViolet: '#888888',
+    canvas: white,
+    deep: ink,
+    surface: white,
+    surfaceMuted: 'rgba(23, 26, 24, 0.04)',
+    surfaceRaised: 'rgba(23, 26, 24, 0.08)',
+    surfaceOverlay: 'rgba(23, 26, 24, 0.92)',
+    glassFill: 'rgba(255, 255, 255, 0.92)',
+    glassFillElevated: 'rgba(255, 255, 255, 0.98)',
+    glassBorder: 'rgba(23, 26, 24, 0.16)',
+    glassBorderSubtle: 'rgba(23, 26, 24, 0.09)',
+    glassHighlight: 'rgba(255, 255, 255, 0.92)',
+    textPrimary: ink,
+    textSecondary: muted,
+    textMuted: 'rgba(23, 26, 24, 0.52)',
+    textOnAccent: white,
+    accent: waymarkPurple,
+    accentPressed: waymarkPurple,
+    accentSoft: 'rgba(96, 97, 182, 0.11)',
+    accentBorder: 'rgba(96, 97, 182, 0.34)',
+    accentGlow: 'rgba(96, 97, 182, 0.16)',
+    questEasy: easyLime,
+    questEasySoft: 'rgba(184, 217, 87, 0.16)',
+    questDifficult: difficultRed,
+    questDifficultSoft: 'rgba(213, 72, 77, 0.1)',
+    questMonster: waymarkPurple,
+    questMonsterSoft: 'rgba(96, 97, 182, 0.11)',
+    cyan: waymarkPurple,
+    cyanSoft: 'rgba(96, 97, 182, 0.08)',
+    gold: easyLime,
+    goldSoft: 'rgba(184, 217, 87, 0.14)',
+    coral: difficultRed,
+    coralSoft: 'rgba(213, 72, 77, 0.1)',
+    mapLand: ink,
+    mapPark: 'rgba(23, 26, 24, 0.04)',
+    mapWater: 'rgba(96, 97, 182, 0.08)',
+    mapRoad: 'rgba(23, 26, 24, 0.12)',
+    mapGrid: 'rgba(23, 26, 24, 0.1)',
+    positive: easyLime,
+    positiveSoft: 'rgba(184, 217, 87, 0.16)',
+    warning: waymarkPurple,
+    warningSoft: 'rgba(96, 97, 182, 0.08)',
+    danger: difficultRed,
+    dangerSoft: 'rgba(213, 72, 77, 0.1)',
+    accentForest: waymarkPurple,
+    accentForestSoft: 'rgba(96, 97, 182, 0.08)',
+    accentAmber: easyLime,
+    accentAmberSoft: 'rgba(184, 217, 87, 0.14)',
+    accentCoral: difficultRed,
+    accentCoralSoft: 'rgba(213, 72, 77, 0.1)',
+    accentSky: waymarkPurple,
+    accentViolet: waymarkPurple,
   },
   radius: {
-    xs: 6,
-    sm: 8,
-    md: 12,
-    lg: 16,
-    xl: 18,
-    xxl: 22,
-    pill: 9999,
+    xs: 2,
+    sm: 4,
+    md: 6,
+    lg: 8,
+    xl: 10,
+    xxl: 12,
+    pill: 8,
   },
   space: {
     xs: 4,
@@ -100,25 +94,25 @@ export const theme = {
   },
   shadow: {
     card: {
-      shadowColor: '#000000',
+      shadowColor: ink,
       shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.18,
+      shadowOpacity: 0.05,
       shadowRadius: 8,
       elevation: 2,
     },
     float: {
-      shadowColor: '#000000',
-      shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: 0.32,
-      shadowRadius: 20,
-      elevation: 8,
+      shadowColor: ink,
+      shadowOffset: { width: 0, height: 5 },
+      shadowOpacity: 0.1,
+      shadowRadius: 12,
+      elevation: 5,
     },
     glowAccent: {
-      shadowColor: '#000000',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.24,
-      shadowRadius: 8,
-      elevation: 4,
+      shadowColor: waymarkPurple,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: 0.16,
+      shadowRadius: 10,
+      elevation: 3,
     },
   },
 } as const;

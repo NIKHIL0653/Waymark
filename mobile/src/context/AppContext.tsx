@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
-import { SEED_QUESTS } from '@/data/seed';
+import { SEED_PARTIES, SEED_PULSE, SEED_QUESTS } from '@/data/seed';
 import { ApiError, apiRequest, pingBackend } from '@/services/api';
 import {
   clearOfflineQueue,
@@ -353,6 +353,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         demoMode: true,
         profile: localProfile,
         onboardingCompleted: false,
+        pulse: SEED_PULSE,
+        stories: SEED_PULSE,
+        parties: SEED_PARTIES,
         activity: [
           {
             id: `act_${Date.now()}`,

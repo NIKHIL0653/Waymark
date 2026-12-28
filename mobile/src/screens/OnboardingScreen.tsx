@@ -91,7 +91,8 @@ export function OnboardingScreen(): React.ReactElement {
 
   const [selectedInterests, setSelectedInterests] = useState<string[]>(['hike', 'walk', 'cafe_hop']);
   const [macroRegions, setMacroRegions] = useState<readonly string[]>(MACRO_REGIONS);
-  const [macroRegion, setMacroRegion] = useState<string>(MACRO_REGIONS[0]);
+  const [macroRegion, setMacroRegion] = useState<string>(profile?.macro_region ?? MACRO_REGIONS[0]);
+  const [locationSearch, setLocationSearch] = useState(profile?.macro_region ?? MACRO_REGIONS[0]);
   const [visibility, setVisibility] = useState<PulseVisibility>('public_buffered');
   const [saving, setSaving] = useState(false);
   const [handleState, setHandleState] = useState<'idle' | 'checking' | 'available' | 'taken'>('idle');
@@ -102,6 +103,10 @@ export function OnboardingScreen(): React.ReactElement {
   const displayName = `${firstName.trim()} ${lastName.trim()}`.trim();
   const normalizedHandle = handle.trim().toLowerCase().replace(/^@/, '');
   const handleValid = /^[a-z0-9_]{3,20}$/.test(normalizedHandle);
+  const filteredMacroRegions = macroRegions
+    .filter((region) => !locationSearch.trim() || region.toLowerCase().includes(locationSearch.trim().toLowerCase()))
+    .slice(0, 5);
+  const canUseCustomLocation = locationSearch.trim().length > 0 && !macroRegions.some((region) => region.toLowerCase() === locationSearch.trim().toLowerCase());
 
   useEffect(() => {
     if (!backendOnline) return;
@@ -383,35 +388,61 @@ export function OnboardingScreen(): React.ReactElement {
           {step === 3 ? (
             <>
               <View style={styles.headingBlock}>
-                <Text style={styles.title}>Region & privacy</Text>
+                <Text style={styles.title}>Location</Text>
                 <Text style={styles.subtitle}>
-                  Choose your home area and who can see your activity cards.
+                  Search for any city, park, trail, or place on the map.
                 </Text>
               </View>
 
-              <Text style={styles.sectionLabel}>HOME REGION</Text>
+              <Text style={styles.sectionLabel}>LOCATION</Text>
+              <InputField
+                label="Search by location"
+                placeholder="City, park, trail or region"
+                value={locationSearch}
+                onChangeText={(value) => {
+                  setLocationSearch(value);
+                  if (value.trim()) setMacroRegion(value.trim());
+                }}
+                autoCapitalize="words"
+                maxLength={80}
+              />
+              <Text style={styles.locationHint}>Exact GPS stays private. You can use a custom place name.</Text>
               <View style={styles.listGroup}>
-                {macroRegions.map((region) => {
-                  const active = macroRegion === region;
-                  return (
-                    <Pressable
-                      key={region}
-                      onPress={() => setMacroRegion(region)}
-                      style={[styles.selectRow, active && styles.selectRowActive]}
-                    >
-                      <MapPin
-                        size={16}
-                        color={active ? theme.colors.accent : theme.colors.textMuted}
-                        strokeWidth={2}
-                      />
-                      <Text style={[styles.selectTitle, { flex: 1 }]}>{region}</Text>
-                      {active ? <Check size={18} color={theme.colors.accent} strokeWidth={2.5} /> : null}
-                    </Pressable>
-                  );
-                })}
+                {canUseCustomLocation ? (
+                  <Pressable
+                    onPress={() => setMacroRegion(locationSearch.trim())}
+                    style={[styles.selectRow, styles.selectRowActive]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Use location ${locationSearch.trim()}`}
+                  >
+                    <MapPin size={16} color={theme.colors.accent} strokeWidth={2} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.selectTitle}>Use this location</Text>
+                      <Text style={styles.selectDetail}>{locationSearch.trim()}</Text>
+                    </View>
+                    <Check size={18} color={theme.colors.accent} strokeWidth={2.5} />
+                  </Pressable>
+                ) : null}
+                {filteredMacroRegions.map((region) => {
+                    const active = macroRegion === region;
+                    return (
+                      <Pressable
+                        key={region}
+                        onPress={() => {
+                          setMacroRegion(region);
+                          setLocationSearch(region);
+                        }}
+                        style={[styles.selectRow, active && styles.selectRowActive]}
+                      >
+                        <MapPin size={16} color={active ? theme.colors.accent : theme.colors.textMuted} strokeWidth={2} />
+                        <Text style={[styles.selectTitle, { flex: 1 }]}>{region}</Text>
+                        {active ? <Check size={18} color={theme.colors.accent} strokeWidth={2.5} /> : null}
+                      </Pressable>
+                    );
+                  })}
               </View>
 
-              <Text style={styles.sectionLabel}>VISIBILITY</Text>
+              <Text style={styles.sectionLabel}>PRIVACY</Text>
               <View style={styles.listGroup}>
                 {VISIBILITY_OPTIONS.map(({ key, title, detail, Icon }) => {
                   const active = visibility === key;
@@ -514,7 +545,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   title: {
-    fontFamily: theme.font.family,
+    fontFamily: theme.font.display,
     color: theme.colors.textPrimary,
     fontSize: 26,
     fontWeight: '500',
@@ -532,6 +563,7 @@ const styles = StyleSheet.create({
     color: theme.colors.textMuted,
     fontSize: 12,
   },
+  locationHint: { color: theme.colors.textMuted, fontFamily: theme.font.family, fontSize: 12, lineHeight: 17, marginTop: -4 },
   dateCard: {
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radius.xl,
