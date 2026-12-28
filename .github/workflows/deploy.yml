@@ -101,8 +101,7 @@ jobs:
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-      - name: Build Cloud Run env flags
-        id: cloudrun_env
+      - name: Build Cloud Run env vars file
         if: steps.check_gcp.outputs.mode != 'none'
         env:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
@@ -114,14 +113,32 @@ jobs:
           APP_SECRET_KEY: ${{ secrets.APP_SECRET_KEY }}
           LOG_HASH_SECRET: ${{ secrets.LOG_HASH_SECRET }}
         run: |
-          ENV_VARS="ENV=production@CORS_ORIGINS=https://nikhil0653.github.io,http://localhost:8081"
-          for var in RESEND_API_KEY EMAIL_FROM_ADDRESS DATABASE_URL SUPABASE_URL SUPABASE_JWT_SECRET GCS_BUCKET_NAME APP_SECRET_KEY LOG_HASH_SECRET; do
-            val="${!var}"
-            if [ -n "$val" ]; then
-              ENV_VARS="${ENV_VARS}@${var}=${val}"
-            fi
-          done
-          echo "vars=${ENV_VARS}" >> "$GITHUB_OUTPUT"
+          python3 - <<'PY'
+          import json, os
+
+          env_map = {
+              "ENV": "production",
+              "CORS_ORIGINS": "https://nikhil0653.github.io,http://localhost:8081",
+          }
+          for key in (
+              "RESEND_API_KEY",
+              "EMAIL_FROM_ADDRESS",
+              "DATABASE_URL",
+              "SUPABASE_URL",
+              "SUPABASE_JWT_SECRET",
+              "GCS_BUCKET_NAME",
+              "APP_SECRET_KEY",
+              "LOG_HASH_SECRET",
+          ):
+              val = os.environ.get(key, "").strip()
+              if val:
+                  env_map[key] = val
+
+          with open("cloudrun-env.yaml", "w", encoding="utf-8") as fh:
+              for k, v in env_map.items():
+                  fh.write(f"{k}: {json.dumps(v)}\n")
+          os.chmod("cloudrun-env.yaml", 0o600)
+          PY
       - name: Deploy FastAPI to Cloud Run
         id: deploy_run
         if: steps.check_gcp.outputs.mode != 'none'
@@ -130,12 +147,15 @@ jobs:
           service: waymark-api
           region: ${{ vars.GCP_REGION || 'us-central1' }}
           source: ./backend
+          env_vars_file: ./cloudrun-env.yaml
           flags: >-
             --min-instances=0
             --max-instances=2
             --memory=512Mi
             --allow-unauthenticated
-            --update-env-vars=^@^${{ steps.cloudrun_env.outputs.vars }}
+      - name: Remove temporary env vars file
+        if: always() && steps.check_gcp.outputs.mode != 'none'
+        run: rm -f ./cloudrun-env.yaml
       - name: Smoke test deployed /readyz
         if: steps.check_gcp.outputs.mode != 'none'
         run: |
