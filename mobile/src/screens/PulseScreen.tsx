@@ -146,7 +146,17 @@ export function PulseScreen({
           />
         }
       >
-        {/* IG Stories–style 24h Status Bar */}
+        <View style={styles.feedTitleBlock}>
+          <Text style={styles.feedEyebrow}>WAYMARK · FIELD NOTES</Text>
+          <Text style={styles.feedTitle}>Good days outside.</Text>
+          <Text style={styles.feedSubtitle}>Small quests, shared with your crew.</Text>
+        </View>
+
+        <View style={styles.statusHeading}>
+          <Text style={styles.statusTitle}>Today&apos;s stories</Text>
+          <Text style={styles.statusMeta}>24 hours</Text>
+        </View>
+
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -195,6 +205,11 @@ export function PulseScreen({
         <View style={styles.feedStack}>
           {pulse.map((post) => {
             const photoUrl = isRealPhoto(post.image_url) ? post.image_url : null;
+            const photoSource = photoUrl
+              ? { uri: photoUrl }
+              : post.id === 'pp_maya_triund'
+                ? require('../../assets/triund-trail.png')
+                : null;
             return (
               <View key={post.id} style={styles.card}>
                 <View style={styles.cardHeader}>
@@ -264,8 +279,13 @@ export function PulseScreen({
                 </View>
 
                 <View style={styles.mediaWrap}>
-                  {photoUrl ? (
-                    <Image source={{ uri: photoUrl }} style={styles.mediaImage} resizeMode="cover" />
+                  {photoSource ? (
+                    <Image
+                      source={photoSource}
+                      style={styles.mediaImage}
+                      resizeMode="cover"
+                      accessibilityLabel={`Quest photo from ${post.spot_name}`}
+                    />
                   ) : (
                     <RouteSketch seed={post.id} height={140} />
                   )}
@@ -395,7 +415,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   brandTitle: {
-    fontFamily: theme.font.family,
+    fontFamily: theme.font.display,
     color: theme.colors.textPrimary,
     fontSize: 17,
     fontWeight: '500',
@@ -413,6 +433,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   scroll: { paddingBottom: 100, gap: 11 },
+  feedTitleBlock: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 2, gap: 4 },
+  feedEyebrow: { fontFamily: theme.font.family, color: theme.colors.accent, fontSize: 10, fontWeight: '700', letterSpacing: 1.1 },
+  feedTitle: { fontFamily: theme.font.display, color: theme.colors.textPrimary, fontSize: 29, lineHeight: 36, letterSpacing: -0.6 },
+  feedSubtitle: { fontFamily: theme.font.family, color: theme.colors.textSecondary, fontSize: 14, lineHeight: 21 },
+  statusHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 8 },
+  statusTitle: { fontFamily: theme.font.display, color: theme.colors.textPrimary, fontSize: 17 },
+  statusMeta: { fontFamily: theme.font.family, color: theme.colors.textMuted, fontSize: 11 },
   storiesRow: { paddingHorizontal: 14, paddingVertical: 4, gap: 11 },
   storyItem: { width: 54, alignItems: 'center', gap: 4 },
   addTile: {
@@ -561,7 +588,7 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.glassBorder,
     backgroundColor: theme.colors.mapLand,
   },
-  mediaImage: { width: '100%', height: 162 },
+  mediaImage: { width: '100%', height: 198 },
   mediaTag: {
     position: 'absolute',
     left: 8,
@@ -575,7 +602,7 @@ const styles = StyleSheet.create({
   },
   mediaTagText: {
     fontFamily: theme.font.family,
-    color: theme.colors.textPrimary,
+    color: theme.colors.surface,
     fontSize: 10,
     fontWeight: '400',
   },

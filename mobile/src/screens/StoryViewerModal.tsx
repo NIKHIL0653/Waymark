@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Image, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
 import { Avatar } from '@/components/ui/Avatar';
@@ -36,6 +37,11 @@ export function StoryViewerModal({
 
   const story = stories[Math.min(index, stories.length - 1)];
   const photoUrl = isRealPhoto(story.image_url) ? story.image_url : null;
+  const photoSource = photoUrl
+    ? { uri: photoUrl }
+    : story.id === 'pp_maya_triund'
+      ? require('../../assets/triund-trail.png')
+      : null;
 
   const goPrev = () => setIndex((i) => Math.max(0, i - 1));
   const goNext = () => {
@@ -48,6 +54,7 @@ export function StoryViewerModal({
 
   return (
     <Modal visible={visible} animationType="fade" onRequestClose={onClose}>
+      <StatusBar style="light" />
       <View
         style={[
           styles.root,
@@ -75,19 +82,24 @@ export function StoryViewerModal({
               </Text>
             </View>
             <Pressable onPress={onClose} style={styles.closeBtn} hitSlop={10}>
-              <X size={18} color={theme.colors.textPrimary} strokeWidth={2} />
+              <X size={18} color={theme.colors.surface} strokeWidth={2} />
             </Pressable>
           </View>
 
           <View style={styles.stage}>
             <View style={styles.mediaCard}>
-              {photoUrl ? (
-                <Image source={{ uri: photoUrl }} style={styles.mediaImg} resizeMode="cover" />
+              {photoSource ? (
+                <Image
+                  source={photoSource}
+                  style={styles.mediaImg}
+                  resizeMode="cover"
+                  accessibilityLabel={`Quest photo from ${story.spot_name}`}
+                />
               ) : (
                 <RouteSketch seed={story.id} height={240} />
               )}
               <View style={styles.badgeTag}>
-                <BadgeIcon name={story.badge_icon} size={12} color={theme.colors.textPrimary} />
+                <BadgeIcon name={story.badge_icon} size={12} color={theme.colors.surface} />
                 <Text style={styles.badgeTagText}>{story.badge_name}</Text>
               </View>
             </View>
@@ -112,7 +124,7 @@ export function StoryViewerModal({
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000000', alignItems: 'center' },
+  root: { flex: 1, backgroundColor: theme.colors.deep, alignItems: 'center' },
   frame: { flex: 1, width: '100%', maxWidth: 420, paddingHorizontal: 14, gap: 12 },
   segRow: { flexDirection: 'row', gap: 4 },
   segTrack: {
@@ -122,15 +134,15 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.2)',
     overflow: 'hidden',
   },
-  segFill: { height: '100%', backgroundColor: '#FFFFFF' },
+  segFill: { height: '100%', backgroundColor: theme.colors.accent },
   header: { flexDirection: 'row', alignItems: 'center', gap: 10, zIndex: 5 },
   authorName: {
     fontFamily: theme.font.family,
-    color: theme.colors.textPrimary,
+    color: theme.colors.surface,
     fontSize: 13,
     fontWeight: '500',
   },
-  authorMeta: { fontFamily: theme.font.family, color: theme.colors.textMuted, fontSize: 11 },
+  authorMeta: { fontFamily: theme.font.family, color: 'rgba(255,255,255,0.72)', fontSize: 11 },
   closeBtn: {
     width: 32,
     height: 32,
@@ -145,9 +157,9 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: theme.colors.glassBorder,
-    backgroundColor: theme.colors.surface,
+    backgroundColor: theme.colors.deep,
   },
-  mediaImg: { width: '100%', height: 280 },
+  mediaImg: { width: '100%', height: 360 },
   badgeTag: {
     position: 'absolute',
     left: 10,
@@ -164,25 +176,25 @@ const styles = StyleSheet.create({
   },
   badgeTagText: {
     fontFamily: theme.font.family,
-    color: theme.colors.textPrimary,
+    color: theme.colors.surface,
     fontSize: 10,
     fontWeight: '500',
   },
   copy: { gap: 5, paddingHorizontal: 4 },
   spotTitle: {
     fontFamily: theme.font.family,
-    color: theme.colors.textPrimary,
+    color: theme.colors.surface,
     fontSize: 19,
     fontWeight: '500',
     letterSpacing: -0.3,
   },
   caption: {
     fontFamily: theme.font.family,
-    color: theme.colors.textSecondary,
+    color: 'rgba(255,255,255,0.82)',
     fontSize: 14,
     lineHeight: 20,
   },
-  stats: { fontFamily: theme.font.family, color: theme.colors.textMuted, fontSize: 11, marginTop: 2 },
+  stats: { fontFamily: theme.font.family, color: 'rgba(255,255,255,0.68)', fontSize: 11, marginTop: 2 },
   tapZones: { ...StyleSheet.absoluteFillObject, flexDirection: 'row', zIndex: 2 },
   tapHalf: { flex: 1 },
 });

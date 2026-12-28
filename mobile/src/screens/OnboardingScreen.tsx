@@ -514,7 +514,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   title: {
-    fontFamily: theme.font.family,
+    fontFamily: theme.font.display,
     color: theme.colors.textPrimary,
     fontSize: 26,
     fontWeight: '500',

@@ -20,35 +20,35 @@ const RARITY_STYLES: Record<
 > = {
   common: {
     label: 'Standard',
-    border: 'rgba(255,255,255,0.14)',
-    bg: '#141414',
-    iconColor: '#D4D4D4',
+    border: theme.colors.glassBorder,
+    bg: theme.colors.surface,
+    iconColor: theme.colors.textSecondary,
     shimmer: false,
-    stops: ['#1F1F1F', '#2E2E2E', '#1F1F1F'],
+    stops: [theme.colors.accent, theme.colors.surface, theme.colors.accent],
   },
   rare: {
-    label: 'Chrome',
-    border: 'rgba(226,232,240,0.42)',
-    bg: '#15181C',
-    iconColor: '#F1F5F9',
+    label: 'Rare',
+    border: theme.colors.accentBorder,
+    bg: theme.colors.surface,
+    iconColor: theme.colors.accent,
     shimmer: true,
-    stops: ['#1E293B', '#94A3B8', '#1E293B'],
+    stops: [theme.colors.accent, theme.colors.surface, theme.colors.accent],
   },
   summit: {
-    label: 'Holographic',
-    border: 'rgba(255,255,255,0.58)',
-    bg: '#141418',
-    iconColor: '#FFFFFF',
+    label: 'Summit',
+    border: theme.colors.accentBorder,
+    bg: theme.colors.surface,
+    iconColor: theme.colors.accent,
     shimmer: true,
-    stops: ['#38BDF8', '#C084FC', '#FDE047'],
+    stops: [theme.colors.accent, theme.colors.surface, theme.colors.accent],
   },
   seasonal: {
-    label: 'Aurora Foil',
-    border: 'rgba(167,139,250,0.62)',
-    bg: '#12101A',
-    iconColor: '#F5F3FF',
+    label: 'Seasonal',
+    border: theme.colors.accentBorder,
+    bg: theme.colors.surface,
+    iconColor: theme.colors.accent,
     shimmer: true,
-    stops: ['#34D399', '#38BDF8', '#A78BFA'],
+    stops: [theme.colors.accent, theme.colors.surface, theme.colors.accent],
   },
 };
 
@@ -123,7 +123,7 @@ export function HolographicBadgeCard({
         style={[
           styles.iconRing,
           unlocked
-            ? { borderColor: spec.border, backgroundColor: 'rgba(0,0,0,0.45)' }
+            ? { borderColor: spec.border, backgroundColor: theme.colors.accentSoft }
             : styles.iconRingLocked,
         ]}
       >
@@ -141,13 +141,13 @@ export function HolographicBadgeCard({
       <View
         style={[
           styles.rarityPill,
-          unlocked && spec.shimmer && { borderColor: spec.border, backgroundColor: 'rgba(255,255,255,0.08)' },
+          unlocked && spec.shimmer && { borderColor: spec.border, backgroundColor: theme.colors.accentSoft },
         ]}
       >
         <Text
           style={[
             styles.rarityText,
-            unlocked && spec.shimmer && { color: '#FFFFFF' },
+            unlocked && spec.shimmer && { color: theme.colors.accent },
           ]}
         >
           {unlocked ? spec.label : 'Locked'}

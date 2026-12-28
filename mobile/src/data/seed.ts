@@ -1,12 +1,12 @@
 import { BadgeModel, PartyQuestModel, PulsePostModel, QuestModel } from '@/types/domain';
 
 export const AVATAR_PRESETS = [
-  { id: 'pine_compass', label: 'Pine Compass', icon: 'compass', color: '#2AA876' },
-  { id: 'amber_summit', label: 'Amber Summit', icon: 'mountain', color: '#E5A93C' },
-  { id: 'midnight_lantern', label: 'Lantern', icon: 'sun', color: '#A78BFA' },
-  { id: 'ridge_owl', label: 'Ridge Crest', icon: 'trees', color: '#38BDF8' },
-  { id: 'fjord_wave', label: 'Golden Coast', icon: 'sunset', color: '#F08A5D' },
-  { id: 'sunset_cairn', label: 'Trail Brew', icon: 'coffee', color: '#E5A93C' },
+  { id: 'pine_compass', label: 'Pine Compass', icon: 'compass', color: '#F34A0D' },
+  { id: 'amber_summit', label: 'Amber Summit', icon: 'mountain', color: '#F34A0D' },
+  { id: 'midnight_lantern', label: 'Lantern', icon: 'sun', color: '#F34A0D' },
+  { id: 'ridge_owl', label: 'Ridge Crest', icon: 'trees', color: '#F34A0D' },
+  { id: 'fjord_wave', label: 'Golden Coast', icon: 'sunset', color: '#F34A0D' },
+  { id: 'sunset_cairn', label: 'Trail Brew', icon: 'coffee', color: '#F34A0D' },
 ] as const;
 
 export const MACRO_REGIONS = [
@@ -27,7 +27,7 @@ export const SEED_BADGES: Record<string, BadgeModel> = {
     subtitle: '2,850m Summit Stamp',
     icon: 'mountain',
     rarity: 'summit',
-    accent_color: '#E5A93C',
+    accent_color: '#F34A0D',
     track: 'expedition',
   },
   bdg_pine_pass: {
@@ -36,7 +36,7 @@ export const SEED_BADGES: Record<string, BadgeModel> = {
     subtitle: 'Alpine Forest Checkpoint',
     icon: 'trees',
     rarity: 'rare',
-    accent_color: '#2AA876',
+    accent_color: '#F34A0D',
     track: 'expedition',
   },
   bdg_golden_cafe: {
@@ -45,7 +45,7 @@ export const SEED_BADGES: Record<string, BadgeModel> = {
     subtitle: 'City Micro-Quest Pin',
     icon: 'coffee',
     rarity: 'common',
-    accent_color: '#E5A93C',
+    accent_color: '#F34A0D',
     track: 'city_micro',
   },
   bdg_sunset_pier: {
@@ -54,7 +54,7 @@ export const SEED_BADGES: Record<string, BadgeModel> = {
     subtitle: 'Coastal Sunset Stamp',
     icon: 'sunset',
     rarity: 'rare',
-    accent_color: '#F08A5D',
+    accent_color: '#F34A0D',
     track: 'city_micro',
   },
   bdg_solstice: {
@@ -63,7 +63,7 @@ export const SEED_BADGES: Record<string, BadgeModel> = {
     subtitle: 'Limited Seasonal Drop',
     icon: 'sun',
     rarity: 'seasonal',
-    accent_color: '#A78BFA',
+    accent_color: '#F34A0D',
     track: 'seasonal',
   },
   bdg_anywhere_spark: {
@@ -72,7 +72,7 @@ export const SEED_BADGES: Record<string, BadgeModel> = {
     subtitle: 'Global Day-1 Pin',
     icon: 'compass',
     rarity: 'common',
-    accent_color: '#2AA876',
+    accent_color: '#F34A0D',
     track: 'anywhere',
   },
 };
@@ -86,7 +86,7 @@ export const SEED_QUESTS: QuestModel[] = [
     track: 'expedition',
     difficulty: 'Moderate',
     estimated_time: '4–6 hrs',
-    accent_color: '#2AA876',
+    accent_color: '#F34A0D',
     badge: SEED_BADGES.bdg_triund,
     cleared_spots: 0,
     total_spots: 3,
@@ -141,7 +141,7 @@ export const SEED_QUESTS: QuestModel[] = [
     track: 'city_micro',
     difficulty: 'Easy',
     estimated_time: '45–75 mins',
-    accent_color: '#E5A93C',
+    accent_color: '#F34A0D',
     badge: SEED_BADGES.bdg_sunset_pier,
     cleared_spots: 0,
     total_spots: 2,
@@ -183,7 +183,7 @@ export const SEED_QUESTS: QuestModel[] = [
     track: 'seasonal',
     difficulty: 'Easy',
     estimated_time: '30 mins',
-    accent_color: '#A78BFA',
+    accent_color: '#F34A0D',
     badge: SEED_BADGES.bdg_solstice,
     cleared_spots: 0,
     total_spots: 1,
@@ -212,7 +212,7 @@ export const SEED_QUESTS: QuestModel[] = [
     track: 'anywhere',
     difficulty: 'Easy',
     estimated_time: '15–30 mins',
-    accent_color: '#38BDF8',
+    accent_color: '#F34A0D',
     badge: SEED_BADGES.bdg_anywhere_spark,
     cleared_spots: 0,
     total_spots: 2,

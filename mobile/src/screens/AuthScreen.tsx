@@ -16,7 +16,7 @@ import Svg, { Path } from 'react-native-svg';
 import { ShieldCheck, X } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
-import { isOAuthConfigured, OAuthProvider } from '@/services/oauth';
+import { isOAuthConfigured } from '@/services/oauth';
 import { BrandSplashMark } from '@/screens/SplashScreen';
 import { Button, InputField } from '@/components/ui/Primitives';
 import { theme } from '@/theme/tokens';
@@ -56,6 +56,67 @@ function AppleLogo(): React.ReactElement {
   );
 }
 
+function GoogleSignInButton(): React.ReactElement {
+  const { loginWithOAuth } = useApp();
+  const { showToast } = useToast();
+  const [oauthLoading, setOauthLoading] = useState(false);
+  const webRedirectUri =
+    Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : undefined;
+  const [googleRequest, googleResponse, promptGoogleAsync] = Google.useIdTokenAuthRequest({
+    webClientId: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID || undefined,
+    iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || undefined,
+    androidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || undefined,
+    redirectUri: webRedirectUri,
+  });
+
+  useEffect(() => {
+    if (!googleResponse) return;
+    if (googleResponse.type === 'success') {
+      const idToken = googleResponse.params?.id_token;
+      if (!idToken) {
+        showToast({ kind: 'error', title: 'Google sign-in failed', description: 'No ID token returned.' });
+        setOauthLoading(false);
+        return;
+      }
+      loginWithOAuth('google', idToken)
+        .catch(() => {})
+        .finally(() => setOauthLoading(false));
+    } else if (googleResponse.type === 'error') {
+      showToast({
+        kind: 'error',
+        title: 'Google sign-in failed',
+        description: googleResponse.error?.message || 'Please check OAuth redirect URI settings.',
+      });
+      setOauthLoading(false);
+    } else {
+      setOauthLoading(false);
+    }
+  }, [googleResponse, loginWithOAuth, showToast]);
+
+  const handlePress = async () => {
+    if (!googleRequest) return;
+    setOauthLoading(true);
+    try {
+      await promptGoogleAsync();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Please try again.';
+      showToast({ kind: 'error', title: 'Google sign-in failed', description: msg });
+      setOauthLoading(false);
+    }
+  };
+
+  return (
+    <Button
+      label="Continue with Google"
+      variant="social"
+      icon={<GoogleLogo />}
+      loading={oauthLoading}
+      disabled={!googleRequest || oauthLoading}
+      onPress={() => void handlePress()}
+    />
+  );
+}
+
 export function AuthScreen({
   initialMode = 'signup',
   onClose,
@@ -82,7 +143,7 @@ export function AuthScreen({
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [oauthLoading, setOauthLoading] = useState<OAuthProvider | null>(null);
+  const [oauthLoading, setOauthLoading] = useState<'apple' | null>(null);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -90,69 +151,13 @@ export function AuthScreen({
     return () => clearTimeout(timer);
   }, [resendCooldown]);
 
-  const webRedirectUri =
-    Platform.OS === 'web' && typeof window !== 'undefined'
-      ? window.location.origin
-      : undefined;
-
-  const [googleRequest, googleResponse, promptGoogleAsync] = Google.useIdTokenAuthRequest({
-    webClientId: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID || undefined,
-    iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || undefined,
-    androidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || undefined,
-    redirectUri: webRedirectUri,
-  });
-
-  useEffect(() => {
-    if (!googleResponse) return;
-    if (googleResponse.type === 'success') {
-      const idToken = googleResponse.params?.id_token;
-      if (!idToken) {
-        showToast({ kind: 'error', title: 'Google sign-in failed', description: 'No ID token returned.' });
-        setOauthLoading(null);
-        return;
-      }
-      loginWithOAuth('google', idToken)
-        .catch(() => {})
-        .finally(() => setOauthLoading(null));
-    } else if (googleResponse.type === 'error') {
-      showToast({
-        kind: 'error',
-        title: 'Google sign-in failed',
-        description: googleResponse.error?.message || 'Please check OAuth redirect URI settings.',
-      });
-      setOauthLoading(null);
-    } else {
-      setOauthLoading(null);
-    }
-  }, [googleResponse, loginWithOAuth, showToast]);
-
-  const handleOAuth = async (provider: OAuthProvider) => {
-    if (provider === 'google') {
-      if (!isOAuthConfigured('google') || !googleRequest) {
-        showToast({
-          kind: 'warning',
-          title: 'Google sign-in not ready',
-          description: 'Verify EXPO_PUBLIC_GOOGLE_CLIENT_ID is set and reload.',
-        });
-        return;
-      }
-      setOauthLoading('google');
-      try {
-        await promptGoogleAsync();
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Please try again.';
-        showToast({ kind: 'error', title: 'Google sign-in failed', description: msg });
-        setOauthLoading(null);
-      }
-      return;
-    }
-
-    // Apple Sign-In (native on iOS; honest message on Web/Android without Services ID)
+  const handleAppleOAuth = async () => {
+    // Apple Sign-In is native on iOS; Web and Android use email sign-in.
     if (Platform.OS !== 'ios') {
       showToast({
         kind: 'info',
         title: 'Apple Sign-In is iOS native',
-        description: 'Use Google or Email + OTP on Web/Android.',
+        description: 'Use Email + OTP on Web/Android.',
       });
       return;
     }
@@ -370,14 +375,7 @@ export function AuthScreen({
           <>
             {/* Social SSO Pill Buttons */}
             <View style={styles.socialGroup}>
-              <Button
-                label="Continue with Google"
-                variant="social"
-                icon={<GoogleLogo />}
-                loading={oauthLoading === 'google'}
-                disabled={oauthLoading !== null}
-                onPress={() => void handleOAuth('google')}
-              />
+          {isOAuthConfigured('google') ? <GoogleSignInButton /> : null}
               {Platform.OS === 'ios' || Boolean(process.env.EXPO_PUBLIC_APPLE_CLIENT_ID) ? (
                 <Button
                   label="Continue with Apple"
@@ -385,7 +383,7 @@ export function AuthScreen({
                   icon={<AppleLogo />}
                   loading={oauthLoading === 'apple'}
                   disabled={oauthLoading !== null}
-                  onPress={() => void handleOAuth('apple')}
+                  onPress={() => void handleAppleOAuth()}
                 />
               ) : null}
             </View>
@@ -530,7 +528,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   headline: {
-    fontFamily: theme.font.family,
+    fontFamily: theme.font.display,
     color: theme.colors.textPrimary,
     fontSize: 28,
     fontWeight: '500',

@@ -64,7 +64,7 @@ export function StepProgressBar({
 }
 
 /**
- * Minimal monochrome elevation/trail profile card (honest schematic, zero fake lake blobs).
+ * Clean elevation/trail profile card; the orange line is a route motif, not a geographic map.
  * Scales cleanly with `meet` so endpoints never clip on any viewport width.
  */
 export function RouteSketch({
@@ -106,22 +106,20 @@ export function RouteSketch({
         />
 
         {/* Subtle filled area under trail elevation profile */}
-        <Path d={areaPath} fill="#FFFFFF" opacity={0.04} />
+        <Path d={areaPath} fill={theme.colors.accent} opacity={0.08} />
 
-        {/* Crisp monochrome trail line */}
         <Path
           d={linePath}
           fill="none"
-          stroke="#EDEDED"
-          strokeWidth={1.8}
+          stroke={theme.colors.accent}
+          strokeWidth={2.4}
           strokeLinecap="round"
           strokeLinejoin="round"
         />
 
-        {/* Start & destination dots */}
-        <Circle cx={28} cy={startY} r={4} fill="#0A0A0A" stroke="#888888" strokeWidth={1.5} />
-        <Circle cx={272} cy={endY} r={7} fill="#FFFFFF" opacity={0.14} />
-        <Circle cx={272} cy={endY} r={3.5} fill="#FFFFFF" />
+        <Circle cx={28} cy={startY} r={4} fill={theme.colors.mapLand} stroke={theme.colors.textMuted} strokeWidth={1.5} />
+        <Circle cx={272} cy={endY} r={7} fill={theme.colors.accent} opacity={0.2} />
+        <Circle cx={272} cy={endY} r={3.5} fill={theme.colors.accent} />
       </Svg>
     </View>
   );

@@ -220,7 +220,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingBottom: 12,
   },
-  topTitle: { fontFamily: theme.font.family, color: theme.colors.textPrimary, fontSize: 24, fontWeight: '500', letterSpacing: -0.5 },
+  topTitle: { fontFamily: theme.font.display, color: theme.colors.textPrimary, fontSize: 27, fontWeight: '400', letterSpacing: -0.5 },
   topSub: { fontFamily: theme.font.family, color: theme.colors.textMuted, fontSize: 13, fontWeight: '400' },
   scroll: { paddingBottom: 120, gap: 14 },
   filterRow: { paddingHorizontal: 18, gap: 8 },

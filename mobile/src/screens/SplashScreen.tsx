@@ -1,9 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, ImageBackground, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { Compass, ShieldCheck, Zap } from 'lucide-react-native';
-import { RouteSketch } from '@/components/ui/MagicUI';
 import { Button } from '@/components/ui/Primitives';
 import { theme } from '@/theme/tokens';
 
@@ -147,13 +146,23 @@ export function SplashScreen({
       </View>
 
       {/* Hero Map Card */}
-      <View style={styles.heroCard}>
-        <RouteSketch seed={`welcome_${slideIndex}`} height={240} />
+      <ImageBackground
+        source={require('../../assets/triund-trail.png')}
+        style={styles.heroCard}
+        imageStyle={styles.heroImage}
+        resizeMode="cover"
+        accessibilityLabel="A hiker following a mountain trail near Triund"
+      >
+        <View style={styles.heroScrim} pointerEvents="none" />
         <View style={styles.heroOverlayBadge}>
-          <SlideIcon size={15} color={slide.accent} strokeWidth={2.2} />
-          <Text style={[styles.heroOverlayText, { color: slide.accent }]}>{slide.badge}</Text>
+          <SlideIcon size={15} color={theme.colors.accent} strokeWidth={2.2} />
+          <Text style={[styles.heroOverlayText, { color: theme.colors.accent }]}>{slide.badge}</Text>
         </View>
-      </View>
+        <View style={styles.heroBottomTag}>
+          <Text style={styles.heroBottomTagText}>A route worth remembering</Text>
+          <Text style={styles.heroBottomMeta}>TRIUND · 2,850 M</Text>
+        </View>
+      </ImageBackground>
 
       {/* Slide Content */}
       <Animated.View style={[styles.copyBlock, { opacity: slideFade }]}>
@@ -283,6 +292,7 @@ const styles = StyleSheet.create({
     fontWeight: '400',
   },
   heroCard: {
+    height: 240,
     borderRadius: theme.radius.xl,
     overflow: 'hidden',
     borderWidth: 1,
@@ -290,6 +300,8 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.mapLand,
     ...theme.shadow.card,
   },
+  heroImage: { borderRadius: theme.radius.xl },
+  heroScrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(23, 26, 24, 0.2)' },
   heroOverlayBadge: {
     position: 'absolute',
     left: 14,
@@ -310,16 +322,19 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     letterSpacing: 0.4,
   },
+  heroBottomTag: { position: 'absolute', left: 14, right: 14, bottom: 14, gap: 3 },
+  heroBottomTagText: { fontFamily: theme.font.display, color: '#FFFFFF', fontSize: 20 },
+  heroBottomMeta: { fontFamily: theme.font.family, color: '#FFFFFF', fontSize: 10, fontWeight: '700', letterSpacing: 1 },
   copyBlock: {
     gap: 10,
   },
   title: {
-    fontFamily: theme.font.family,
+    fontFamily: theme.font.display,
     color: theme.colors.textPrimary,
-    fontSize: 28,
-    fontWeight: '500',
-    letterSpacing: -0.6,
-    lineHeight: 34,
+    fontSize: 30,
+    fontWeight: '400',
+    letterSpacing: -0.55,
+    lineHeight: 36,
   },
   body: {
     fontFamily: theme.font.family,

@@ -43,7 +43,7 @@ export function GlassSurface({
 
   return (
     <View style={[containerStyle, styles.nativeClip, style]} {...rest}>
-      <BlurView intensity={intensity} tint="dark" style={StyleSheet.absoluteFill} />
+      <BlurView intensity={intensity} tint="light" style={StyleSheet.absoluteFill} />
       <View style={styles.blurOverlay} pointerEvents="none" />
       <View style={styles.specularEdgePill} pointerEvents="none" />
       {children}
@@ -56,7 +56,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   card: {
-    backgroundColor: 'rgba(14, 14, 14, 0.88)',
+    backgroundColor: theme.colors.surface,
     borderWidth: 1,
     borderColor: theme.colors.glassBorderSubtle,
     borderRadius: theme.radius.lg,
@@ -64,30 +64,29 @@ const styles = StyleSheet.create({
     ...theme.shadow.card,
   },
   chrome: {
-    backgroundColor: 'rgba(12, 12, 12, 0.68)',
+    backgroundColor: theme.colors.glassFillElevated,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.14)',
+    borderColor: theme.colors.glassBorder,
     borderRadius: theme.radius.lg,
     overflow: 'hidden',
     ...theme.shadow.float,
   },
   pill: {
-    backgroundColor: 'rgba(18, 18, 18, 0.62)',
+    backgroundColor: theme.colors.glassFill,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.18)',
+    borderColor: theme.colors.glassBorder,
     borderRadius: theme.radius.pill,
     overflow: 'hidden',
     ...theme.shadow.float,
   },
   webBlur: {
     // @ts-expect-error backdropFilter and boxShadow are supported on react-native-web
-    backdropFilter: 'blur(26px) saturate(180%)',
-    boxShadow:
-      'inset 0 1px 0 rgba(255,255,255,0.22), inset 0 -1px 0 rgba(255,255,255,0.06), 0 14px 36px rgba(0,0,0,0.55)',
+    backdropFilter: 'blur(24px) saturate(140%)',
+    boxShadow: '0 12px 30px rgba(23,26,24,0.12)',
   },
   blurOverlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(10, 10, 10, 0.48)',
+    backgroundColor: 'rgba(255, 255, 255, 0.44)',
   },
   specularEdge: {
     position: 'absolute',
@@ -95,7 +94,7 @@ const styles = StyleSheet.create({
     left: 16,
     right: 16,
     height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    backgroundColor: theme.colors.glassHighlight,
   },
   specularEdgePill: {
     position: 'absolute',
@@ -103,6 +102,6 @@ const styles = StyleSheet.create({
     left: 20,
     right: 20,
     height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.24)',
+    backgroundColor: theme.colors.glassHighlight,
   },
 });

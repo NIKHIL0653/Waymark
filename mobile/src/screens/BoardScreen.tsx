@@ -401,7 +401,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingBottom: 12,
   },
-  topTitle: { fontFamily: theme.font.family, color: theme.colors.textPrimary, fontSize: 24, fontWeight: '500', letterSpacing: -0.5 },
+  topTitle: { fontFamily: theme.font.display, color: theme.colors.textPrimary, fontSize: 27, fontWeight: '400', letterSpacing: -0.5 },
   gpsTag: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -425,7 +425,7 @@ const styles = StyleSheet.create({
     ...theme.shadow.card,
   },
   profileRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  name: { fontFamily: theme.font.family, color: theme.colors.textPrimary, fontSize: 18, fontWeight: '500', letterSpacing: -0.3 },
+  name: { fontFamily: theme.font.display, color: theme.colors.textPrimary, fontSize: 22, fontWeight: '400', letterSpacing: -0.3 },
   meta: { fontFamily: theme.font.family, color: theme.colors.textMuted, fontSize: 12, fontWeight: '400', marginTop: 2 },
   bio: { fontFamily: theme.font.family, color: theme.colors.textSecondary, fontSize: 13.5, fontWeight: '400', lineHeight: 20 },
   levelBox: {

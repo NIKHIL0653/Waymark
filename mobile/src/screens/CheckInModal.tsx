@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { StatusBar } from 'expo-status-bar';
 import {
   Image,
   Modal,
@@ -92,7 +93,7 @@ function LivePathCanvas({ points }: { points: RoutePoint[] }): React.ReactElemen
             <Path
               d={pathData.d}
               fill="none"
-              stroke="rgba(255,255,255,0.16)"
+              stroke="rgba(243,74,13,0.22)"
               strokeWidth={6}
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -100,14 +101,14 @@ function LivePathCanvas({ points }: { points: RoutePoint[] }): React.ReactElemen
             <Path
               d={pathData.d}
               fill="none"
-              stroke="#FFFFFF"
+              stroke={theme.colors.accent}
               strokeWidth={2}
               strokeLinecap="round"
               strokeLinejoin="round"
             />
             <Circle cx={pathData.start.x} cy={pathData.start.y} r={4} fill="#0A0A0A" stroke="#888888" strokeWidth={1.5} />
-            <Circle cx={pathData.end.x} cy={pathData.end.y} r={7} fill="#E5484D" opacity={0.25} />
-            <Circle cx={pathData.end.x} cy={pathData.end.y} r={3.5} fill="#E5484D" />
+            <Circle cx={pathData.end.x} cy={pathData.end.y} r={7} fill={theme.colors.accent} opacity={0.25} />
+            <Circle cx={pathData.end.x} cy={pathData.end.y} r={3.5} fill={theme.colors.accent} />
           </>
         ) : null}
       </Svg>
@@ -349,6 +350,7 @@ export function CheckInModal({
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <StatusBar style={step === 'camera' ? 'light' : 'dark'} />
       {step === 'record' ? (
         <View style={styles.recordRoot}>
           <View style={styles.topBar}>
@@ -657,7 +659,7 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.glassBorder,
   },
   liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: theme.colors.textMuted },
-  liveDotOn: { backgroundColor: '#E5484D' },
+  liveDotOn: { backgroundColor: theme.colors.accent },
   liveStatusText: {
     fontFamily: theme.font.family,
     color: theme.colors.textPrimary,

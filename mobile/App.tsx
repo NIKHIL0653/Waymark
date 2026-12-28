@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Easing, Platform, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppProvider, useApp } from '@/context/AppContext';
-import { ToastProvider } from '@/components/ui/ToastProvider';
+import { ToastOutlet, ToastProvider } from '@/components/ui/ToastProvider';
 import { FloatingTabBar } from '@/components/ui/FloatingTabBar';
 import { SplashScreen } from '@/screens/SplashScreen';
 import { AuthScreen } from '@/screens/AuthScreen';
@@ -20,12 +20,23 @@ function Shell(): React.ReactElement {
   const { hydrating, profile, onboardingCompleted } = useApp();
   const [authMode, setAuthMode] = useState<'welcome' | 'signup' | 'login'>('welcome');
   const [tab, setTab] = useState<TabKey>('pulse');
+  const screenMotion = useRef(new Animated.Value(0)).current;
   const [checkInOpen, setCheckInOpen] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [selectedSpot, setSelectedSpot] = useState<{ questId: string | null; spotId: string | null }>({
     questId: null,
     spotId: null,
   });
+
+  useEffect(() => {
+    screenMotion.setValue(0);
+    Animated.timing(screenMotion, {
+      toValue: 1,
+      duration: 240,
+      easing: Easing.bezier(0.22, 1, 0.36, 1),
+      useNativeDriver: true,
+    }).start();
+  }, [screenMotion, tab]);
 
   if (hydrating) {
     return <SplashScreen mode="loading" />;
@@ -60,6 +71,15 @@ function Shell(): React.ReactElement {
 
   return (
     <View style={styles.root}>
+      <Animated.View
+        style={[
+          styles.activeScreen,
+          {
+            opacity: screenMotion,
+            transform: [{ translateY: screenMotion.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
+          },
+        ]}
+      >
       {tab === 'pulse' ? (
         <PulseScreen
           onPressCheckIn={() => openCheckIn()}
@@ -71,6 +91,7 @@ function Shell(): React.ReactElement {
       ) : null}
       {tab === 'parties' ? <PartiesScreen /> : null}
       {tab === 'board' ? <BoardScreen /> : null}
+      </Animated.View>
 
       <FloatingTabBar
         activeTab={tab}
@@ -95,10 +116,11 @@ export default function App(): React.ReactElement {
     <SafeAreaProvider>
       <ToastProvider>
         <AppProvider>
-          <StatusBar style="light" />
+          <StatusBar style="dark" />
           <View style={styles.webBackdrop}>
             <View style={[styles.frame, Platform.OS === 'web' && styles.webFrame]}>
               <Shell />
+              <ToastOutlet />
             </View>
           </View>
         </AppProvider>
@@ -112,6 +134,7 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: theme.colors.canvas,
   },
+  activeScreen: { flex: 1 },
   webBackdrop: {
     flex: 1,
     backgroundColor: '#000000',
