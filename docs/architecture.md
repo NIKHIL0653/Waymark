@@ -85,12 +85,12 @@ flowchart TB
 - **`email.py`**: `ResendEmailSender` (5s timeout, clear 403/sandbox message), `UnconfiguredEmailSender` (fails loudly with `503` on Cloud Run / staging / production if `RESEND_API_KEY` is missing), `DevLogEmailSender` (local dev/test only).
 - **`gcs.py`**: `GCSMediaStore` uploads private `.webp` objects, caches V4 signed read URLs (10-min cache / 15-min expiry), deletes objects on account deletion.
 - **`persistence.py` / `store.py`**: Active storage today (`InMemoryStore` + SQLite snapshot file).
-- **`postgres.py` + `migrations/001..004`**: Cloud SQL Postgres 16 + PostGIS schema and `PostgresStore` adapter — **provisioned in GCP (`waymark-db`, currently `STOPPED`), pending wiring into domain services**.
+- **`postgres.py` + `migrations/001..004`**: `PostgresStore` is wired in `app/main.py` when `DATABASE_URL` is set in `staging`/`production` via the `app.kv_snapshot` JSONB table (offloaded via `asyncio.to_thread` with fail-fast startup load and `503` on save failure). Normalized relational tables in `migrations/001..004` are provisioned with RLS and ready for future domain-service migration.
 
 ### Layer 5: CI/CD (`.github/workflows/`)
 - **`ci.yml`**: PR & push verification (`pytest` + `tsc --noEmit`).
 - **`deploy.yml`** (on push to `main`):
-  - `verify-backend` → `backend-cloudrun` (forwards `CORS_ORIGINS` + optional `RESEND_API_KEY`, `EMAIL_FROM_ADDRESS`).
+  - `verify-backend` → `backend-cloudrun` (runs `ruff check .` and `pytest -v`, forwards `ENV`, `CORS_ORIGINS`, `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_JWT_SECRET`, `GCS_BUCKET_NAME`, `APP_SECRET_KEY`, and `LOG_HASH_SECRET`).
   - `verify-mobile` → `mobile-ota` (EAS Update `preview` branch when `EXPO_TOKEN` is set) **and** `Deploy Web PWA to GitHub Pages` (`baseUrl: '/Waymark'`, `.nojekyll`, `404.html`).
 
 ---

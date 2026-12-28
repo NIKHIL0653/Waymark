@@ -30,6 +30,35 @@ import {
 } from '@/types/domain';
 
 const STORAGE_KEY = 'waymark_state_v1';
+export const DEMO_MODE_ENABLED = process.env.EXPO_PUBLIC_DEMO_MODE === 'true';
+
+interface BoardResponse {
+  profile: ProfilePublic;
+  onboarding_completed: boolean;
+  level_progress?: {
+    explorer_level: number;
+    xp_in_level: number;
+    xp_per_level: number;
+    points_to_next_level: number;
+    level_progress: number;
+  };
+  badges: UserBadgeModel[];
+  gallery: GallerySnapModel[];
+  activity: ActivityItemModel[];
+}
+
+interface CompleteCheckInResponse {
+  check_in_id: string;
+  quest_completed: boolean;
+  cleared_spots: number;
+  total_spots: number;
+  points_awarded: number;
+  snap_bonus_points: number;
+  total_award: number;
+  new_total_points: number;
+  explorer_level: number;
+  badge_unlocked: { name: string };
+}
 
 interface PersistedState {
   token: string | null;
@@ -50,6 +79,8 @@ interface PersistedState {
 interface AppContextValue extends PersistedState {
   hydrating: boolean;
   backendOnline: boolean;
+  syncError: string | null;
+  retrySync: () => Promise<void>;
   pendingOfflineCount: number;
   pendingWelcome: boolean;
   dismissWelcome: () => void;
@@ -118,7 +149,7 @@ const DEFAULT_STATE: PersistedState = {
   demoMode: false,
   onboardingCompleted: false,
   profile: null,
-  quests: SEED_QUESTS,
+  quests: [],
   pulse: [],
   stories: [],
   parties: [],
@@ -132,6 +163,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const [state, setState] = useState<PersistedState>(DEFAULT_STATE);
   const [hydrating, setHydrating] = useState(true);
   const [backendOnline, setBackendOnline] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
   const [pendingWelcome, setPendingWelcome] = useState(false);
   const flushingRef = useRef(false);
@@ -196,52 +228,52 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         let nextHydrated: PersistedState = DEFAULT_STATE;
         if (raw && active) {
           const parsed = JSON.parse(raw) as Partial<PersistedState>;
-          // Drop stale pre-existing dummy quests from older cached localStorage state.
-          const hasOnlyCurrentQuests =
-            Array.isArray(parsed.quests) &&
-            parsed.quests.length > 0 &&
-            parsed.quests.every((q) => q.id === 'q_neighbourhood');
+          const restoredDemo = DEMO_MODE_ENABLED && Boolean(parsed.demoMode);
           nextHydrated = {
             ...DEFAULT_STATE,
             ...parsed,
-            quests: hasOnlyCurrentQuests ? parsed.quests! : SEED_QUESTS,
+            demoMode: restoredDemo,
+            quests: Array.isArray(parsed.quests) ? parsed.quests : [],
           };
           hydratedToken = nextHydrated.token;
-          hydratedDemo = Boolean(nextHydrated.demoMode);
+          hydratedDemo = restoredDemo;
           setState(nextHydrated);
         }
         const online = await pingBackend();
         if (active) setBackendOnline(online);
         // Always sync fresh profile/onboarding state, quests & feed from backend when online with a real session.
-        if (online && hydratedToken && !hydratedDemo && active) {
-          try {
-            const [board, quests, pulse, stories] = await Promise.all([
-              apiRequest<{
-                profile: ProfilePublic;
-                onboarding_completed: boolean;
-                badges: UserBadgeModel[];
-                gallery: GallerySnapModel[];
-                activity: ActivityItemModel[];
-              }>('/v1/me/board', { token: hydratedToken }),
-              apiRequest<QuestModel[]>('/v1/quests', { token: hydratedToken }),
-              apiRequest<PulsePostModel[]>('/v1/pulse', { token: hydratedToken }),
-              apiRequest<PulsePostModel[]>('/v1/pulse/stories', { token: hydratedToken }),
-            ]);
-            if (active) {
-              setState((prev) => ({
-                ...prev,
-                profile: board.profile,
-                onboardingCompleted: board.onboarding_completed,
-                badges: board.badges,
-                gallery: board.gallery,
-                activity: board.activity,
-                quests,
-                pulse,
-                stories,
-              }));
+        if (hydratedToken && !hydratedDemo && active) {
+          if (!online) {
+            setSyncError('Could not reach the Waymark server. Check your connection and retry.');
+          } else {
+            try {
+              const [board, quests, pulse, stories] = await Promise.all([
+                apiRequest<BoardResponse>('/v1/me/board', { token: hydratedToken }),
+                apiRequest<QuestModel[]>('/v1/quests', { token: hydratedToken }),
+                apiRequest<PulsePostModel[]>('/v1/pulse', { token: hydratedToken }),
+                apiRequest<PulsePostModel[]>('/v1/pulse/stories', { token: hydratedToken }),
+              ]);
+              if (active) {
+                setSyncError(null);
+                setState((prev) => ({
+                  ...prev,
+                  profile: board.profile,
+                  onboardingCompleted: board.onboarding_completed,
+                  badges: board.badges,
+                  gallery: board.gallery,
+                  activity: board.activity,
+                  quests,
+                  pulse,
+                  stories,
+                }));
+              }
+            } catch (err) {
+              if (active) {
+                setSyncError(
+                  err instanceof Error ? err.message : 'Failed to sync your latest data.',
+                );
+              }
             }
-          } catch {
-            // Keep hydrated state if backend call fails
           }
         }
       } catch {
@@ -259,18 +291,13 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const refreshFromBackend = useCallback(
     async (token: string, fallbackState: PersistedState) => {
       const [board, quests, pulse, stories, parties] = await Promise.all([
-        apiRequest<{
-          profile: ProfilePublic;
-          onboarding_completed: boolean;
-          badges: UserBadgeModel[];
-          gallery: GallerySnapModel[];
-          activity: ActivityItemModel[];
-        }>('/v1/me/board', { token }),
+        apiRequest<BoardResponse>('/v1/me/board', { token }),
         apiRequest<QuestModel[]>('/v1/quests', { token }),
         apiRequest<PulsePostModel[]>('/v1/pulse', { token }),
         apiRequest<PulsePostModel[]>('/v1/pulse/stories', { token }),
         apiRequest<PartyQuestModel[]>('/v1/parties', { token }),
       ]);
+      setSyncError(null);
       await persist({
         ...fallbackState,
         token,
@@ -288,6 +315,22 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     },
     [persist],
   );
+
+  const retrySync = useCallback(async () => {
+    const current = stateRef.current;
+    if (!current.token || current.demoMode) return;
+    const online = await pingBackend();
+    setBackendOnline(online);
+    if (!online) {
+      setSyncError('Could not reach the Waymark server. Check your connection and retry.');
+      return;
+    }
+    try {
+      await refreshFromBackend(current.token, current);
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'Failed to sync your latest data.');
+    }
+  }, [refreshFromBackend]);
 
   const signup = useCallback(
     async (email: string, password: string, displayName: string) => {
@@ -421,6 +464,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       try {
         const res = await apiRequest<{
           access_token: string;
+          refresh_token?: string;
           profile: ProfilePublic;
           onboarding_completed: boolean;
         }>('/v1/auth/oauth', {
@@ -431,6 +475,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         await refreshFromBackend(res.access_token, {
           ...state,
           token: res.access_token,
+          refreshToken: res.refresh_token ?? null,
+          authProvider: 'legacy',
           profile: res.profile,
           onboardingCompleted: res.onboarding_completed,
         });
@@ -470,6 +516,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     async (email: string, code: string, purpose: 'verify_email' | 'login' = 'verify_email') => {
       const res = await apiRequest<{
         access_token: string;
+        refresh_token?: string;
         profile: ProfilePublic;
         onboarding_completed: boolean;
       }>('/v1/auth/email-otp/verify', {
@@ -480,6 +527,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       await refreshFromBackend(res.access_token, {
         ...state,
         token: res.access_token,
+        refreshToken: res.refresh_token ?? null,
+        authProvider: 'legacy',
         profile: res.profile,
         onboardingCompleted: res.onboarding_completed,
       });
@@ -494,6 +543,14 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const continueWithDemo = useCallback(
     async (displayName: string) => {
+      if (!DEMO_MODE_ENABLED) {
+        showToast({
+          kind: 'error',
+          title: 'Demo mode disabled',
+          description: 'Set EXPO_PUBLIC_DEMO_MODE=true to use local demo mode.',
+        });
+        return;
+      }
       const localProfile: ProfilePublic = {
         id: `demo_${Date.now()}`,
         handle: null,
@@ -513,6 +570,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       await persist({
         ...DEFAULT_STATE,
         demoMode: true,
+        quests: SEED_QUESTS,
         profile: localProfile,
         onboardingCompleted: false,
         activity: [
@@ -559,8 +617,14 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         } catch (err) {
           if (err instanceof ApiError) {
             showToast({ kind: 'error', title: err.message, description: `Ref: ${err.requestId}` });
-            throw err;
+          } else {
+            showToast({
+              kind: 'error',
+              title: 'Could not save passport',
+              description: 'Check your connection and try again.',
+            });
           }
+          throw err;
         }
       }
 
@@ -607,7 +671,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
             token: state.token,
             body: { quest_id: payload.questId, spot_id: payload.spotId },
           });
-          const res = await apiRequest<{ total_award: number; badge_unlocked: { name: string } }>(
+          const res = await apiRequest<CompleteCheckInResponse>(
             '/v1/check-ins/complete',
             {
               method: 'POST',
@@ -622,7 +686,6 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
                 accuracy_meters: payload.coords?.accuracyMeters ?? 15,
                 is_mock_location: payload.coords?.isMockLocation ?? false,
                 simulate_at_spot: !payload.coords && __DEV__,
-                snap_base64: primarySnap,
                 snap_base64_list: snaps,
                 route_points: payload.routePoints ?? [],
                 caption: payload.caption,
@@ -729,8 +792,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
                 image_url: primarySnap,
                 route_points: payload.routePoints ?? [],
                 feed_scope: 'global',
-                kudos_count: 1,
-                liked_by_me: true,
+                kudos_count: 0,
+                liked_by_me: false,
                 bookmarked_by_me: false,
                 posted_bucket: 'Recently',
               },
@@ -948,7 +1011,6 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
           accuracy_meters: item.coords?.accuracyMeters ?? 15,
           is_mock_location: item.coords?.isMockLocation ?? false,
           simulate_at_spot: !item.coords && __DEV__,
-          snap_base64: item.snapDataUrls[0] ?? null,
           snap_base64_list: item.snapDataUrls,
           caption: item.caption,
           publish_to_pulse: item.publishToPulse,
@@ -963,7 +1025,14 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
           showToast({ kind: 'success', title: `Synced ${synced} offline check-in${synced === 1 ? '' : 's'}` });
         }
       })
-      .catch(() => {})
+      .catch((err) => {
+        if (!active) return;
+        showToast({
+          kind: 'warning',
+          title: 'Offline sync delayed',
+          description: err instanceof Error ? err.message : 'Will retry when back online.',
+        });
+      })
       .finally(() => {
         flushingRef.current = false;
       });
@@ -978,6 +1047,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         ...state,
         hydrating,
         backendOnline,
+        syncError,
+        retrySync,
         pendingOfflineCount,
         pendingWelcome,
         dismissWelcome,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 
@@ -63,3 +64,7 @@ class MediaService:
         cleaned = self.strip_exif_to_webp_bytes(raw_bytes)
         b64_clean = base64.b64encode(cleaned).decode("ascii")
         return f"data:image/webp;base64,{b64_clean}"
+
+    async def finalize(self, image_base64: str) -> str:
+        """Async wrapper offloading CPU-bound Pillow EXIF stripping to a worker thread."""
+        return await asyncio.to_thread(self.finalize_data_url, image_base64)

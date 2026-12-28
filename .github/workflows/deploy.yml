@@ -25,7 +25,8 @@ jobs:
       - uses: astral-sh/setup-uv@v4
         with:
           enable-cache: true
-      - run: uv run --extra dev pytest -q
+      - run: uv run --extra dev ruff check .
+      - run: uv run --extra dev pytest -v
 
   verify-mobile:
     runs-on: ubuntu-latest
@@ -43,7 +44,7 @@ jobs:
           cache: npm
           cache-dependency-path: mobile/package-lock.json
       - run: npm ci --no-audit --no-fund
-      - run: npm run typecheck
+      - run: npx tsc --noEmit
 
   mobile-ota:
     needs: verify-mobile

@@ -35,31 +35,40 @@ export function UserSearchModal({
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<ProfilePublic[]>([]);
   const [loading, setLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
     if (!visible) {
       setQuery('');
       setResults([]);
+      setSearchError(null);
       return;
     }
     const clean = query.trim();
     if (clean.length === 0) {
       setResults([]);
+      setSearchError(null);
       return;
     }
     if (demoMode) {
       setResults([]);
+      setSearchError(null);
       return;
     }
     const timer = setTimeout(() => {
       setLoading(true);
+      setSearchError(null);
       apiRequest<ProfilePublic[]>(`/v1/users/search?q=${encodeURIComponent(clean)}`, { token })
         .then((data) => setResults(data))
-        .catch(() => setResults([]))
+        .catch((err) => {
+          setResults([]);
+          setSearchError(err instanceof Error ? err.message : 'Could not search explorers.');
+        })
         .finally(() => setLoading(false));
     }, 250);
     return () => clearTimeout(timer);
-  }, [demoMode, query, token, visible]);
+  }, [demoMode, query, retryTick, token, visible]);
 
   const handleBlock = async (handle: string) => {
     if (!token || demoMode) return;
@@ -126,6 +135,13 @@ export function UserSearchModal({
           <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
             {loading ? (
               <ActivityIndicator color={theme.colors.accent} style={{ marginVertical: 24 }} />
+            ) : searchError ? (
+              <View style={{ alignItems: 'center', gap: 10, paddingVertical: 24 }}>
+                <Text style={styles.empty}>{searchError}</Text>
+                <Pressable onPress={() => setRetryTick((t) => t + 1)} style={styles.followBtn}>
+                  <Text style={styles.followText}>Retry</Text>
+                </Pressable>
+              </View>
             ) : query.trim().length === 0 ? (
               <Text style={styles.empty}>Type a name or handle to discover explorers.</Text>
             ) : results.length === 0 ? (

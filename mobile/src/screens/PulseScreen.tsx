@@ -63,8 +63,14 @@ export function PulseScreen({
     if (!token || demoMode) return;
     apiRequest<string[]>('/v1/users/me/following', { token })
       .then((handles) => setFollowedHandles(handles))
-      .catch(() => {});
-  }, [demoMode, token]);
+      .catch((err) => {
+        showToast({
+          kind: 'warning',
+          title: 'Could not load following list',
+          description: err instanceof Error ? err.message : 'Pull down to retry.',
+        });
+      });
+  }, [demoMode, showToast, token]);
   const [commentPost, setCommentPost] = useState<PulsePostModel | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);

@@ -1,0 +1,47 @@
+# AGENTS.md — Waymark Engineering Rules
+
+Enforceable rules for all coding agents working in this repository.
+
+**Stack:** Expo React Native + TypeScript (`mobile/`) · FastAPI + Python 3.12 + `uv` (`backend/`) · PostgreSQL/PostGIS · Supabase (Auth & presigned uploads only).
+
+---
+
+## 1. Architecture Boundaries
+- **FastAPI owns the domain.** FastAPI is the ONLY layer allowed to read/write domain tables, evaluate quests, award badges, or return public user/trip data. Mobile may ONLY use the Supabase SDK for Auth (and direct presigned uploads).
+- **Privacy gate is mandatory.** Never bypass `PrivacySanitizer` on any public-facing or anonymous response.
+- **No blocking CPU work on the event loop.** Never run CPU-bound work (image resizing, EXIF stripping, heavy geometry) synchronously inside `async def` FastAPI routes. Offload to a thread pool / worker.
+
+## 2. Zero Silent Fallbacks
+- Never catch an API error and silently return mock or demo data. Surface real error states to the caller/UI.
+- Demo mode may ONLY activate when `EXPO_PUBLIC_DEMO_MODE === "true"`.
+
+## 3. Data-Driven Only
+- Never hardcode quests, waypoints, badges, or coordinates in application code or UI.
+- All domain content lives in PostgreSQL and is seeded via idempotent CLI scripts from `data/quests/`.
+
+## 4. API Contract Rule
+- Backend Pydantic schemas are the single source of truth.
+- Any Pydantic schema change MUST regenerate mobile OpenAPI TypeScript types before finishing.
+
+## 5. UI/UX Standards (Strava-Style Light Mode)
+- No hardcoded hex colors, magic spacing numbers, raw `Text` styling, or unstyled loading/error states inside screens. Build strictly from `mobile/src/theme/` (e.g., `tokens.ts`) and `mobile/src/components/ui/`.
+- Preserve existing working layouts instead of wiping them:
+  - Floating bottom navigation bar (`FloatingTabBar.tsx`)
+  - 4 profile sub-tabs (`Progress`, `Activities`, `Gallery`, `More`)
+  - Weekly streak dots
+  - 12-week activity chart
+  - `Export my data` and `Delete account` controls
+
+## 6. Pixlpin MCP Budget
+- NEVER call the `pixlpin` MCP tool unless the user explicitly writes `"Use Pixlpin MCP"` in the prompt. Never call it during backend-only tasks or code reviews.
+- When authorized, make strictly **1 search call per prompt** using a specific query, and immediately save visual takeaways to `docs/design-refs/<screen>.md` so future sessions reuse it.
+
+## 7. Mandatory Workflow & Verification
+- For non-trivial tasks, output a **numbered plan listing exact files to touch** and wait for `"proceed"` before editing.
+- Keep diffs minimal and scoped strictly to the task.
+- Before finishing, run and paste the output of:
+  ```bash
+  cd backend && uv run ruff check . && uv run pytest -v
+  cd mobile && npx tsc --noEmit
+  ```
+- Update `CHANGELOG.md` under `[Unreleased]` for user-facing changes.

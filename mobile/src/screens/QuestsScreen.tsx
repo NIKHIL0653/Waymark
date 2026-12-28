@@ -23,7 +23,7 @@ import {
   Trophy,
   X,
 } from 'lucide-react-native';
-import { useApp } from '@/context/AppContext';
+import { DEMO_MODE_ENABLED, useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { apiRequest } from '@/services/api';
 import { Badge, resolveBadgeEmblem as mapBadgeIconToEmblem, resolveBadgeTier as mapRarityToTier } from '@/components/Badge';
@@ -107,8 +107,11 @@ export function QuestsScreen({
           title: res.status === 'rejected_safety' ? 'Blocked by safety check' : 'Nomination submitted',
           description: res.safety_reason,
         });
+      } else if (DEMO_MODE_ENABLED && demoMode) {
+        showToast({ kind: 'info', title: 'Demo mode', description: 'Nomination is not sent to server in demo mode.' });
       } else {
-        showToast({ kind: 'success', title: 'Nomination queued', description: 'Passed public safety check.' });
+        showToast({ kind: 'error', title: 'Sign in required', description: 'Please sign in to submit a nomination.' });
+        return;
       }
       setNomName('');
       setNomRationale('');

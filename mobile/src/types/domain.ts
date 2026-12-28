@@ -145,7 +145,7 @@ export interface CommentModel {
 
 export interface NotificationModel {
   id: string;
-  kind: 'follow' | 'comment' | 'kudos' | 'system';
+  kind: 'kudos' | 'comment' | 'follow' | 'badge' | 'squad_invite';
   title: string;
   entity_id: string | null;
   read: boolean;

@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (M0.5 — Strava-Style Design System & UI Primitives)
+- Updated `mobile/src/theme/tokens.ts` (and added `mobile/src/theme/index.ts`) to the Strava-style clean light-mode palette (`#FFFFFF` canvas, `#F8F9FA` / `#F3F4F6` subtle surfaces, `#E5E7EB` hairline borders, `#5848CC` Waymark Indigo Purple accent with `#4335A7` dark / `#EDE9FE` soft / `#F5F3FF` chart fill, `#111827` / `#4B5563` / `#6B7280` typography, `#059669` / `#D97706` / `#DC2626` semantic colors, and `bronze` / `silver` / `gold` / `obsidian` badge tier colors), spacing scale (`4..40`), radii (`sm`, `md`, `lg`, `pill`), and typography scale (`display`, `h1`, `h2`, `body`, `caption`, `stat` with `tabular-nums`).
+- Added reusable UI primitives under `mobile/src/components/ui/`: `Screen.tsx`, `SurfaceCard.tsx`, `AppText.tsx`, `AppButton.tsx` (with `expo-haptics` and loading/disabled states), `StatBlock.tsx`, `StateViews.tsx` (`LoadingSkeleton`, `EmptyState`, `ErrorBanner` with Retry), and barrel `index.ts`.
+- Reskinned `BoardScreen.tsx` in place using theme tokens (preserving all 4 profile sub-tabs, weekly streak dots, 12-week chart, `Export my data`, and `Delete account` controls) and preserved `FloatingTabBar.tsx`.
+
+### Fixed & Hardened (Stabilization Pass)
+- Offloaded DB/SQLite snapshot saves in `backend/app/main.py` via `asyncio.to_thread` (serialized with `asyncio.Lock`), failed fast on startup DB load failure, and returned `503` when persistence fails.
+- Added `async def finalize` using `asyncio.to_thread` in `MediaService` and converted `/v1/profiles/onboarding` and `/v1/check-ins/complete` to `async def` offloading Pillow processing.
+- Trimmed public `route_points` by a 200 m start/end privacy buffer in `PrivacySanitizer.sanitize_pulse_post`.
+- Fixed phantom `kudos_count=1` on newly created posts (`0` now) and tightened PostgreSQL RLS/grants in `migrations/004_rls_and_app_user.sql`.
+- Added `*.db` ignores to `.gitignore` and removed stale `atlasquest` secret fixture names in backend tests.
+- Fixed duplicate username header on Profile More tab and added explicit confirmation modal for `Delete account`.
+- Removed silent demo-mode fallbacks in `mobile/`; gated demo mode strictly behind `EXPO_PUBLIC_DEMO_MODE === "true"` with error states and Retry controls when offline/failing.
+- Added `gen:api-types` (`openapi-typescript`) script in `mobile/package.json` and fixed P0/P1 API contract mismatches (`NotificationModel.kind`, `refresh_token` persistence, dropped duplicate `snap_base64`, `/v1/relics` auth header).
+- Made `ruff check .` blocking in `.github/workflows/ci.yml` and aligned `deploy.yml` verification steps (`ruff check .`, `pytest -v`, `npx tsc --noEmit`).
+- Fixed broken architecture doc link in `README.md` and updated `docs/ARCHITECTURE.md` to match current code.
+
 ### Current Live Deployment State (2026-12-28)
 - **Web PWA (GitHub Pages):** `https://nikhil0653.github.io/Waymark/` — live, zero console errors, auto-deployed from `main` via `.github/workflows/deploy.yml`.
 - **Backend API (GCP Cloud Run):** `https://waymark-api-5ntvoxpjdq-uc.a.run.app` (`us-central1`, `min-instances=0`, `max-instances=2`, `512Mi`).

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
@@ -242,12 +243,13 @@ def check_handle(
 
 
 @router.post("/profiles/onboarding", response_model=ApiEnvelope)
-def complete_onboarding(
+async def complete_onboarding(
     body: OnboardingRequest,
     request: Request,
     user_id: str = Depends(require_user_id),
 ) -> ApiEnvelope:
-    profile = _profile_service(request).complete_onboarding(
+    profile = await asyncio.to_thread(
+        _profile_service(request).complete_onboarding,
         user_id=user_id,
         handle=body.handle,
         display_name=body.display_name,
@@ -326,12 +328,13 @@ def create_check_in_intent(
 
 
 @router.post("/check-ins/complete", response_model=ApiEnvelope)
-def complete_check_in(
+async def complete_check_in(
     body: CompleteCheckInRequest,
     request: Request,
     user_id: str = Depends(require_user_id),
 ) -> ApiEnvelope:
-    result = _check_in_service(request).complete_check_in(
+    result = await asyncio.to_thread(
+        _check_in_service(request).complete_check_in,
         user_id=user_id,
         nonce=body.nonce,
         quest_id=body.quest_id,

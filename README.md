@@ -2,7 +2,7 @@
 
 Dark-mode-first, iOS-compatible Liquid Glass exploration app built with **Expo React Native (iOS · Android · Web)** and **FastAPI Clean Architecture (Python 3.12+)**.
 
-- Architecture & specs: [atlasquest-v1-architecture.md](../docs/designs/atlasquest-v1-architecture.md)
+- Architecture & specs: [architecture.md](docs/architecture.md)
 - Release history: [CHANGELOG.md](CHANGELOG.md)
 
 ## Quick Start (Windows Local Testing)
@@ -28,7 +28,7 @@ npm install
 npx expo start --web      # Instant Chrome preview
 npx expo start            # Scan QR code in Expo Go (iOS / Android)
 ```
-> **Note:** On startup the app connects to `http://localhost:8000/v1` (configurable via `EXPO_PUBLIC_API_URL` in `mobile/.env`). If the backend isn't started yet, it transparently falls back to local seeded demo mode so you can still test onboarding, profile creation, quests, badges, snaps, and World Pulse immediately.
+> **Note:** On startup the app connects to `http://localhost:8000/v1` (configurable via `EXPO_PUBLIC_API_URL` in `mobile/.env`). Demo mode is strictly opt-in via `EXPO_PUBLIC_DEMO_MODE=true`; otherwise network/server failures surface a clear error state with a Retry button.
 
 ### 3. Docker Compose (Optional Full Stack w/ PostGIS)
 ```powershell

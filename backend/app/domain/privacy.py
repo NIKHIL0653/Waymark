@@ -37,6 +37,41 @@ FORBIDDEN_PUBLIC_KEYS: frozenset[str] = frozenset(
 )
 
 
+ROUTE_PRIVACY_BUFFER_METERS = 200.0
+
+
+def trim_route_privacy_buffer(
+    route_points: list[list[float]],
+    buffer_meters: float = ROUTE_PRIVACY_BUFFER_METERS,
+) -> list[list[float]]:
+    """Trim start and end of a public GPS trail by at least buffer_meters so origins/destinations stay private."""
+    if len(route_points) < 3:
+        return []
+
+    def _valid(pt: list[float]) -> bool:
+        return len(pt) >= 2 and -90.0 <= float(pt[0]) <= 90.0 and -180.0 <= float(pt[1]) <= 180.0
+
+    pts = [[float(p[0]), float(p[1])] for p in route_points if _valid(p)]
+    if len(pts) < 3:
+        return []
+
+    cum: list[float] = [0.0]
+    for i in range(1, len(pts)):
+        cum.append(cum[-1] + haversine_meters(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]))
+    total = cum[-1]
+    if total <= buffer_meters * 2:
+        return []
+
+    start_idx = next((i for i, d in enumerate(cum) if d >= buffer_meters), len(pts))
+    end_idx = next(
+        (i for i in range(len(pts) - 1, -1, -1) if total - cum[i] >= buffer_meters),
+        -1,
+    )
+    if start_idx > end_idx or end_idx - start_idx + 1 < 2:
+        return []
+    return [[round(p[0], 5), round(p[1], 5)] for p in pts[start_idx : end_idx + 1]]
+
+
 def bucket_relative_time(ts: datetime, *, now: datetime | None = None) -> str:
     """Convert an exact UTC timestamp into a privacy-safe coarse relative bucket."""
     reference = now or datetime.now(timezone.utc)
@@ -102,7 +137,7 @@ class PrivacySanitizer:
             "quest_completed": post.quest_completed,
             "caption": post.caption,
             "image_url": post.image_url,
-            "route_points": post.route_points,
+            "route_points": trim_route_privacy_buffer(post.route_points),
             "feed_scope": post.feed_scope,
             "kudos_count": post.kudos_count,
             "liked_by_me": liked_by_me,

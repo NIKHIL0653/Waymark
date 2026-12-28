@@ -215,8 +215,8 @@ def test_production_settings_reject_dev_secrets() -> None:
 def test_simulate_at_spot_blocked_in_production() -> None:
     settings = Settings(
         env="production",
-        app_secret_key="prod-secret-key-for-atlasquest-unit-tests-1234",
-        log_hash_secret="prod-log-hash-secret-for-atlasquest-1234",
+        app_secret_key="prod-secret-key-for-waymark-unit-tests-1234",
+        log_hash_secret="prod-log-hash-secret-for-waymark-1234",
         gcs_bucket_name="",
         database_url="",
         sqlite_path="",
@@ -316,8 +316,8 @@ def test_rate_limiter_returns_429_and_evicts_stale_keys() -> None:
 
     settings = Settings(
         env="test",
-        app_secret_key="test-secret-key-for-atlasquest-unit-tests-1234",
-        log_hash_secret="test-log-hash-secret-for-atlasquest-unit-tests-1234",
+        app_secret_key="test-secret-key-for-waymark-unit-tests-1234",
+        log_hash_secret="test-log-hash-secret-for-waymark-unit-tests-1234",
         rate_limit_requests=2,
         rate_limit_window_seconds=60,
     )
@@ -505,11 +505,12 @@ def test_onboarding_persists_coarse_home_location_and_filters_quests_by_proximit
     assert q_far.json()["data"] == []
 
 
-def test_public_pulse_preserves_full_traced_route() -> None:
+def test_public_pulse_trims_route_privacy_buffer() -> None:
     from datetime import datetime, timezone
     from app.domain.models import PulsePost
     from app.domain.privacy import PrivacySanitizer
 
+    # Short route (total < 400m) must be stripped completely.
     short_pts = [[22.5270, 88.3880], [22.5275, 88.3885]]
     short_post = PulsePost(
         id="p-short",
@@ -530,11 +531,17 @@ def test_public_pulse_preserves_full_traced_route() -> None:
         route_points=short_pts,
         created_at=datetime.now(timezone.utc),
     )
-    assert PrivacySanitizer.sanitize_pulse_post(short_post)["route_points"] == short_pts
+    assert PrivacySanitizer.sanitize_pulse_post(short_post)["route_points"] == []
 
+    # Long route (~1 km) must trim at least 200m from both start and end.
     long_points = [[22.5200 + i * 0.001, 88.3880] for i in range(10)]
     long_post = short_post.model_copy(update={"route_points": long_points})
-    assert PrivacySanitizer.sanitize_pulse_post(long_post)["route_points"] == long_points
+    sanitized = PrivacySanitizer.sanitize_pulse_post(long_post)["route_points"]
+    assert len(sanitized) >= 2
+    assert sanitized[0] != long_points[0]
+    assert sanitized[-1] != long_points[-1]
+    assert sanitized[0] not in long_points[:2]
+    assert sanitized[-1] not in long_points[-2:]
 
 
 def test_completing_quest_awards_quest_badge_and_lists_all_visited_spots() -> None:
@@ -584,7 +591,8 @@ def test_completing_quest_awards_quest_badge_and_lists_all_visited_spots() -> No
     assert post["quest_completed"] is True
     assert post["badge_name"] == "Neighbourhood Explorer"
     assert post["visited_spots"] == ["Sanjay Kirana Store", "Sminka"]
-    assert len(post["route_points"]) == 2
+    # Short route (< 400m) is stripped by the 200m public privacy buffer.
+    assert post["route_points"] == []
 
     board = client.get("/v1/me/board", headers=headers).json()["data"]
     badge_ids = {b["badge"]["id"] for b in board["badges"]}

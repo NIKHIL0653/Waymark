@@ -13,6 +13,9 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .coverage
+*.db
+*.db-wal
+*.db-shm
 
 # Env & secrets
 .env

@@ -104,7 +104,7 @@ export function OnboardingScreen(): React.ReactElement {
   const [locationError, setLocationError] = useState<string | null>(null);
   const [visibility, setVisibility] = useState<PulseVisibility>('public_buffered');
   const [saving, setSaving] = useState(false);
-  const [handleState, setHandleState] = useState<'idle' | 'checking' | 'available' | 'taken'>('idle');
+  const [handleState, setHandleState] = useState<'idle' | 'checking' | 'available' | 'taken' | 'error'>('idle');
 
   const slideAnim = useRef(new Animated.Value(0)).current;
   const fadeAnim = useRef(new Animated.Value(1)).current;
@@ -146,7 +146,7 @@ export function OnboardingScreen(): React.ReactElement {
         { token },
       )
         .then((res) => setHandleState(res.available ? 'available' : 'taken'))
-        .catch(() => setHandleState('taken'));
+        .catch(() => setHandleState('error'));
     }, 300);
     return () => clearTimeout(timer);
   }, [demoMode, handleValid, normalizedHandle, token]);
@@ -360,7 +360,7 @@ export function OnboardingScreen(): React.ReactElement {
                 onChangeText={setHandle}
                 autoCapitalize="none"
                 hintTone={
-                  handleState === 'taken'
+                  handleState === 'taken' || handleState === 'error'
                     ? 'danger'
                     : handleState === 'available'
                       ? 'positive'
@@ -371,9 +371,11 @@ export function OnboardingScreen(): React.ReactElement {
                     ? '3–20 lowercase letters, numbers, or _'
                     : handleState === 'checking'
                       ? 'Checking availability...'
-                      : handleState === 'taken'
-                        ? 'Handle is taken or reserved'
-                        : `@${normalizedHandle} is available`
+                      : handleState === 'error'
+                        ? 'Could not check handle availability. Try again.'
+                        : handleState === 'taken'
+                          ? 'Handle is taken or reserved'
+                          : `@${normalizedHandle} is available`
                 }
               />
               <Text style={styles.microNote}>

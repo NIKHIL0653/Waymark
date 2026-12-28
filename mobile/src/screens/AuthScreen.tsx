@@ -14,7 +14,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { ShieldCheck, X } from 'lucide-react-native';
-import { useApp } from '@/context/AppContext';
+import { DEMO_MODE_ENABLED, useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { isOAuthConfigured, OAuthProvider } from '@/services/oauth';
 import { isSupabaseAuthConfigured } from '@/services/supabase';
@@ -531,13 +531,15 @@ export function AuthScreen({
             <ShieldCheck size={14} color={theme.colors.accent} strokeWidth={2} />
             <Text style={styles.privacyText}>Exact GPS is never exposed publicly</Text>
           </View>
-          <Pressable
-            onPress={() => void continueWithDemo('Explorer')}
-            hitSlop={8}
-            style={styles.demoLink}
-          >
-            <Text style={styles.demoLinkText}>Try instant local demo →</Text>
-          </Pressable>
+          {DEMO_MODE_ENABLED ? (
+            <Pressable
+              onPress={() => void continueWithDemo('Explorer')}
+              hitSlop={8}
+              style={styles.demoLink}
+            >
+              <Text style={styles.demoLinkText}>Try instant local demo →</Text>
+            </Pressable>
+          ) : null}
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

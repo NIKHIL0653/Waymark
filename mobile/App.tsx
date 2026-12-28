@@ -22,7 +22,17 @@ import { theme } from '@/theme/tokens';
 import { TabKey } from '@/types/domain';
 
 function Shell(): React.ReactElement {
-  const { hydrating, profile, onboardingCompleted, pendingWelcome, dismissWelcome, quests } = useApp();
+  const {
+    hydrating,
+    profile,
+    onboardingCompleted,
+    pendingWelcome,
+    dismissWelcome,
+    quests,
+    syncError,
+    retrySync,
+    demoMode,
+  } = useApp();
   const [authMode, setAuthMode] = useState<'welcome' | 'signup' | 'login'>('welcome');
   const [tab, setTab] = useState<TabKey>('pulse');
   const [checkInOpen, setCheckInOpen] = useState(false);
@@ -94,6 +104,21 @@ function Shell(): React.ReactElement {
 
   return (
     <View style={styles.root}>
+      {syncError && !demoMode ? (
+        <View style={styles.syncBanner} accessibilityRole="alert">
+          <Text style={styles.syncBannerText} numberOfLines={2}>
+            {syncError}
+          </Text>
+          <Pressable
+            onPress={() => void retrySync()}
+            style={styles.syncRetryBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Retry syncing with server"
+          >
+            <Text style={styles.syncRetryText}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : null}
       <ScreenTransition key={tab}>
         {tab === 'pulse' ? (
           <PulseScreen
@@ -225,6 +250,33 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: theme.colors.canvas,
+  },
+  syncBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    backgroundColor: theme.colors.ink900,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    zIndex: 60,
+  },
+  syncBannerText: {
+    flex: 1,
+    fontFamily: theme.font.sans,
+    color: '#FFFFFF',
+    fontSize: 12.5,
+  },
+  syncRetryBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.colors.purple500,
+  },
+  syncRetryText: {
+    fontFamily: theme.font.sansSemibold,
+    color: '#FFFFFF',
+    fontSize: 12,
   },
   liveBanner: {
     position: 'absolute',

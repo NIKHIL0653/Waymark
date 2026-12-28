@@ -13,12 +13,41 @@ $$;
 GRANT USAGE ON SCHEMA app TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA app TO app_user;
 
+-- Revoke least-privilege app_user access from auth/secret/snapshot tables
+DO $$
+DECLARE
+  tbl TEXT;
+BEGIN
+  FOREACH tbl IN ARRAY ARRAY[
+    'kv_snapshot',
+    'auth_accounts',
+    'auth_identities',
+    'email_otps',
+    'refresh_tokens',
+    'audit_logs'
+  ] LOOP
+    IF to_regclass('app.' || tbl) IS NOT NULL THEN
+      EXECUTE format('REVOKE ALL ON TABLE app.%I FROM app_user', tbl);
+    END IF;
+  END LOOP;
+END
+$$;
+
 -- Enable RLS on user-owned tables (defense-in-depth behind API auth checks)
 ALTER TABLE IF EXISTS app.users_profile ENABLE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS app.check_ins ENABLE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS app.user_badges ENABLE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS app.gallery_snaps ENABLE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS app.pulse_posts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS app.follows ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS app.comments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS app.notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS app.push_tokens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS app.blocks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS app.reports ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS app.route_recordings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS app.mystery_state ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS app.nominations ENABLE ROW LEVEL SECURITY;
 
 -- Compatibility helper: works on both vanilla Postgres (app.user_id) and Supabase (request.jwt.claim.sub)
 CREATE OR REPLACE FUNCTION app.current_actor_id()
@@ -74,3 +103,76 @@ DROP POLICY IF EXISTS pulse_posts_modify_own ON app.pulse_posts;
 CREATE POLICY pulse_posts_modify_own ON app.pulse_posts
   FOR ALL USING (user_id::text = app.current_actor_id())
   WITH CHECK (user_id::text = app.current_actor_id());
+
+-- Social & user-data tables (idempotent guards)
+DO $$
+BEGIN
+  IF to_regclass('app.follows') IS NOT NULL THEN
+    DROP POLICY IF EXISTS follows_select ON app.follows;
+    CREATE POLICY follows_select ON app.follows FOR SELECT USING (true);
+    DROP POLICY IF EXISTS follows_modify_own ON app.follows;
+    CREATE POLICY follows_modify_own ON app.follows
+      FOR ALL USING (follower_id::text = app.current_actor_id())
+      WITH CHECK (follower_id::text = app.current_actor_id());
+  END IF;
+
+  IF to_regclass('app.comments') IS NOT NULL THEN
+    DROP POLICY IF EXISTS comments_select ON app.comments;
+    CREATE POLICY comments_select ON app.comments
+      FOR SELECT USING (deleted_at IS NULL);
+    DROP POLICY IF EXISTS comments_modify_own ON app.comments;
+    CREATE POLICY comments_modify_own ON app.comments
+      FOR ALL USING (user_id::text = app.current_actor_id())
+      WITH CHECK (user_id::text = app.current_actor_id());
+  END IF;
+
+  IF to_regclass('app.notifications') IS NOT NULL THEN
+    DROP POLICY IF EXISTS notifications_owner_only ON app.notifications;
+    CREATE POLICY notifications_owner_only ON app.notifications
+      FOR ALL USING (recipient_id::text = app.current_actor_id())
+      WITH CHECK (recipient_id::text = app.current_actor_id());
+  END IF;
+
+  IF to_regclass('app.push_tokens') IS NOT NULL THEN
+    DROP POLICY IF EXISTS push_tokens_owner_only ON app.push_tokens;
+    CREATE POLICY push_tokens_owner_only ON app.push_tokens
+      FOR ALL USING (user_id::text = app.current_actor_id())
+      WITH CHECK (user_id::text = app.current_actor_id());
+  END IF;
+
+  IF to_regclass('app.blocks') IS NOT NULL THEN
+    DROP POLICY IF EXISTS blocks_owner_only ON app.blocks;
+    CREATE POLICY blocks_owner_only ON app.blocks
+      FOR ALL USING (blocker_id::text = app.current_actor_id())
+      WITH CHECK (blocker_id::text = app.current_actor_id());
+  END IF;
+
+  IF to_regclass('app.reports') IS NOT NULL THEN
+    DROP POLICY IF EXISTS reports_owner_only ON app.reports;
+    CREATE POLICY reports_owner_only ON app.reports
+      FOR ALL USING (reporter_id::text = app.current_actor_id())
+      WITH CHECK (reporter_id::text = app.current_actor_id());
+  END IF;
+
+  IF to_regclass('app.route_recordings') IS NOT NULL THEN
+    DROP POLICY IF EXISTS route_recordings_owner_only ON app.route_recordings;
+    CREATE POLICY route_recordings_owner_only ON app.route_recordings
+      FOR ALL USING (user_id::text = app.current_actor_id())
+      WITH CHECK (user_id::text = app.current_actor_id());
+  END IF;
+
+  IF to_regclass('app.mystery_state') IS NOT NULL THEN
+    DROP POLICY IF EXISTS mystery_state_owner_only ON app.mystery_state;
+    CREATE POLICY mystery_state_owner_only ON app.mystery_state
+      FOR ALL USING (user_id::text = app.current_actor_id())
+      WITH CHECK (user_id::text = app.current_actor_id());
+  END IF;
+
+  IF to_regclass('app.nominations') IS NOT NULL THEN
+    DROP POLICY IF EXISTS nominations_owner_only ON app.nominations;
+    CREATE POLICY nominations_owner_only ON app.nominations
+      FOR ALL USING (user_id::text = app.current_actor_id())
+      WITH CHECK (user_id::text = app.current_actor_id());
+  END IF;
+END
+$$;

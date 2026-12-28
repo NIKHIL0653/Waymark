@@ -37,6 +37,8 @@ export function PartiesScreen(): React.ReactElement {
   const [mode, setMode] = useState<'async_relay' | 'together'>('async_relay');
   const [relics, setRelics] = useState<RelicItem[]>([]);
   const [relicNote, setRelicNote] = useState('');
+  const [leagueError, setLeagueError] = useState<string | null>(null);
+  const [relicsError, setRelicsError] = useState<string | null>(null);
   const [leagueRows, setLeagueRows] = useState<LeagueEntry[]>([
     {
       handle: profile?.handle ?? 'you',
@@ -47,14 +49,30 @@ export function PartiesScreen(): React.ReactElement {
     },
   ]);
 
-  useEffect(() => {
+  const loadLeagues = () => {
     if (!token || demoMode) return;
+    setLeagueError(null);
     apiRequest<{ standings: LeagueEntry[] }>('/v1/leagues/me', { token })
       .then((res) => setLeagueRows(res.standings))
-      .catch(() => {});
-    apiRequest<RelicItem[]>('/v1/relics')
+      .catch((err) => {
+        setLeagueError(err instanceof Error ? err.message : 'Could not load league standings.');
+      });
+  };
+
+  const loadRelics = () => {
+    if (!token || demoMode) return;
+    setRelicsError(null);
+    apiRequest<RelicItem[]>('/v1/relics', { token })
       .then((res) => setRelics(res))
-      .catch(() => {});
+      .catch((err) => {
+        setRelicsError(err instanceof Error ? err.message : 'Could not load traveling relics.');
+      });
+  };
+
+  useEffect(() => {
+    loadLeagues();
+    loadRelics();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demoMode, token]);
 
   const handleCreate = async () => {
@@ -255,6 +273,12 @@ export function PartiesScreen(): React.ReactElement {
                   <Text style={styles.partyMeta}>Top 3 advance each week</Text>
                 </View>
               </View>
+              {leagueError ? (
+                <View style={styles.errorBox}>
+                  <Text style={styles.errorText}>{leagueError}</Text>
+                  <Button label="Retry" variant="outlineAccent" onPress={loadLeagues} />
+                </View>
+              ) : null}
               {ranked.map((entry, idx) => (
                 <View key={entry.handle} style={[styles.leagueRow, entry.is_me && styles.leagueMe]}>
                   <Text style={[styles.rank, entry.is_me && { color: theme.colors.purple700 }]}>
@@ -283,7 +307,14 @@ export function PartiesScreen(): React.ReactElement {
                   onChangeText={setRelicNote}
                 />
               </View>
-              {relics.length === 0 ? (
+              {relicsError ? (
+                <View style={styles.card}>
+                  <Text style={styles.cardTitle}>Could not load relics</Text>
+                  <Text style={styles.partyMeta}>{relicsError}</Text>
+                  <Button label="Retry" variant="outlineAccent" onPress={loadRelics} />
+                </View>
+              ) : null}
+              {!relicsError && relics.length === 0 ? (
                 <View style={styles.card}>
                   <Text style={styles.cardTitle}>No active relics yet</Text>
                   <Text style={styles.partyMeta}>
@@ -462,5 +493,17 @@ const styles = StyleSheet.create({
     color: theme.colors.ink600,
     fontSize: 13.5,
     lineHeight: 20,
+  },
+  errorBox: {
+    gap: 8,
+    padding: 12,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.colors.danger,
+  },
+  errorText: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.danger,
+    fontSize: 13,
   },
 });

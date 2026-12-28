@@ -1199,7 +1199,7 @@ class CheckInService:
                     image_url=primary_snap_url,
                     route_points=post_route,
                     feed_scope="global",
-                    kudos_count=1,
+                    kudos_count=0,
                     created_at=now,
                 )
                 self._store.pulse_posts.insert(0, pulse_post)

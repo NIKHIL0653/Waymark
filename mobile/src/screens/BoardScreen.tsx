@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { apiRequest } from '@/services/api';
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import {
@@ -75,7 +75,7 @@ function TrendChart({ points, postsCount }: { points: number; postsCount: number
             cx={x}
             cy={y}
             r={idx === coords.length - 1 ? 4 : 3}
-            fill={idx === coords.length - 1 && hasData ? theme.colors.purple500 : '#FFFFFF'}
+            fill={idx === coords.length - 1 && hasData ? theme.colors.purple500 : theme.colors.canvas}
             stroke={theme.colors.purple500}
             strokeWidth={1.8}
           />
@@ -110,13 +110,24 @@ export function BoardScreen(): React.ReactElement {
   const [mysteryOpen, setMysteryOpen] = useState(false);
   const [recapOpen, setRecapOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [followingCount, setFollowingCount] = useState<number>(0);
+  const [followingError, setFollowingError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const loadFollowing = () => {
     if (!token || demoMode) return;
+    setFollowingError(null);
     apiRequest<string[]>('/v1/users/me/following', { token })
       .then((handles) => setFollowingCount(handles.length))
-      .catch(() => {});
+      .catch((err) => {
+        setFollowingError(err instanceof Error ? err.message : 'Could not load following count.');
+      });
+  };
+
+  useEffect(() => {
+    loadFollowing();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demoMode, token]);
 
   const myPosts = useMemo(
@@ -169,9 +180,6 @@ export function BoardScreen(): React.ReactElement {
         {/* Top Utility Icons */}
         <View style={[styles.topUtility, { paddingTop: Math.max(12, insets.top + 6) }]}>
           <View style={{ width: 38 }} />
-          <Text style={styles.topCenterName} numberOfLines={1}>
-            {subTab === 'more' ? profile.display_name : ''}
-          </Text>
           <View style={styles.headerIcons}>
             <Pressable
               onPress={() => setRecapOpen(true)}
@@ -211,9 +219,18 @@ export function BoardScreen(): React.ReactElement {
             </Text>
           </View>
 
-          <Text style={styles.followSummary}>
-            {followingCount} following
-          </Text>
+          {followingError ? (
+            <View style={styles.inlineErrorRow}>
+              <Text style={styles.inlineErrorText}>{followingError}</Text>
+              <Pressable onPress={loadFollowing} hitSlop={6}>
+                <Text style={styles.retryLinkText}>Retry</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <Text style={styles.followSummary}>
+              {followingCount} following
+            </Text>
+          )}
 
           <View style={styles.actionRow}>
             <Pressable
@@ -455,7 +472,7 @@ export function BoardScreen(): React.ReactElement {
               <View style={styles.hairline} />
 
               <Pressable
-                onPress={() => void deleteAccount()}
+                onPress={() => setConfirmDeleteOpen(true)}
                 style={({ pressed }) => [styles.plainRow, pressed && { opacity: 0.55 }]}
               >
                 <Text style={styles.plainRowDanger}>Delete account</Text>
@@ -466,6 +483,51 @@ export function BoardScreen(): React.ReactElement {
       </ScrollView>
 
       <MysteryModal visible={mysteryOpen} onClose={() => setMysteryOpen(false)} />
+      <Modal
+        visible={confirmDeleteOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setConfirmDeleteOpen(false)}
+      >
+        <View style={styles.confirmBackdrop}>
+          <View style={styles.confirmCard}>
+            <Text style={styles.confirmTitle}>Delete account?</Text>
+            <Text style={styles.confirmBody}>
+              This permanently removes your profile, badges, snaps, and check-ins. This action cannot be undone.
+            </Text>
+            <View style={styles.confirmActions}>
+              <Pressable
+                onPress={() => setConfirmDeleteOpen(false)}
+                disabled={deleting}
+                style={styles.confirmCancelBtn}
+              >
+                <Text style={styles.confirmCancelText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setDeleting(true);
+                  void deleteAccount()
+                    .then(() => setConfirmDeleteOpen(false))
+                    .catch((err) => {
+                      showToast({
+                        kind: 'error',
+                        title: 'Could not delete account',
+                        description: err instanceof Error ? err.message : 'Please try again.',
+                      });
+                    })
+                    .finally(() => setDeleting(false));
+                }}
+                disabled={deleting}
+                style={styles.confirmDangerBtn}
+              >
+                <Text style={styles.confirmDangerText}>
+                  {deleting ? 'Deleting...' : 'Delete account'}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
       <RecapStoryModal
         visible={recapOpen}
         displayName={profile.display_name}
@@ -496,7 +558,7 @@ export function BoardScreen(): React.ReactElement {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#FFFFFF' },
+  root: { flex: 1, backgroundColor: theme.colors.canvas },
   scroll: { paddingBottom: 112 },
   topUtility: {
     flexDirection: 'row',
@@ -515,9 +577,9 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.surface,
     borderWidth: 1,
-    borderColor: theme.colors.ink200,
+    borderColor: theme.colors.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -572,10 +634,10 @@ const styles = StyleSheet.create({
   outlinePill: {
     flex: 1,
     height: 38,
-    borderRadius: 9999,
+    borderRadius: theme.radius.pill,
     borderWidth: 1,
-    borderColor: theme.colors.ink200,
-    backgroundColor: '#FFFFFF',
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -588,8 +650,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     borderTopWidth: StyleSheet.hairlineWidth,
     borderBottomWidth: 1,
-    borderColor: theme.colors.ink200,
-    backgroundColor: '#FFFFFF',
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface,
   },
   tabItem: {
     flex: 1,
@@ -612,7 +674,7 @@ const styles = StyleSheet.create({
     fontFamily: theme.font.sansSemibold,
     color: theme.colors.ink900,
   },
-  flatBody: { backgroundColor: '#FFFFFF' },
+  flatBody: { backgroundColor: theme.colors.canvas },
   paddedSection: { paddingHorizontal: 16, paddingVertical: 18, gap: 12 },
   padX: { paddingHorizontal: 16 },
   sectionHeading: {
@@ -644,7 +706,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   dayLetterActive: {
-    color: '#FFFFFF',
+    color: theme.colors.textOnAccent,
   },
   statEyebrow: {
     fontFamily: theme.font.sansMedium,
@@ -797,5 +859,77 @@ const styles = StyleSheet.create({
     fontFamily: theme.font.sans,
     color: theme.colors.danger,
     fontSize: 15.5,
+  },
+  inlineErrorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  inlineErrorText: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.danger,
+    fontSize: 12.5,
+  },
+  retryLinkText: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.purple500,
+    fontSize: 12.5,
+  },
+  confirmBackdrop: {
+    flex: 1,
+    backgroundColor: theme.colors.surfaceOverlay,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: theme.space.xxl,
+  },
+  confirmCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.lg,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    padding: theme.space.xl,
+    gap: theme.space.md,
+  },
+  confirmTitle: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 18,
+  },
+  confirmBody: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink600,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  confirmActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: 6,
+  },
+  confirmCancelBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 9999,
+    borderWidth: 1,
+    borderColor: theme.colors.ink200,
+  },
+  confirmCancelText: {
+    fontFamily: theme.font.sansMedium,
+    color: theme.colors.ink900,
+    fontSize: 13.5,
+  },
+  confirmDangerBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 9999,
+    backgroundColor: theme.colors.danger,
+  },
+  confirmDangerText: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.textOnAccent,
+    fontSize: 13.5,
   },
 });

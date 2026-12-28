@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 import uuid
@@ -72,12 +73,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             db_store.load_into(store)
         except Exception as exc:
             logger.error("postgres_load_failed", error_code="db_load_failed", detail=str(exc))
+            raise RuntimeError("Failed to load state from PostgreSQL on startup.") from exc
     elif cfg.env != "test" and cfg.sqlite_path.strip():
         from app.infra.persistence import SQLitePersistence
 
         sqlite_store = SQLitePersistence(cfg.sqlite_path)
         sqlite_store.load_into(store)
     media = MediaService(max_bytes=cfg.max_media_bytes)
+    persist_lock = asyncio.Lock()
     rate_limiter = InMemorySlidingWindowRateLimiter(
         max_requests=cfg.rate_limit_requests,
         window_seconds=cfg.rate_limit_window_seconds,
@@ -89,6 +92,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.state.settings = cfg
     app.state.store = store
+    app.state.media = media
     app.state.sqlite_store = sqlite_store
     app.state.db = db_store
     app.state.rate_limiter = rate_limiter
@@ -199,13 +203,43 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             request.method in {"POST", "DELETE", "PUT", "PATCH"}
             and response.status_code < 400
         ):
-            if db_store is not None:
+            if db_store is not None or sqlite_store is not None:
                 try:
-                    db_store.save_from(store)
+                    async with persist_lock:
+                        if db_store is not None:
+                            await asyncio.to_thread(db_store.save_from, store)
+                        elif sqlite_store is not None:
+                            await asyncio.to_thread(sqlite_store.save_from, store)
                 except Exception as exc:
-                    logger.error("postgres_save_failed", error_code="db_save_failed", detail=str(exc))
-            elif sqlite_store is not None:
-                sqlite_store.save_from(store)
+                    latency_ms = round((time.perf_counter() - start) * 1000, 2)
+                    logger.error(
+                        "persistence_save_failed",
+                        request_id=req_id,
+                        method=request.method,
+                        path=request.url.path,
+                        status_code=503,
+                        latency_ms=latency_ms,
+                        error_code="db_save_failed",
+                        detail=str(exc),
+                    )
+                    return JSONResponse(
+                        status_code=503,
+                        content={
+                            "ok": False,
+                            "data": None,
+                            "error": {
+                                "code": "db_save_failed",
+                                "message": "Could not persist changes. Please retry.",
+                            },
+                            "request_id": req_id,
+                        },
+                        headers={
+                            "X-Request-ID": req_id,
+                            "X-Content-Type-Options": "nosniff",
+                            "X-Frame-Options": "DENY",
+                            "Referrer-Policy": "no-referrer",
+                        },
+                    )
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
         response.headers["X-Request-ID"] = req_id
         response.headers["X-Content-Type-Options"] = "nosniff"
