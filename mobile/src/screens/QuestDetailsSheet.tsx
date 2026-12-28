@@ -9,9 +9,9 @@ import { QuestModel, SpotModel } from '@/types/domain';
 import { theme } from '@/theme/tokens';
 
 function difficultyColor(difficulty: QuestModel['difficulty']): string {
-  if (difficulty === 'Easy') return theme.colors.questEasy;
-  if (difficulty === 'Moderate') return theme.colors.questDifficult;
-  return theme.colors.questMonster;
+  if (difficulty === 'Easy') return theme.colors.purple400;
+  if (difficulty === 'Moderate') return theme.colors.purple500;
+  return theme.colors.danger;
 }
 
 export function QuestDetailsSheet({
@@ -50,7 +50,7 @@ export function QuestDetailsSheet({
           </View>
 
           <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-            <RouteSketch seed={quest.id} height={116} appearance="light" />
+            <RouteSketch seed={quest.id} height={116} />
             <View style={styles.titleBlock}>
               <Text style={styles.title}>{quest.title}</Text>
               <Text style={styles.subtitle}>{quest.subtitle}</Text>
