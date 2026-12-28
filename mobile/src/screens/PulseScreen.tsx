@@ -25,7 +25,7 @@ import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { apiRequest } from '@/services/api';
 import { Avatar } from '@/components/ui/Avatar';
-import { Badge } from '@/components/Badge';
+import { Badge, resolveBadgeEmblem, resolveBadgeTier } from '@/components/Badge';
 import { BadgeIcon } from '@/components/BadgeIcon';
 import { LiveMapView } from '@/components/ui/LiveMapView';
 import { SkeletonShimmer } from '@/components/ui/MotionPrimitives';
@@ -304,8 +304,14 @@ export function PulseScreen({
                     <View style={styles.earnedBadgeWrap}>
                       <Badge
                         name={displayBadgeName}
-                        tier="summit"
-                        emblem="trailhead"
+                        tier={
+                          questMatch
+                            ? resolveBadgeTier(questMatch.badge.rarity, questMatch.difficulty)
+                            : 'summit'
+                        }
+                        emblem={resolveBadgeEmblem(
+                          questMatch ? questMatch.badge.icon : post.badge_icon,
+                        )}
                         state="earned"
                         size={64}
                         showLabel={false}

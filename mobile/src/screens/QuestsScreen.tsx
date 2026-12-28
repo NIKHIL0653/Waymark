@@ -26,7 +26,7 @@ import {
 import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { apiRequest } from '@/services/api';
-import { Badge, BadgeEmblem, BadgeTier } from '@/components/Badge';
+import { Badge, resolveBadgeEmblem as mapBadgeIconToEmblem, resolveBadgeTier as mapRarityToTier } from '@/components/Badge';
 import { Avatar } from '@/components/ui/Avatar';
 import { Button, InputField } from '@/components/ui/Primitives';
 import { theme } from '@/theme/tokens';
@@ -45,24 +45,6 @@ const FILTER_PILLS: ReadonlyArray<{
   { key: 'seasonal', label: 'Seasonal', Icon: Sparkles },
   { key: 'anywhere', label: 'Anywhere', Icon: MapPin },
 ];
-
-function mapRarityToTier(rarity: QuestModel['badge']['rarity'], difficulty: QuestModel['difficulty']): BadgeTier {
-  if (rarity === 'summit' || difficulty === 'Challenging') return 'monster';
-  if (rarity === 'rare' || difficulty === 'Moderate') return 'summit';
-  if (rarity === 'seasonal') return 'explorer';
-  return 'starter';
-}
-
-function mapBadgeIconToEmblem(icon: string): BadgeEmblem {
-  const normalized = icon.toLowerCase();
-  if (normalized.includes('mountain') || normalized.includes('summit') || normalized.includes('peak')) return 'summit';
-  if (normalized.includes('route') || normalized.includes('path') || normalized.includes('switch')) return 'switchbacks';
-  if (normalized.includes('flag') || normalized.includes('gate') || normalized.includes('trail')) return 'trailhead';
-  if (normalized.includes('sun') || normalized.includes('dawn') || normalized.includes('morning')) return 'sunrise';
-  if (normalized.includes('users') || normalized.includes('squad') || normalized.includes('group')) return 'squad';
-  if (normalized.includes('flame') || normalized.includes('streak') || normalized.includes('fire')) return 'streak';
-  return 'footprint';
-}
 
 export function QuestsScreen({
   onSelectSpot,

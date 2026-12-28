@@ -15,7 +15,7 @@ import {
 } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
-import { BadgeEmblem, BadgeGrid, BadgeProps, BadgeTier } from '@/components/Badge';
+import { BadgeGrid, BadgeProps, resolveBadgeEmblem, resolveBadgeTier } from '@/components/Badge';
 import { Avatar } from '@/components/ui/Avatar';
 import { LiveMapView } from '@/components/ui/LiveMapView';
 import { ProgressBar } from '@/components/ui/Primitives';
@@ -150,42 +150,16 @@ export function BoardScreen(): React.ReactElement {
 
   if (!profile) return <></>;
   const latestBadge = badges[0]?.badge ?? null;
-  const unlockedIds = new Set(badges.map((b) => b.badge.id));
 
-  const derivedBadges: BadgeProps[] = quests.map((q) => {
-    const earned = unlockedIds.has(q.badge.id) || (q.total_spots > 0 && q.cleared_spots >= q.total_spots);
-    const ratio = q.total_spots > 0 ? q.cleared_spots / q.total_spots : 0;
-    const tier: BadgeTier =
-      q.badge.rarity === 'summit' || q.difficulty === 'Challenging'
-        ? 'monster'
-        : q.badge.rarity === 'rare' || q.difficulty === 'Moderate'
-          ? 'summit'
-          : q.badge.rarity === 'seasonal'
-            ? 'explorer'
-            : 'starter';
-    const rawIcon = q.badge.icon.toLowerCase();
-    const emblem: BadgeEmblem = rawIcon.includes('mountain') || rawIcon.includes('peak')
-      ? 'summit'
-      : rawIcon.includes('route') || rawIcon.includes('switch')
-        ? 'switchbacks'
-        : rawIcon.includes('flag') || rawIcon.includes('trail')
-          ? 'trailhead'
-          : rawIcon.includes('sun') || rawIcon.includes('dawn')
-            ? 'sunrise'
-            : rawIcon.includes('user') || rawIcon.includes('squad')
-              ? 'squad'
-              : rawIcon.includes('flame') || rawIcon.includes('streak')
-                ? 'streak'
-                : 'footprint';
-    return {
+  const earnedBadges: BadgeProps[] = quests
+    .filter((q) => q.total_spots > 0 && q.cleared_spots >= q.total_spots)
+    .map((q) => ({
       name: q.badge.name,
-      tier,
-      emblem,
-      state: earned ? 'earned' : 'locked',
-      progress: earned ? 1 : ratio,
-      progressLabel: earned ? undefined : `${q.cleared_spots}/${q.total_spots}`,
-    };
-  });
+      tier: resolveBadgeTier(q.badge.rarity, q.difficulty),
+      emblem: resolveBadgeEmblem(q.badge.icon),
+      state: 'earned',
+      progress: 1,
+    }));
 
   const activeQuest = quests[0];
 
@@ -436,15 +410,17 @@ export function BoardScreen(): React.ReactElement {
               </>
             ) : null}
 
-            {/* Trophy Case */}
+            {/* Trophy Case (earned quest completion badges only) */}
             <View style={styles.paddedSection}>
               <View style={styles.rowBetween}>
                 <Text style={styles.sectionHeading}>Trophy Case</Text>
-                <Text style={styles.countMeta}>
-                  {derivedBadges.filter((b) => b.state === 'earned').length}
-                </Text>
+                <Text style={styles.countMeta}>{earnedBadges.length}</Text>
               </View>
-              <BadgeGrid badges={derivedBadges} size={96} />
+              {earnedBadges.length === 0 ? (
+                <Text style={styles.activityMeta}>Complete a quest to earn your first badge.</Text>
+              ) : (
+                <BadgeGrid badges={earnedBadges} size={96} />
+              )}
             </View>
 
             <View style={styles.thickDivider} />

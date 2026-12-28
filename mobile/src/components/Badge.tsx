@@ -41,6 +41,25 @@ export const TIER_COLORS: Record<BadgeTier, string> = {
   monster: '#D6453D',
 };
 
+/** Single source of truth mapping backend badge icon/rarity to visual SVG emblem & tier. */
+export function resolveBadgeEmblem(icon: string): BadgeEmblem {
+  const n = icon.toLowerCase();
+  if (n.includes('mountain') || n.includes('summit') || n.includes('peak')) return 'summit';
+  if (n.includes('route') || n.includes('path') || n.includes('switch')) return 'switchbacks';
+  if (n.includes('flag') || n.includes('gate') || n.includes('trail') || n.includes('pin')) return 'trailhead';
+  if (n.includes('sun') || n.includes('dawn') || n.includes('morning')) return 'sunrise';
+  if (n.includes('user') || n.includes('squad') || n.includes('group')) return 'squad';
+  if (n.includes('flame') || n.includes('streak') || n.includes('fire')) return 'streak';
+  return 'footprint';
+}
+
+export function resolveBadgeTier(rarity: string, difficulty?: string): BadgeTier {
+  if (rarity === 'summit' || difficulty === 'Challenging') return 'monster';
+  if (rarity === 'rare' || difficulty === 'Moderate') return 'summit';
+  if (rarity === 'seasonal') return 'explorer';
+  return 'starter';
+}
+
 export interface BadgeProps {
   name: string;
   tier: BadgeTier;
