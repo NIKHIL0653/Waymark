@@ -149,35 +149,84 @@ function Shell(): React.ReactElement {
   );
 }
 
+class RootErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error): { error: Error } {
+    return { error };
+  }
+
+  render(): React.ReactNode {
+    if (this.state.error) {
+      return (
+        <View style={styles.errorRoot}>
+          <Text style={styles.errorTitle}>Waymark hit a snag</Text>
+          <Text style={styles.errorBody}>{this.state.error.message}</Text>
+        </View>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App(): React.ReactElement {
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     Newsreader_500Medium,
     Inter_400Regular,
     Inter_500Medium,
     Inter_600SemiBold,
   });
+  const [fontTimedOut, setFontTimedOut] = useState(false);
 
-  if (!fontsLoaded) {
+  useEffect(() => {
+    const timer = setTimeout(() => setFontTimedOut(true), 1500);
+    return () => clearTimeout(timer);
+  }, []);
+
+  if (!fontsLoaded && !fontError && !fontTimedOut) {
     return <View style={styles.fontLoading} />;
   }
 
   return (
-    <SafeAreaProvider>
-      <ToastProvider>
-        <AppProvider>
-          <StatusBar style="dark" />
-          <View style={styles.webBackdrop}>
-            <View style={[styles.frame, Platform.OS === 'web' && styles.webFrame]}>
-              <Shell />
+    <RootErrorBoundary>
+      <SafeAreaProvider>
+        <ToastProvider>
+          <AppProvider>
+            <StatusBar style="dark" />
+            <View style={styles.webBackdrop}>
+              <View style={[styles.frame, Platform.OS === 'web' && styles.webFrame]}>
+                <Shell />
+              </View>
             </View>
-          </View>
-        </AppProvider>
-      </ToastProvider>
-    </SafeAreaProvider>
+          </AppProvider>
+        </ToastProvider>
+      </SafeAreaProvider>
+    </RootErrorBoundary>
   );
 }
 
 const styles = StyleSheet.create({
+  errorRoot: {
+    flex: 1,
+    backgroundColor: theme.colors.canvas,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 28,
+    gap: 10,
+  },
+  errorTitle: {
+    fontSize: 20,
+    fontWeight: '600',
+    color: theme.colors.ink900,
+  },
+  errorBody: {
+    fontSize: 13,
+    color: theme.colors.ink600,
+    textAlign: 'center',
+  },
   fontLoading: {
     flex: 1,
     backgroundColor: theme.colors.canvas,
