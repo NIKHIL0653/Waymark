@@ -246,6 +246,10 @@ def complete_onboarding(
         display_name=body.display_name,
         avatar_preset_id=body.avatar_preset_id,
         macro_region=body.macro_region,
+        home_lat=body.home_lat,
+        home_lng=body.home_lng,
+        birth_year=body.birth_year,
+        activity_interests=body.activity_interests,
         terrain_pref=body.terrain_pref,
         bio=body.bio,
         pulse_visibility=body.pulse_visibility,
@@ -281,9 +285,17 @@ def delete_my_account(request: Request, user_id: str = Depends(require_user_id))
 def list_quests(
     request: Request,
     track: QuestTrack | None = Query(default=None),
+    lat: float | None = Query(default=None, ge=-90.0, le=90.0),
+    lng: float | None = Query(default=None, ge=-180.0, le=180.0),
+    radius_km: float | None = Query(default=50.0, ge=1.0, le=20000.0),
     user_id: str | None = Depends(optional_user_id),
 ) -> ApiEnvelope:
-    return _ok(request, _quest_service(request).list_quests(user_id=user_id, track=track))
+    return _ok(
+        request,
+        _quest_service(request).list_quests(
+            user_id=user_id, track=track, lat=lat, lng=lng, radius_km=radius_km
+        ),
+    )
 
 
 @router.post("/check-ins/intent", response_model=ApiEnvelope)

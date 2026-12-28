@@ -437,3 +437,69 @@ def test_multi_snap_check_in_saves_all_three_with_single_bonus() -> None:
     assert data["snap_bonus_points"] == 15
     board = client.get("/v1/me/board", headers=headers).json()["data"]
     assert len(board["gallery"]) == 3
+
+
+def test_onboarding_persists_coarse_home_location_and_filters_quests_by_proximity() -> None:
+    client = _make_client()
+    # User 1 in Kolkata (near Neighbourhood Quest at 22.527, 88.388)
+    s1 = client.post(
+        "/v1/auth/signup",
+        json={"email": "kol@example.com", "password": "strongpassword1", "display_name": "Kolkata User"},
+    )
+    t1 = s1.json()["data"]["access_token"]
+    h1 = {"Authorization": f"Bearer {t1}"}
+    o1 = client.post(
+        "/v1/profiles/onboarding",
+        headers=h1,
+        json={
+            "handle": "kol_explorer",
+            "display_name": "Kolkata User",
+            "macro_region": "Kolkata, West Bengal",
+            "home_lat": 22.527571,
+            "home_lng": 88.388681,
+            "birth_year": 1998,
+            "activity_interests": ["walk", "cafe_hop"],
+        },
+    )
+    assert o1.status_code == 200
+    assert o1.json()["data"]["onboarding_completed"] is True
+    # Subsequent login must report onboarding_completed=True so onboarding never restarts
+    l1 = client.post("/v1/auth/login", json={"email": "kol@example.com", "password": "strongpassword1"})
+    assert l1.status_code == 200
+    assert l1.json()["data"]["onboarding_completed"] is True
+
+    # Nearby user sees Neighbourhood Quest with rounded distance_km
+    q_near = client.get("/v1/quests", headers=h1)
+    assert q_near.status_code == 200
+    assert len(q_near.json()["data"]) == 1
+    assert q_near.json()["data"][0]["distance_km"] is not None
+    assert q_near.json()["data"][0]["distance_km"] < 5
+
+    # Verify stored home coords are rounded to 2 decimal places (~1.1 km privacy buffer)
+    stored_profile = client.app.state.store.profiles_by_id[o1.json()["data"]["profile"]["id"]]  # type: ignore[attr-defined]
+    assert stored_profile.home_lat == 22.53
+    assert stored_profile.home_lng == 88.39
+    assert stored_profile.birth_year == 1998
+    assert stored_profile.activity_interests == ["walk", "cafe_hop"]
+
+    # User 2 in Bengaluru (far from Kolkata) should NOT see Kolkata-only quests within default 50 km
+    s2 = client.post(
+        "/v1/auth/signup",
+        json={"email": "blr@example.com", "password": "strongpassword1", "display_name": "Bengaluru User"},
+    )
+    t2 = s2.json()["data"]["access_token"]
+    h2 = {"Authorization": f"Bearer {t2}"}
+    client.post(
+        "/v1/profiles/onboarding",
+        headers=h2,
+        json={
+            "handle": "blr_explorer",
+            "display_name": "Bengaluru User",
+            "macro_region": "Bengaluru, Karnataka",
+            "home_lat": 12.9716,
+            "home_lng": 77.5946,
+        },
+    )
+    q_far = client.get("/v1/quests", headers=h2)
+    assert q_far.status_code == 200
+    assert q_far.json()["data"] == []

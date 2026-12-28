@@ -42,6 +42,7 @@ export interface QuestModel {
   cleared_spots: number;
   total_spots: number;
   bookmarked: boolean;
+  distance_km?: number | null;
   spots: SpotModel[];
 }
 

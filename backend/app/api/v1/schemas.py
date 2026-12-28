@@ -77,6 +77,10 @@ class OnboardingRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=40)
     avatar_preset_id: str = "pine_compass"
     macro_region: str = "Global / Traveling"
+    home_lat: float | None = Field(default=None, ge=-90.0, le=90.0)
+    home_lng: float | None = Field(default=None, ge=-180.0, le=180.0)
+    birth_year: int | None = Field(default=None, ge=1920, le=2020)
+    activity_interests: list[str] = Field(default_factory=list, max_length=12)
     terrain_pref: TerrainPref = "both"
     bio: str = Field(default="", max_length=160)
     pulse_visibility: PulseVisibility = "public_buffered"

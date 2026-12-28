@@ -66,6 +66,10 @@ interface AppContextValue extends PersistedState {
     display_name: string;
     avatar_preset_id: string;
     macro_region: string;
+    home_lat?: number;
+    home_lng?: number;
+    birth_year?: number;
+    activity_interests?: string[];
     terrain_pref: TerrainPref;
     bio: string;
     pulse_visibility: PulseVisibility;
@@ -123,7 +127,6 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const dismissWelcome = useCallback(() => {
     setPendingWelcome(false);
-    setState((prev) => ({ ...prev, onboardingCompleted: true }));
   }, []);
   const stateRef = useRef<PersistedState>(state);
   stateRef.current = state;
@@ -167,16 +170,33 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         }
         const online = await pingBackend();
         if (active) setBackendOnline(online);
-        // Always sync fresh quests & feed from backend when online with a real session.
+        // Always sync fresh profile/onboarding state, quests & feed from backend when online with a real session.
         if (online && hydratedToken && !hydratedDemo && active) {
           try {
-            const [quests, pulse, stories] = await Promise.all([
+            const [board, quests, pulse, stories] = await Promise.all([
+              apiRequest<{
+                profile: ProfilePublic;
+                onboarding_completed: boolean;
+                badges: UserBadgeModel[];
+                gallery: GallerySnapModel[];
+                activity: ActivityItemModel[];
+              }>('/v1/me/board', { token: hydratedToken }),
               apiRequest<QuestModel[]>('/v1/quests', { token: hydratedToken }),
               apiRequest<PulsePostModel[]>('/v1/pulse', { token: hydratedToken }),
               apiRequest<PulsePostModel[]>('/v1/pulse/stories', { token: hydratedToken }),
             ]);
             if (active) {
-              setState((prev) => ({ ...prev, quests, pulse, stories }));
+              setState((prev) => ({
+                ...prev,
+                profile: board.profile,
+                onboardingCompleted: board.onboarding_completed,
+                badges: board.badges,
+                gallery: board.gallery,
+                activity: board.activity,
+                quests,
+                pulse,
+                stories,
+              }));
             }
           } catch {
             // Keep hydrated state if backend call fails
@@ -412,6 +432,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       display_name: string;
       avatar_preset_id: string;
       macro_region: string;
+      home_lat?: number;
+      home_lng?: number;
+      birth_year?: number;
+      activity_interests?: string[];
       terrain_pref: TerrainPref;
       bio: string;
       pulse_visibility: PulseVisibility;
@@ -770,6 +794,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const signOut = useCallback(async () => {
     await AsyncStorage.removeItem(STORAGE_KEY);
     await clearOfflineQueue();
+    setPendingWelcome(false);
     setPendingOfflineCount(0);
     setState(DEFAULT_STATE);
     showToast({ kind: 'info', title: 'Signed out' });
@@ -781,6 +806,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     }
     await AsyncStorage.removeItem(STORAGE_KEY);
     await clearOfflineQueue();
+    setPendingWelcome(false);
     setPendingOfflineCount(0);
     setState(DEFAULT_STATE);
     showToast({ kind: 'warning', title: 'Account deleted', description: 'Local & session data removed.' });

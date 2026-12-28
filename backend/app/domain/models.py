@@ -81,6 +81,8 @@ class UserProfile(BaseModel):
     avatar_data_url: str | None = None
     bio: str = ""
     macro_region: str = "Global / Traveling"
+    home_lat: float | None = None
+    home_lng: float | None = None
     terrain_pref: TerrainPref = "both"
     birth_year: int | None = None
     activity_interests: list[str] = Field(default_factory=list)

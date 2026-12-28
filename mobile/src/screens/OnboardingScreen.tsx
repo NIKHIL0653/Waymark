@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import * as Location from 'expo-location';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowLeft,
@@ -93,6 +94,11 @@ export function OnboardingScreen(): React.ReactElement {
   const [macroRegions, setMacroRegions] = useState<readonly string[]>(MACRO_REGIONS);
   const [macroRegion, setMacroRegion] = useState<string>(profile?.macro_region ?? MACRO_REGIONS[0]);
   const [locationSearch, setLocationSearch] = useState(profile?.macro_region ?? MACRO_REGIONS[0]);
+  const [homeCoords, setHomeCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [cityResults, setCityResults] = useState<Array<{ label: string; lat: number; lng: number }>>([]);
+  const [locating, setLocating] = useState(false);
+  const [searchingCities, setSearchingCities] = useState(false);
+  const [locationError, setLocationError] = useState<string | null>(null);
   const [visibility, setVisibility] = useState<PulseVisibility>('public_buffered');
   const [saving, setSaving] = useState(false);
   const [handleState, setHandleState] = useState<'idle' | 'checking' | 'available' | 'taken'>('idle');
@@ -175,6 +181,97 @@ export function OnboardingScreen(): React.ReactElement {
     handleState !== 'taken' &&
     handleState !== 'checking';
 
+  useEffect(() => {
+    if (step !== 3) return;
+    const query = locationSearch.trim();
+    if (query.length < 3) {
+      setCityResults([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setSearchingCities(true);
+      fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=5&q=${encodeURIComponent(query)}`,
+        { signal: controller.signal, headers: { Accept: 'application/json' } },
+      )
+        .then((r) => (r.ok ? r.json() : []))
+        .then((items: Array<{ display_name?: string; lat?: string; lon?: string; address?: Record<string, string> }>) => {
+          const mapped = (Array.isArray(items) ? items : [])
+            .map((item) => {
+              const addr = item.address ?? {};
+              const city = addr.city || addr.town || addr.village || addr.suburb || addr.county || '';
+              const region = addr.state || addr.country || '';
+              const label = [city, region].filter(Boolean).join(', ') || (item.display_name ?? '').split(',').slice(0, 2).join(',').trim();
+              const lat = Number(item.lat);
+              const lng = Number(item.lon);
+              return label && Number.isFinite(lat) && Number.isFinite(lng) ? { label, lat, lng } : null;
+            })
+            .filter((x): x is { label: string; lat: number; lng: number } => x !== null);
+          setCityResults(mapped);
+        })
+        .catch(() => {})
+        .finally(() => setSearchingCities(false));
+    }, 400);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [locationSearch, step]);
+
+  const handleUseCurrentLocation = async () => {
+    setLocating(true);
+    setLocationError(null);
+    try {
+      let lat: number;
+      let lng: number;
+      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.geolocation) {
+        const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(resolve, reject, {
+            enableHighAccuracy: false,
+            timeout: 10000,
+            maximumAge: 60000,
+          });
+        });
+        lat = pos.coords.latitude;
+        lng = pos.coords.longitude;
+      } else {
+        const perm = await Location.requestForegroundPermissionsAsync();
+        if (perm.status !== 'granted') {
+          setLocationError('Location permission denied. Search for your city below.');
+          return;
+        }
+        const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        lat = loc.coords.latitude;
+        lng = loc.coords.longitude;
+      }
+      const coarseLat = Math.round(lat * 100) / 100;
+      const coarseLng = Math.round(lng * 100) / 100;
+      setHomeCoords({ lat: coarseLat, lng: coarseLng });
+
+      // Reverse-geocode coarse city center only (keeps exact home GPS private).
+      const resp = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=json&zoom=10&lat=${coarseLat}&lon=${coarseLng}`,
+        { headers: { Accept: 'application/json' } },
+      );
+      if (resp.ok) {
+        const data = (await resp.json()) as { address?: Record<string, string>; display_name?: string };
+        const addr = data.address ?? {};
+        const city = addr.city || addr.town || addr.village || addr.suburb || addr.county || '';
+        const region = addr.state || addr.country || '';
+        const label = [city, region].filter(Boolean).join(', ') || (data.display_name ?? '').split(',').slice(0, 2).join(',').trim();
+        if (label) {
+          setMacroRegion(label);
+          setLocationSearch(label);
+        }
+      }
+    } catch {
+      setLocationError('Could not detect location. Try searching your city below.');
+    } finally {
+      setLocating(false);
+    }
+  };
+
   const submit = async () => {
     if (!canAdvanceStep0) return;
     setSaving(true);
@@ -184,6 +281,10 @@ export function OnboardingScreen(): React.ReactElement {
         display_name: displayName || firstName.trim(),
         avatar_preset_id: profile?.avatar_preset_id ?? AVATAR_PRESETS[0].id,
         macro_region: macroRegion,
+        home_lat: homeCoords?.lat,
+        home_lng: homeCoords?.lng,
+        birth_year: birthYear,
+        activity_interests: selectedInterests,
         terrain_pref: deriveTerrain(),
         bio: '',
         pulse_visibility: visibility,
@@ -395,20 +496,68 @@ export function OnboardingScreen(): React.ReactElement {
               </View>
 
               <Text style={styles.sectionLabel}>LOCATION</Text>
+              <Pressable
+                onPress={() => void handleUseCurrentLocation()}
+                disabled={locating}
+                style={({ pressed }) => [styles.selectRow, styles.selectRowActive, pressed && { opacity: 0.85 }]}
+                accessibilityRole="button"
+                accessibilityLabel="Use my current location"
+              >
+                {locating ? (
+                  <ActivityIndicator size="small" color={theme.colors.accent} />
+                ) : (
+                  <Compass size={16} color={theme.colors.accent} strokeWidth={2} />
+                )}
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.selectTitle}>
+                    {locating ? 'Detecting your city...' : 'Use my current location'}
+                  </Text>
+                  <Text style={styles.selectDetail}>
+                    {homeCoords
+                      ? `Using ${macroRegion} (~1 km city radius)`
+                      : 'Show quests near your city (exact GPS stays private)'}
+                  </Text>
+                </View>
+                {homeCoords ? <Check size={18} color={theme.colors.accent} strokeWidth={2.5} /> : null}
+              </Pressable>
+              {locationError ? <Text style={styles.locationHint}>{locationError}</Text> : null}
               <InputField
-                label="Search by location"
-                placeholder="City, park, trail or region"
+                label="Search by city or region"
+                placeholder="e.g. Kolkata, Bengaluru, Lisbon"
                 value={locationSearch}
                 onChangeText={(value) => {
                   setLocationSearch(value);
                   if (value.trim()) setMacroRegion(value.trim());
+                  setHomeCoords(null);
                 }}
                 autoCapitalize="words"
                 maxLength={80}
               />
-              <Text style={styles.locationHint}>Exact GPS stays private. You can use a custom place name.</Text>
+              {searchingCities ? <ActivityIndicator size="small" color={theme.colors.accent} /> : null}
+              <Text style={styles.locationHint}>Only your approximate city center (~1.1 km) is stored to find nearby quests.</Text>
               <View style={styles.listGroup}>
-                {canUseCustomLocation ? (
+                {cityResults.map((city, idx) => {
+                  const active = macroRegion === city.label && homeCoords?.lat === Math.round(city.lat * 100) / 100;
+                  return (
+                    <Pressable
+                      key={`${city.label}_${idx}`}
+                      onPress={() => {
+                        setMacroRegion(city.label);
+                        setLocationSearch(city.label);
+                        setHomeCoords({
+                          lat: Math.round(city.lat * 100) / 100,
+                          lng: Math.round(city.lng * 100) / 100,
+                        });
+                      }}
+                      style={[styles.selectRow, active && styles.selectRowActive]}
+                    >
+                      <MapPin size={16} color={active ? theme.colors.accent : theme.colors.textMuted} strokeWidth={2} />
+                      <Text style={[styles.selectTitle, { flex: 1 }]}>{city.label}</Text>
+                      {active ? <Check size={18} color={theme.colors.accent} strokeWidth={2.5} /> : null}
+                    </Pressable>
+                  );
+                })}
+                {canUseCustomLocation && cityResults.length === 0 ? (
                   <Pressable
                     onPress={() => setMacroRegion(locationSearch.trim())}
                     style={[styles.selectRow, styles.selectRowActive]}

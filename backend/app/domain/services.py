@@ -632,6 +632,10 @@ class ProfileService:
         display_name: str,
         avatar_preset_id: str,
         macro_region: str,
+        home_lat: float | None = None,
+        home_lng: float | None = None,
+        birth_year: int | None = None,
+        activity_interests: list[str] | None = None,
         terrain_pref: TerrainPref,
         bio: str,
         pulse_visibility: PulseVisibility,
@@ -662,6 +666,9 @@ class ProfileService:
             if profile.handle and profile.handle != clean_handle:
                 self._store.handle_to_user_id.pop(profile.handle, None)
 
+            # Round home coords to 2 decimal places (~1.1 km) so exact home GPS is never stored.
+            coarse_lat = round(home_lat, 2) if home_lat is not None else profile.home_lat
+            coarse_lng = round(home_lng, 2) if home_lng is not None else profile.home_lng
             updated = profile.model_copy(
                 update={
                     "handle": clean_handle,
@@ -670,6 +677,14 @@ class ProfileService:
                     "avatar_data_url": cleaned_avatar_url or profile.avatar_data_url,
                     "bio": bio.strip()[:160],
                     "macro_region": macro_region.strip() or "Global / Traveling",
+                    "home_lat": coarse_lat,
+                    "home_lng": coarse_lng,
+                    "birth_year": birth_year if birth_year is not None else profile.birth_year,
+                    "activity_interests": (
+                        [str(i).strip()[:32] for i in activity_interests if str(i).strip()][:12]
+                        if activity_interests is not None
+                        else profile.activity_interests
+                    ),
                     "terrain_pref": terrain_pref,
                     "pulse_visibility": pulse_visibility,
                     "onboarding_completed_at": profile.onboarding_completed_at or now,
@@ -804,16 +819,42 @@ class QuestService:
     def __init__(self, store: InMemoryStore) -> None:
         self._store = store
 
-    def list_quests(self, *, user_id: str | None = None, track: QuestTrack | None = None) -> list[dict[str, Any]]:
+    def list_quests(
+        self,
+        *,
+        user_id: str | None = None,
+        track: QuestTrack | None = None,
+        lat: float | None = None,
+        lng: float | None = None,
+        radius_km: float | None = None,
+    ) -> list[dict[str, Any]]:
         with self._store.lock:
             cleared_spot_ids = {
                 c.spot_id for c in self._store.check_ins if user_id is not None and c.user_id == user_id
             }
             bookmarked = self._store.bookmarks_by_user.get(user_id, set()) if user_id else set()
+            origin_lat, origin_lng = lat, lng
+            if (origin_lat is None or origin_lng is None) and user_id is not None:
+                profile = self._store.profiles_by_id.get(user_id)
+                if profile is not None and profile.home_lat is not None and profile.home_lng is not None:
+                    origin_lat = profile.home_lat
+                    origin_lng = profile.home_lng
             result: list[dict[str, Any]] = []
             for quest in self._store.quests.values():
                 if track is not None and quest.track != track:
                     continue
+                distance_km: float | None = None
+                if origin_lat is not None and origin_lng is not None and quest.spots:
+                    nearest_m = min(
+                        _haversine_meters(origin_lat, origin_lng, s.lat, s.lng) for s in quest.spots
+                    )
+                    distance_km = round(nearest_m / 1000.0, 1)
+                    if (
+                        radius_km is not None
+                        and quest.track not in {"anywhere", "seasonal"}
+                        and distance_km > radius_km
+                    ):
+                        continue
                 badge = self._store.badges[quest.badge_id]
                 cleared = sum(1 for s in quest.spots if s.id in cleared_spot_ids)
                 result.append(
@@ -830,6 +871,7 @@ class QuestService:
                         "cleared_spots": cleared,
                         "total_spots": len(quest.spots),
                         "bookmarked": quest.id in bookmarked,
+                        "distance_km": distance_km,
                         "spots": [
                             {
                                 "id": s.id,
