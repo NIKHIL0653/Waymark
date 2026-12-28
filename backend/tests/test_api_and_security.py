@@ -505,12 +505,11 @@ def test_onboarding_persists_coarse_home_location_and_filters_quests_by_proximit
     assert q_far.json()["data"] == []
 
 
-def test_public_pulse_trims_route_endpoints_by_200m() -> None:
+def test_public_pulse_preserves_full_traced_route() -> None:
     from datetime import datetime, timezone
     from app.domain.models import PulsePost
     from app.domain.privacy import PrivacySanitizer
 
-    # Short public quest trail (<600m) is preserved so the feed shows real movement on the map
     short_pts = [[22.5270, 88.3880], [22.5275, 88.3885]]
     short_post = PulsePost(
         id="p-short",
@@ -533,10 +532,6 @@ def test_public_pulse_trims_route_endpoints_by_200m() -> None:
     )
     assert PrivacySanitizer.sanitize_pulse_post(short_post)["route_points"] == short_pts
 
-    # Longer trail (~1km, >=600m) must drop exact start and end coordinates
     long_points = [[22.5200 + i * 0.001, 88.3880] for i in range(10)]
     long_post = short_post.model_copy(update={"route_points": long_points})
-    trimmed = PrivacySanitizer.sanitize_pulse_post(long_post)["route_points"]
-    assert len(trimmed) > 0
-    assert trimmed[0] != long_points[0]
-    assert trimmed[-1] != long_points[-1]
+    assert PrivacySanitizer.sanitize_pulse_post(long_post)["route_points"] == long_points
