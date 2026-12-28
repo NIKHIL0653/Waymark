@@ -82,3 +82,58 @@ def test_email_otp_unknown_email_returns_404() -> None:
         json={"email": "nobody@example.com", "purpose": "login"},
     )
     assert res.status_code == 404
+
+
+def test_duplicate_signup_rejected_and_preserves_password() -> None:
+    client = _make_client()
+    _signup_user(client, "unique@example.com")
+
+    dup_res = client.post(
+        "/v1/auth/signup",
+        json={
+            "email": "UNIQUE@example.com",
+            "password": "DifferentPassword999!",
+            "display_name": "Impostor",
+        },
+    )
+    assert dup_res.status_code == 409
+    assert dup_res.json()["error"]["code"] == "email_taken"
+
+    # Original password still works; attacker's password is rejected.
+    wrong_login = client.post(
+        "/v1/auth/login",
+        json={"email": "unique@example.com", "password": "DifferentPassword999!"},
+    )
+    assert wrong_login.status_code == 401
+
+    good_login = client.post(
+        "/v1/auth/login",
+        json={"email": "unique@example.com", "password": "StrongPassword123!"},
+    )
+    assert good_login.status_code == 200
+
+
+def test_verify_email_otp_blocked_once_already_verified() -> None:
+    client = _make_client()
+    _signup_user(client, "verified@example.com")
+
+    send_res = client.post(
+        "/v1/auth/email-otp/send",
+        json={"email": "verified@example.com", "purpose": "verify_email"},
+    )
+    assert send_res.status_code == 200
+    code = send_res.json()["data"]["dev_code"]
+
+    verify_res = client.post(
+        "/v1/auth/email-otp/verify",
+        json={"email": "verified@example.com", "code": code, "purpose": "verify_email"},
+    )
+    assert verify_res.status_code == 200
+
+    # Wait not needed: already_verified check runs before cooldown.
+    resend_res = client.post(
+        "/v1/auth/email-otp/send",
+        json={"email": "verified@example.com", "purpose": "verify_email"},
+    )
+    assert resend_res.status_code == 409
+    assert resend_res.json()["error"]["code"] == "email_already_verified"

@@ -290,24 +290,23 @@ export function AuthScreen({
     try {
       if (mode === 'signup') {
         const derivedName = cleanEmail.split('@')[0]?.replace(/[._-]+/g, ' ') || 'Explorer';
-        let otpPurposeNext: 'verify_email' | 'login' = 'verify_email';
         try {
           await signup(cleanEmail, password, derivedName);
         } catch (err) {
           const code = (err as { code?: string })?.code;
           if (code === 'email_taken') {
-            // Existing account — gracefully send login OTP instead of stranding the user.
-            otpPurposeNext = 'login';
-          } else {
-            throw err;
+            setPassword('');
+            setMode('login');
+            return;
           }
+          throw err;
         }
-        setOtpPurpose(otpPurposeNext);
+        setOtpPurpose('verify_email');
         setOtpCode('');
         setOtpSent(false);
         setMode('otp');
         try {
-          const { cooldownSeconds } = await sendEmailOtp(cleanEmail, otpPurposeNext);
+          const { cooldownSeconds } = await sendEmailOtp(cleanEmail, 'verify_email');
           setOtpSent(true);
           setResendCooldown(cooldownSeconds);
         } catch (otpErr) {

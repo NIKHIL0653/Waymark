@@ -153,6 +153,11 @@ class AuthService:
             profile = self._store.profiles_by_id.get(account.user_id)
             if profile is None or profile.deleted_at is not None:
                 raise NotFoundError("No active account found for this email address.")
+            if purpose == "verify_email" and account.email_verified:
+                raise ConflictError(
+                    "This email is already verified. Please log in instead.",
+                    code="email_already_verified",
+                )
             existing = self._store.email_otps.get(normalized_email)
             if existing is not None:
                 elapsed = (now - existing.last_sent_at).total_seconds()
