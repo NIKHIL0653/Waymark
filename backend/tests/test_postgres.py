@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import sys
 import types
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Self
 
 from fastapi.testclient import TestClient
 
@@ -19,11 +20,11 @@ def test_postgres_store_parameterized_queries(monkeypatch) -> None:  # type: ign
     committed: list[bool] = []
     fetch_queue: list[tuple[object, ...] | None] = [
         (1,),
-        ("u-1", "gaurav@example.com", "salt$hash", datetime.now(timezone.utc)),
+        ("u-1", "gaurav@example.com", "salt$hash", datetime.now(UTC)),
     ]
 
     class FakeCursor:
-        def __enter__(self) -> "FakeCursor":
+        def __enter__(self) -> Self:
             return self
 
         def __exit__(self, *args: object) -> None:
@@ -36,7 +37,7 @@ def test_postgres_store_parameterized_queries(monkeypatch) -> None:  # type: ign
             return fetch_queue.pop(0) if fetch_queue else None
 
     class FakeConn:
-        def __enter__(self) -> "FakeConn":
+        def __enter__(self) -> Self:
             return self
 
         def __exit__(self, *args: object) -> None:
@@ -68,7 +69,7 @@ def test_postgres_store_parameterized_queries(monkeypatch) -> None:  # type: ign
     store = PostgresStore("postgresql://user:pass@localhost:5432/waymark")
     assert store.ping() is True
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     account = AuthAccount(user_id="u-1", email="gaurav@example.com", password_hash="salt$hash", created_at=now)
     profile = UserProfile(id="u-1", display_name="Gaurav", created_at=now, updated_at=now)
     store.upsert_account_and_profile(account, profile)
@@ -109,8 +110,10 @@ def test_readyz_reports_in_memory_without_db_url() -> None:
 
 def test_media_rejects_disallowed_format_and_oversized_base64() -> None:
     import io
+
     import pytest
     from PIL import Image
+
     from app.core.errors import MediaValidationError
     from app.domain.media import MediaService
 
@@ -120,6 +123,7 @@ def test_media_rejects_disallowed_format_and_oversized_base64() -> None:
         MediaService().strip_exif_to_webp_bytes(buf.getvalue())
 
     from pydantic import ValidationError
+
     from app.api.v1.schemas import CompleteCheckInRequest
 
     with pytest.raises(ValidationError):
@@ -199,6 +203,7 @@ def test_auth_signup_and_login_return_refresh_token_and_rate_limit() -> None:
 
 def test_legacy_pbkdf2_password_hash_still_verifies() -> None:
     import hashlib
+
     from app.domain.services import _hash_password, _verify_password
 
     new_hash = _hash_password("secretpass123", "abcdef")
@@ -219,7 +224,7 @@ def test_postgres_kv_snapshot_roundtrip(monkeypatch) -> None:  # type: ignore[no
         def __init__(self) -> None:
             self._rows: list[tuple[str, str]] = []
 
-        def __enter__(self) -> "FakeCursor":
+        def __enter__(self) -> Self:
             return self
 
         def __exit__(self, *args: object) -> None:
@@ -237,7 +242,7 @@ def test_postgres_kv_snapshot_roundtrip(monkeypatch) -> None:  # type: ignore[no
             return self._rows
 
     class FakeConn:
-        def __enter__(self) -> "FakeConn":
+        def __enter__(self) -> Self:
             return self
 
         def __exit__(self, *args: object) -> None:
@@ -265,7 +270,7 @@ def test_postgres_kv_snapshot_roundtrip(monkeypatch) -> None:  # type: ignore[no
 
     pg = PostgresStore("postgresql://user:pass@localhost:5432/waymark")
     s1 = InMemoryStore()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     s1.profiles_by_id["u-snap"] = UserProfile(id="u-snap", display_name="Snap User", created_at=now, updated_at=now)
     pg.save_from(s1)
 

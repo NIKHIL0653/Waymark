@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import io
+from datetime import UTC
 
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -305,6 +306,7 @@ def test_duplicate_spot_check_in_and_geofence_miss_rejected() -> None:
 
 def test_rate_limiter_returns_429_and_evicts_stale_keys() -> None:
     import time
+
     from app.infra.rate_limit import InMemorySlidingWindowRateLimiter
 
     limiter = InMemorySlidingWindowRateLimiter(max_requests=2, window_seconds=1)
@@ -506,7 +508,8 @@ def test_onboarding_persists_coarse_home_location_and_filters_quests_by_proximit
 
 
 def test_public_pulse_trims_route_privacy_buffer() -> None:
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from app.domain.models import PulsePost
     from app.domain.privacy import PrivacySanitizer
 
@@ -529,7 +532,7 @@ def test_public_pulse_trims_route_privacy_buffer() -> None:
         quest_progress="1/2",
         caption="Short walk",
         route_points=short_pts,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )
     assert PrivacySanitizer.sanitize_pulse_post(short_post)["route_points"] == []
 
@@ -542,6 +545,81 @@ def test_public_pulse_trims_route_privacy_buffer() -> None:
     assert sanitized[-1] != long_points[-1]
     assert sanitized[0] not in long_points[:2]
     assert sanitized[-1] not in long_points[-2:]
+
+
+def test_trim_route_privacy_buffer_radial_on_out_and_back_loop() -> None:
+    from app.domain.privacy import haversine_meters, trim_route_privacy_buffer
+
+    # Out-and-back loop with tiny back-and-forth jitter near home (~50m arc steps
+    # accumulating > 200m arc length while still inside the 200m radius), then
+    # heading ~550m away and returning to the exact origin.
+    origin = [22.5200, 88.3880]
+    loop_pts = [
+        origin,
+        [22.5205, 88.3880],  # ~55m from origin
+        [22.5200, 88.3880],  # arc ~111m, radial 0m
+        [22.5206, 88.3880],  # arc ~178m, radial ~67m
+        [22.5201, 88.3880],  # arc ~233m (> 200m!), radial ~11m — must be trimmed!
+        [22.5225, 88.3880],  # ~278m from origin (safe)
+        [22.5240, 88.3880],  # ~445m from origin (safe)
+        [22.5250, 88.3880],  # ~556m from origin (safe)
+        [22.5235, 88.3880],  # ~389m from origin (safe)
+        [22.5220, 88.3880],  # ~222m from origin (safe)
+        [22.5205, 88.3880],  # ~55m from origin (unsafe)
+        origin,
+    ]
+    trimmed = trim_route_privacy_buffer(loop_pts, buffer_meters=200.0)
+    assert len(trimmed) >= 2
+    for pt in trimmed:
+        assert haversine_meters(pt[0], pt[1], origin[0], origin[1]) >= 200.0
+        assert haversine_meters(pt[0], pt[1], loop_pts[-1][0], loop_pts[-1][1]) >= 200.0
+
+
+def test_store_rollback_on_save_failure_returns_503() -> None:
+    from app.infra import persistence as persistence_mod
+
+    orig_init = persistence_mod.SQLitePersistence.__init__
+    orig_load = persistence_mod.SQLitePersistence.load_into
+    orig_save = persistence_mod.SQLitePersistence.save_from
+
+    def _fake_init(self: object, _path: object) -> None:
+        return None
+
+    def _fake_load(self: object, _store: object) -> None:
+        return None
+
+    def _fake_save(self: object, _store: object) -> None:
+        raise RuntimeError("simulated db save failure")
+
+    persistence_mod.SQLitePersistence.__init__ = _fake_init  # type: ignore[method-assign]
+    persistence_mod.SQLitePersistence.load_into = _fake_load  # type: ignore[method-assign]
+    persistence_mod.SQLitePersistence.save_from = _fake_save  # type: ignore[method-assign]
+    try:
+        fail_app = create_app(
+            Settings(
+                env="development",
+                sqlite_path="ignored_in_test.db",
+                app_secret_key="test-secret-key-for-waymark-unit-tests-1234",
+                log_hash_secret="test-log-hash-secret-for-waymark-1234",
+            )
+        )
+        fail_client = TestClient(fail_app)
+        res = fail_client.post(
+            "/v1/auth/signup",
+            json={
+                "email": "rollback@example.com",
+                "password": "StrongPassword123!",
+                "display_name": "Rollback User",
+            },
+        )
+        assert res.status_code == 503
+        assert res.json()["error"]["code"] == "db_save_failed"
+        assert "rollback@example.com" not in fail_app.state.store.accounts_by_email
+        assert len(fail_app.state.store.profiles_by_id) == 0
+    finally:
+        persistence_mod.SQLitePersistence.__init__ = orig_init  # type: ignore[method-assign]
+        persistence_mod.SQLitePersistence.load_into = orig_load  # type: ignore[method-assign]
+        persistence_mod.SQLitePersistence.save_from = orig_save  # type: ignore[method-assign]
 
 
 def test_completing_quest_awards_quest_badge_and_lists_all_visited_spots() -> None:

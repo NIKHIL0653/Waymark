@@ -14,6 +14,7 @@ import { Flag, Search, ShieldBan, X } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { Avatar } from '@/components/ui/Avatar';
+import { ErrorBanner } from '@/components/ui/StateViews';
 import { apiRequest } from '@/services/api';
 import { ProfilePublic } from '@/types/domain';
 import { theme } from '@/theme/tokens';
@@ -136,12 +137,7 @@ export function UserSearchModal({
             {loading ? (
               <ActivityIndicator color={theme.colors.accent} style={{ marginVertical: 24 }} />
             ) : searchError ? (
-              <View style={{ alignItems: 'center', gap: 10, paddingVertical: 24 }}>
-                <Text style={styles.empty}>{searchError}</Text>
-                <Pressable onPress={() => setRetryTick((t) => t + 1)} style={styles.followBtn}>
-                  <Text style={styles.followText}>Retry</Text>
-                </Pressable>
-              </View>
+              <ErrorBanner message={searchError} onRetry={() => setRetryTick((t) => t + 1)} />
             ) : query.trim().length === 0 ? (
               <Text style={styles.empty}>Type a name or handle to discover explorers.</Text>
             ) : results.length === 0 ? (

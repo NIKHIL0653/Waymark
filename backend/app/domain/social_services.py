@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app.core.errors import ForbiddenError, NotFoundError, ValidationDomainError
@@ -13,7 +13,7 @@ from app.infra.store import InMemoryStore
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class SocialService:

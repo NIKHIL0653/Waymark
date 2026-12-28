@@ -33,6 +33,29 @@ BEGIN
 END
 $$;
 
+-- Restrict catalog/security tables to SELECT-only for app_user (no INSERT/UPDATE/DELETE).
+-- app.check_in_nonces is also revoked from writes because the current runtime tracks
+-- nonces in-memory (persisted via kv_snapshot) and never writes to app.check_in_nonces directly.
+-- Re-grant INSERT/UPDATE/DELETE on app.check_in_nonces only when M1/M2 moves nonces to Postgres.
+DO $$
+DECLARE
+  tbl TEXT;
+BEGIN
+  FOREACH tbl IN ARRAY ARRAY[
+    'quests',
+    'spots',
+    'badges',
+    'exclusion_zones',
+    'check_in_nonces'
+  ] LOOP
+    IF to_regclass('app.' || tbl) IS NOT NULL THEN
+      EXECUTE format('REVOKE INSERT, UPDATE, DELETE ON TABLE app.%I FROM app_user', tbl);
+      EXECUTE format('GRANT SELECT ON TABLE app.%I TO app_user', tbl);
+    END IF;
+  END LOOP;
+END
+$$;
+
 -- Enable RLS on user-owned tables (defense-in-depth behind API auth checks)
 ALTER TABLE IF EXISTS app.users_profile ENABLE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS app.check_ins ENABLE ROW LEVEL SECURITY;

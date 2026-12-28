@@ -108,7 +108,7 @@ class ResendEmailSender:
                 raw = exc.read().decode("utf-8", errors="ignore")
                 parsed = json.loads(raw)
                 detail = str(parsed.get("message") or "").strip()
-            except Exception:
+            except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
                 detail = ""
             self._logger.error(
                 "email_otp_send_failed",

@@ -9,7 +9,7 @@ import math
 import re
 import secrets
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import jwt
@@ -29,7 +29,6 @@ from app.core.errors import (
 from app.core.logging import get_logger, hash_user_id
 from app.domain.constants import (
     AVATAR_PRESETS,
-    EARTH_RADIUS_METERS,
     HANDLE_PATTERN,
     RESERVED_HANDLES,
 )
@@ -45,23 +44,21 @@ from app.domain.models import (
     PartyQuest,
     PulsePost,
     PulseVisibility,
-    Quest,
     QuestTrack,
     RefreshTokenRecord,
-    Spot,
     TerrainPref,
     UserBadge,
     UserProfile,
 )
-from app.domain.privacy import PrivacySanitizer, bucket_relative_time, haversine_meters as _haversine_meters
+from app.domain.privacy import PrivacySanitizer, bucket_relative_time
+from app.domain.privacy import haversine_meters as _haversine_meters
 from app.infra.store import InMemoryStore
-
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 PBKDF2_ITERATIONS = 600_000
@@ -142,7 +139,7 @@ class AuthService:
         self._email_sender = email_sender
 
     def _hash_otp(self, email: str, code: str) -> str:
-        msg = f"{email.strip().lower()}:{code}".encode("utf-8")
+        msg = f"{email.strip().lower()}:{code}".encode()
         return hmac.new(self._settings.app_secret_key.encode("utf-8"), msg, hashlib.sha256).hexdigest()
 
     def send_email_otp(self, email: str, purpose: str, request_id: str) -> dict[str, Any]:
@@ -169,7 +166,7 @@ class AuthService:
             if existing is not None:
                 elapsed = (now - existing.last_sent_at).total_seconds()
                 if elapsed < self._settings.email_otp_resend_cooldown_seconds:
-                    wait = int(math.ceil(self._settings.email_otp_resend_cooldown_seconds - elapsed))
+                    wait = math.ceil(self._settings.email_otp_resend_cooldown_seconds - elapsed)
                     raise ValidationDomainError(f"Please wait {wait}s before requesting another code.")
 
             code = f"{secrets.randbelow(1_000_000):06d}"
@@ -820,7 +817,7 @@ class ProfileService:
             for key in keys_to_delete:
                 try:
                     self._object_store.delete_object(key)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - best-effort remote cleanup after account delete
                     logger.error(
                         "gcs_delete_failed",
                         request_id=request_id,
@@ -947,6 +944,21 @@ class CheckInService:
             self._store.nonces[nonce] = record
             return record
 
+    def _cleanup_uploaded_keys(self, keys: list[str], request_id: str) -> None:
+        if self._object_store is None or not keys:
+            return
+        logger = get_logger("media")
+        for key in keys:
+            try:
+                self._object_store.delete_object(key)
+            except Exception as exc:  # noqa: BLE001 - best-effort rollback cleanup
+                logger.warning(
+                    "gcs_rollback_delete_failed",
+                    request_id=request_id,
+                    error_code=exc.__class__.__name__,
+                    object_key=key,
+                )
+
     def complete_check_in(
         self,
         *,
@@ -1030,39 +1042,24 @@ class CheckInService:
                 else:
                     cleaned_snap_urls.append(data_url)
         except Exception:
-            if self._object_store is not None:
-                for key in uploaded_keys:
-                    try:
-                        self._object_store.delete_object(key)
-                    except Exception:
-                        pass
+            self._cleanup_uploaded_keys(uploaded_keys, request_id)
             raise
         primary_snap_url: str | None = cleaned_snap_urls[0] if cleaned_snap_urls else None
 
         with self._store.lock:
             nonce_row = self._store.nonces.get(nonce)
             if nonce_row is None or nonce_row.used or nonce_row.expires_at < now:
-                if self._object_store is not None:
-                    for key in uploaded_keys:
-                        try:
-                            self._object_store.delete_object(key)
-                        except Exception:
-                            pass
+                self._cleanup_uploaded_keys(uploaded_keys, request_id)
                 raise NonceInvalidError("Check-in nonce is invalid or already used.")
             if any(c.user_id == user_id and c.spot_id == spot_id for c in self._store.check_ins):
-                if self._object_store is not None:
-                    for key in uploaded_keys:
-                        try:
-                            self._object_store.delete_object(key)
-                        except Exception:
-                            pass
+                self._cleanup_uploaded_keys(uploaded_keys, request_id)
                 raise ConflictError("You have already checked in at this spot.", code="spot_already_cleared")
 
             # Consume nonce atomically (single-use).
             self._store.nonces[nonce] = nonce_row.model_copy(update={"used": True})
 
             badge = self._store.badges[spot.badge_id]
-            snap_bonus = int(round(spot.points * 0.15)) if cleaned_snap_urls else 0
+            snap_bonus = round(spot.points * 0.15) if cleaned_snap_urls else 0
             total_award = spot.points + snap_bonus
 
             record = CheckInRecord(

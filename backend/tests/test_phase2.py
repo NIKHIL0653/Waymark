@@ -163,6 +163,7 @@ def test_nomination_word_boundary_and_user_cap() -> None:
 def test_check_in_uses_object_store_when_configured() -> None:
     import base64
     import io
+
     from PIL import Image
 
     class FakeObjectStore:

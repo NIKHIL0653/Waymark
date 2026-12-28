@@ -8,6 +8,9 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppProvider, useApp } from '@/context/AppContext';
 import { ToastProvider } from '@/components/ui/ToastProvider';
 import { FloatingTabBar } from '@/components/ui/FloatingTabBar';
+import { AppButton } from '@/components/ui/AppButton';
+import { AppText } from '@/components/ui/AppText';
+import { ErrorBanner } from '@/components/ui/StateViews';
 import { ScreenTransition } from '@/components/ui/MotionPrimitives';
 import { SplashScreen } from '@/screens/SplashScreen';
 import { AuthScreen } from '@/screens/AuthScreen';
@@ -105,18 +108,8 @@ function Shell(): React.ReactElement {
   return (
     <View style={styles.root}>
       {syncError && !demoMode ? (
-        <View style={styles.syncBanner} accessibilityRole="alert">
-          <Text style={styles.syncBannerText} numberOfLines={2}>
-            {syncError}
-          </Text>
-          <Pressable
-            onPress={() => void retrySync()}
-            style={styles.syncRetryBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Retry syncing with server"
-          >
-            <Text style={styles.syncRetryText}>Retry</Text>
-          </Pressable>
+        <View style={styles.syncBannerWrap}>
+          <ErrorBanner message={syncError} onRetry={() => void retrySync()} />
         </View>
       ) : null}
       <ScreenTransition key={tab}>
@@ -191,14 +184,17 @@ class RootErrorBoundary extends React.Component<
     if (this.state.hasError) {
       return (
         <View style={styles.errorFallback}>
-          <Text style={styles.errorTitle}>Something went wrong</Text>
-          <Text style={styles.errorSub}>{this.state.message}</Text>
-          <Pressable
+          <AppText variant="h2" color="primary">
+            Something went wrong
+          </AppText>
+          <AppText variant="body" color="secondary" align="center">
+            {this.state.message}
+          </AppText>
+          <AppButton
+            label="Try again"
             onPress={() => this.setState({ hasError: false, message: '' })}
             style={styles.errorBtn}
-          >
-            <Text style={styles.errorBtnText}>Try again</Text>
-          </Pressable>
+          />
         </View>
       );
     }
@@ -251,32 +247,11 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: theme.colors.canvas,
   },
-  syncBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    backgroundColor: theme.colors.ink900,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+  syncBannerWrap: {
+    paddingHorizontal: theme.space.md,
+    paddingVertical: theme.space.sm,
+    backgroundColor: theme.colors.canvas,
     zIndex: 60,
-  },
-  syncBannerText: {
-    flex: 1,
-    fontFamily: theme.font.sans,
-    color: '#FFFFFF',
-    fontSize: 12.5,
-  },
-  syncRetryBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.purple500,
-  },
-  syncRetryText: {
-    fontFamily: theme.font.sansSemibold,
-    color: '#FFFFFF',
-    fontSize: 12,
   },
   liveBanner: {
     position: 'absolute',
@@ -302,7 +277,7 @@ const styles = StyleSheet.create({
   liveSpot: {
     flex: 1,
     fontFamily: theme.font.sansMedium,
-    color: '#FFFFFF',
+    color: theme.colors.textOnAccent,
     fontSize: 13,
   },
   liveTimer: {
@@ -335,26 +310,7 @@ const styles = StyleSheet.create({
     padding: 24,
     gap: 10,
   },
-  errorTitle: {
-    fontSize: 20,
-    fontWeight: '600',
-    color: theme.colors.ink900,
-  },
-  errorSub: {
-    fontSize: 14,
-    color: theme.colors.ink600,
-    textAlign: 'center',
-  },
   errorBtn: {
-    marginTop: 8,
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.purple500,
-  },
-  errorBtnText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '600',
+    marginTop: theme.space.sm,
   },
 });

@@ -1,7 +1,26 @@
-export type TerrainPref = 'expedition' | 'city' | 'both';
-export type PulseVisibility = 'public_buffered' | 'friends_only' | 'private';
+import type { components } from '@/types/api.generated';
+
+export type ApiSchemas = components['schemas'];
+export type ApiEnvelopeDto<T = unknown> = Omit<ApiSchemas['ApiEnvelope'], 'data'> & {
+  data?: T | null;
+};
+
+export type TerrainPref = ApiSchemas['OnboardingRequest']['terrain_pref'];
+export type PulseVisibility = ApiSchemas['OnboardingRequest']['pulse_visibility'];
+export type PartyMode = ApiSchemas['CreatePartyRequest']['mode'];
 export type QuestTrack = 'expedition' | 'city_micro' | 'seasonal' | 'anywhere';
 export type TabKey = 'pulse' | 'quests' | 'parties' | 'board';
+
+export type OnboardingRequestDto = ApiSchemas['OnboardingRequest'];
+export type CreatePartyRequestDto = ApiSchemas['CreatePartyRequest'];
+export type CheckInIntentRequestDto = ApiSchemas['CheckInIntentRequest'];
+export type CompleteCheckInRequestDto = ApiSchemas['CompleteCheckInRequest'];
+export type SignupRequestDto = ApiSchemas['SignupRequest'];
+export type LoginRequestDto = ApiSchemas['LoginRequest'];
+export type EmailOtpSendRequestDto = ApiSchemas['EmailOtpSendRequest'];
+export type EmailOtpVerifyRequestDto = ApiSchemas['EmailOtpVerifyRequest'];
+export type OAuthLoginRequestDto = ApiSchemas['OAuthLoginRequest'];
+export type RefreshTokenRequestDto = ApiSchemas['RefreshTokenRequest'];
 
 export interface BadgeModel {
   id: string;

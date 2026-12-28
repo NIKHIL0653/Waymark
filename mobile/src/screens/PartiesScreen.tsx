@@ -8,6 +8,7 @@ import { apiRequest } from '@/services/api';
 import { Avatar } from '@/components/ui/Avatar';
 import { StaggerItem } from '@/components/ui/MotionPrimitives';
 import { Button, InputField, ProgressBar, SegmentedControl } from '@/components/ui/Primitives';
+import { ErrorBanner } from '@/components/ui/StateViews';
 import { theme } from '@/theme/tokens';
 
 interface LeagueEntry {
@@ -274,10 +275,7 @@ export function PartiesScreen(): React.ReactElement {
                 </View>
               </View>
               {leagueError ? (
-                <View style={styles.errorBox}>
-                  <Text style={styles.errorText}>{leagueError}</Text>
-                  <Button label="Retry" variant="outlineAccent" onPress={loadLeagues} />
-                </View>
+                <ErrorBanner message={leagueError} onRetry={loadLeagues} />
               ) : null}
               {ranked.map((entry, idx) => (
                 <View key={entry.handle} style={[styles.leagueRow, entry.is_me && styles.leagueMe]}>
@@ -308,11 +306,7 @@ export function PartiesScreen(): React.ReactElement {
                 />
               </View>
               {relicsError ? (
-                <View style={styles.card}>
-                  <Text style={styles.cardTitle}>Could not load relics</Text>
-                  <Text style={styles.partyMeta}>{relicsError}</Text>
-                  <Button label="Retry" variant="outlineAccent" onPress={loadRelics} />
-                </View>
+                <ErrorBanner message={relicsError} onRetry={loadRelics} />
               ) : null}
               {!relicsError && relics.length === 0 ? (
                 <View style={styles.card}>
@@ -493,17 +487,5 @@ const styles = StyleSheet.create({
     color: theme.colors.ink600,
     fontSize: 13.5,
     lineHeight: 20,
-  },
-  errorBox: {
-    gap: 8,
-    padding: 12,
-    borderRadius: theme.radius.md,
-    borderWidth: 1,
-    borderColor: theme.colors.danger,
-  },
-  errorText: {
-    fontFamily: theme.font.sans,
-    color: theme.colors.danger,
-    fontSize: 13,
   },
 });

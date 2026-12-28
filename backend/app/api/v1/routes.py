@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, cast
+from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
@@ -36,7 +36,6 @@ from app.domain.phase2_services import (
     NominationService,
     RelicService,
 )
-from app.domain.social_services import SocialService
 from app.domain.privacy import PrivacySanitizer
 from app.domain.services import (
     AuthService,
@@ -46,6 +45,7 @@ from app.domain.services import (
     PulseService,
     QuestService,
 )
+from app.domain.social_services import SocialService
 
 router = APIRouter(prefix="/v1", tags=["v1"])
 
@@ -293,7 +293,7 @@ def delete_my_account(request: Request, user_id: str = Depends(require_user_id))
 @router.get("/quests", response_model=ApiEnvelope)
 def list_quests(
     request: Request,
-    track: QuestTrack | None = Query(default=None),
+    track: Annotated[QuestTrack | None, Query()] = None,
     lat: float | None = Query(default=None, ge=-90.0, le=90.0),
     lng: float | None = Query(default=None, ge=-180.0, le=180.0),
     radius_km: float | None = Query(default=50.0, ge=1.0, le=20000.0),
@@ -345,6 +345,7 @@ async def complete_check_in(
         is_mock_location=body.is_mock_location,
         simulate_at_spot=body.simulate_at_spot,
         snap_base64=body.snap_base64,
+        # TODO(M4): Replace snap_base64_list with direct presigned upload object keys.
         snap_base64_list=body.snap_base64_list,
         route_points=body.route_points,
         caption=body.caption,

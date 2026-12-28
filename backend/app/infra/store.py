@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime
 
 from app.domain.models import (
     ActivityItem,
@@ -22,7 +22,6 @@ from app.domain.models import (
     PulsePost,
     Quest,
     RefreshTokenRecord,
-    RelicStamp,
     ReportRecord,
     Spot,
     SpotNomination,
@@ -33,7 +32,7 @@ from app.domain.models import (
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _build_seed_badges() -> dict[str, Badge]:

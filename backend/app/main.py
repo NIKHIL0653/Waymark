@@ -6,8 +6,9 @@ import asyncio
 import os
 import time
 import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Awaitable, Callable
+from typing import Any
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -25,7 +26,6 @@ from app.domain.phase2_services import (
     NominationService,
     RelicService,
 )
-from app.domain.social_services import SocialService
 from app.domain.services import (
     AuthService,
     CheckInService,
@@ -34,6 +34,8 @@ from app.domain.services import (
     PulseService,
     QuestService,
 )
+from app.domain.social_services import SocialService
+from app.infra.persistence import dump_store_snapshot, load_store_snapshot
 from app.infra.rate_limit import InMemorySlidingWindowRateLimiter
 from app.infra.store import InMemoryStore
 
@@ -198,48 +200,64 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 },
             )
 
+        should_persist = request.method in {"POST", "DELETE", "PUT", "PATCH"} and (
+            db_store is not None or sqlite_store is not None
+        )
+        prev_snapshot: dict[str, Any] | None = None
+        prev_nonces: dict[str, Any] | None = None
+        prev_audit_logs: list[Any] | None = None
+        if should_persist:
+            prev_snapshot = dump_store_snapshot(store)
+            with store.lock:
+                prev_nonces = dict(store.nonces)
+                prev_audit_logs = list(store.audit_logs)
+
         response = await call_next(request)
-        if (
-            request.method in {"POST", "DELETE", "PUT", "PATCH"}
-            and response.status_code < 400
-        ):
-            if db_store is not None or sqlite_store is not None:
-                try:
-                    async with persist_lock:
-                        if db_store is not None:
-                            await asyncio.to_thread(db_store.save_from, store)
-                        elif sqlite_store is not None:
-                            await asyncio.to_thread(sqlite_store.save_from, store)
-                except Exception as exc:
-                    latency_ms = round((time.perf_counter() - start) * 1000, 2)
-                    logger.error(
-                        "persistence_save_failed",
-                        request_id=req_id,
-                        method=request.method,
-                        path=request.url.path,
-                        status_code=503,
-                        latency_ms=latency_ms,
-                        error_code="db_save_failed",
-                        detail=str(exc),
-                    )
-                    return JSONResponse(
-                        status_code=503,
-                        content={
-                            "ok": False,
-                            "data": None,
-                            "error": {
-                                "code": "db_save_failed",
-                                "message": "Could not persist changes. Please retry.",
-                            },
-                            "request_id": req_id,
+        if should_persist and response.status_code < 400:
+            try:
+                async with persist_lock:
+                    if db_store is not None:
+                        await asyncio.to_thread(db_store.save_from, store)
+                    elif sqlite_store is not None:
+                        await asyncio.to_thread(sqlite_store.save_from, store)
+            except Exception as exc:  # noqa: BLE001 - roll back in-memory store on any persistence failure
+                async with persist_lock:
+                    if prev_snapshot is not None:
+                        load_store_snapshot(store, prev_snapshot)
+                    with store.lock:
+                        if prev_nonces is not None:
+                            store.nonces = prev_nonces
+                        if prev_audit_logs is not None:
+                            store.audit_logs = prev_audit_logs
+                latency_ms = round((time.perf_counter() - start) * 1000, 2)
+                logger.error(
+                    "persistence_save_failed",
+                    request_id=req_id,
+                    method=request.method,
+                    path=request.url.path,
+                    status_code=503,
+                    latency_ms=latency_ms,
+                    error_code="db_save_failed",
+                    detail=str(exc),
+                )
+                return JSONResponse(
+                    status_code=503,
+                    content={
+                        "ok": False,
+                        "data": None,
+                        "error": {
+                            "code": "db_save_failed",
+                            "message": "Could not persist changes. Please retry.",
                         },
-                        headers={
-                            "X-Request-ID": req_id,
-                            "X-Content-Type-Options": "nosniff",
-                            "X-Frame-Options": "DENY",
-                            "Referrer-Policy": "no-referrer",
-                        },
-                    )
+                        "request_id": req_id,
+                    },
+                    headers={
+                        "X-Request-ID": req_id,
+                        "X-Content-Type-Options": "nosniff",
+                        "X-Frame-Options": "DENY",
+                        "Referrer-Policy": "no-referrer",
+                    },
+                )
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
         response.headers["X-Request-ID"] = req_id
         response.headers["X-Content-Type-Options"] = "nosniff"

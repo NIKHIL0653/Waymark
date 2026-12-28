@@ -73,7 +73,7 @@ class Settings(BaseSettings):
         return [c.strip() for c in self.apple_oauth_client_ids.split(",") if c.strip()]
 
     @model_validator(mode="after")
-    def reject_dev_secrets_in_production(self) -> "Settings":
+    def reject_dev_secrets_in_production(self) -> Settings:
         # Strip stray CR/LF introduced when piping secrets from Windows shells.
         self.app_secret_key = self.app_secret_key.strip()
         self.log_hash_secret = self.log_hash_secret.strip()

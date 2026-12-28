@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -95,7 +95,7 @@ def test_cross_user_feed_and_24h_story_expiry() -> None:
     assert stories_b.status_code == 200
     assert len(stories_b.json()["data"]) == 1
 
-    old_time = datetime.now(timezone.utc) - timedelta(hours=25)
+    old_time = datetime.now(UTC) - timedelta(hours=25)
     store.pulse_posts[0] = store.pulse_posts[0].model_copy(update={"created_at": old_time})
 
     expired_stories = client.get("/v1/pulse/stories", headers={"Authorization": f"Bearer {token_b}"})

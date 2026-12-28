@@ -30,12 +30,11 @@ class PostgresStore:
 
     def ping(self) -> bool:
         try:
-            with self._pool.connection() as conn:
-                with conn.cursor() as cur:
-                    cur.execute("SELECT 1")
-                    row = cur.fetchone()
-                    return bool(row and row[0] == 1)
-        except Exception:
+            with self._pool.connection() as conn, conn.cursor() as cur:
+                cur.execute("SELECT 1")
+                row = cur.fetchone()
+                return bool(row and row[0] == 1)
+        except Exception:  # noqa: BLE001 - health probe reports False when DB is unreachable
             return False
 
     def apply_schema(self, sql_path: Path) -> None:
@@ -63,10 +62,9 @@ class PostgresStore:
     def load_into(self, store: InMemoryStore) -> None:
         """Hydrate an InMemoryStore instance from Postgres app.kv_snapshot."""
         self.ensure_kv_table()
-        with self._pool.connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT collection, payload FROM app.kv_snapshot")
-                rows = dict(cur.fetchall())
+        with self._pool.connection() as conn, conn.cursor() as cur:
+            cur.execute("SELECT collection, payload FROM app.kv_snapshot")
+            rows = dict(cur.fetchall())
         load_store_snapshot(store, rows)
 
     def save_from(self, store: InMemoryStore) -> None:
@@ -148,22 +146,21 @@ class PostgresStore:
             conn.commit()
 
     def get_account_by_email(self, email: str) -> dict[str, Any] | None:
-        with self._pool.connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
+        with self._pool.connection() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
                     SELECT user_id, email, password_hash, created_at
                     FROM app.auth_accounts
                     WHERE email = %s
                     """,
-                    (email.strip().lower(),),
-                )
-                row = cur.fetchone()
-                if row is None:
-                    return None
-                return {
-                    "user_id": str(row[0]),
-                    "email": str(row[1]),
-                    "password_hash": str(row[2]),
-                    "created_at": row[3],
-                }
+                (email.strip().lower(),),
+            )
+            row = cur.fetchone()
+            if row is None:
+                return None
+            return {
+                "user_id": str(row[0]),
+                "email": str(row[1]),
+                "password_hash": str(row[2]),
+                "created_at": row[3],
+            }

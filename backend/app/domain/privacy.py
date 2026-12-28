@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app.domain.constants import EARTH_RADIUS_METERS
@@ -44,7 +44,8 @@ def trim_route_privacy_buffer(
     route_points: list[list[float]],
     buffer_meters: float = ROUTE_PRIVACY_BUFFER_METERS,
 ) -> list[list[float]]:
-    """Trim start and end of a public GPS trail by at least buffer_meters so origins/destinations stay private."""
+    """Trim start and end of a public GPS trail so every kept point is at least
+    buffer_meters radially (haversine distance) from both pts[0] and pts[-1]."""
     if len(route_points) < 3:
         return []
 
@@ -55,28 +56,37 @@ def trim_route_privacy_buffer(
     if len(pts) < 3:
         return []
 
-    cum: list[float] = [0.0]
-    for i in range(1, len(pts)):
-        cum.append(cum[-1] + haversine_meters(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]))
-    total = cum[-1]
-    if total <= buffer_meters * 2:
-        return []
+    origin = pts[0]
+    dest = pts[-1]
 
-    start_idx = next((i for i, d in enumerate(cum) if d >= buffer_meters), len(pts))
-    end_idx = next(
-        (i for i in range(len(pts) - 1, -1, -1) if total - cum[i] >= buffer_meters),
-        -1,
-    )
+    def _is_safe(pt: list[float]) -> bool:
+        return (
+            haversine_meters(pt[0], pt[1], origin[0], origin[1]) >= buffer_meters
+            and haversine_meters(pt[0], pt[1], dest[0], dest[1]) >= buffer_meters
+        )
+
+    start_idx = 0
+    while start_idx < len(pts) and not _is_safe(pts[start_idx]):
+        start_idx += 1
+
+    end_idx = len(pts) - 1
+    while end_idx >= start_idx and not _is_safe(pts[end_idx]):
+        end_idx -= 1
+
     if start_idx > end_idx or end_idx - start_idx + 1 < 2:
         return []
-    return [[round(p[0], 5), round(p[1], 5)] for p in pts[start_idx : end_idx + 1]]
+
+    kept = pts[start_idx : end_idx + 1]
+    if not all(_is_safe(pt) for pt in kept):
+        return []
+    return [[round(p[0], 5), round(p[1], 5)] for p in kept]
 
 
 def bucket_relative_time(ts: datetime, *, now: datetime | None = None) -> str:
     """Convert an exact UTC timestamp into a privacy-safe coarse relative bucket."""
-    reference = now or datetime.now(timezone.utc)
+    reference = now or datetime.now(UTC)
     if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=timezone.utc)
+        ts = ts.replace(tzinfo=UTC)
     seconds = max(0, int((reference - ts).total_seconds()))
     if seconds < 3600:
         return "Recently"

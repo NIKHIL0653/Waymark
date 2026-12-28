@@ -17,6 +17,9 @@ import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { BadgeGrid, BadgeProps, resolveBadgeEmblem, resolveBadgeTier } from '@/components/Badge';
 import { Avatar } from '@/components/ui/Avatar';
+import { AppButton } from '@/components/ui/AppButton';
+import { AppText } from '@/components/ui/AppText';
+import { ErrorBanner } from '@/components/ui/StateViews';
 import { LiveMapView } from '@/components/ui/LiveMapView';
 import { ProgressBar } from '@/components/ui/Primitives';
 import { ShareCardModal } from '@/components/ui/ShareCardModal';
@@ -220,12 +223,7 @@ export function BoardScreen(): React.ReactElement {
           </View>
 
           {followingError ? (
-            <View style={styles.inlineErrorRow}>
-              <Text style={styles.inlineErrorText}>{followingError}</Text>
-              <Pressable onPress={loadFollowing} hitSlop={6}>
-                <Text style={styles.retryLinkText}>Retry</Text>
-              </Pressable>
-            </View>
+            <ErrorBanner message={followingError} onRetry={loadFollowing} />
           ) : (
             <Text style={styles.followSummary}>
               {followingCount} following
@@ -491,19 +489,25 @@ export function BoardScreen(): React.ReactElement {
       >
         <View style={styles.confirmBackdrop}>
           <View style={styles.confirmCard}>
-            <Text style={styles.confirmTitle}>Delete account?</Text>
-            <Text style={styles.confirmBody}>
+            <AppText variant="h2" color="primary">
+              Delete account?
+            </AppText>
+            <AppText variant="body" color="secondary">
               This permanently removes your profile, badges, snaps, and check-ins. This action cannot be undone.
-            </Text>
+            </AppText>
             <View style={styles.confirmActions}>
-              <Pressable
-                onPress={() => setConfirmDeleteOpen(false)}
+              <AppButton
+                label="Cancel"
+                variant="secondary"
+                size="sm"
                 disabled={deleting}
-                style={styles.confirmCancelBtn}
-              >
-                <Text style={styles.confirmCancelText}>Cancel</Text>
-              </Pressable>
-              <Pressable
+                onPress={() => setConfirmDeleteOpen(false)}
+              />
+              <AppButton
+                label="Delete account"
+                variant="danger"
+                size="sm"
+                loading={deleting}
                 onPress={() => {
                   setDeleting(true);
                   void deleteAccount()
@@ -517,13 +521,8 @@ export function BoardScreen(): React.ReactElement {
                     })
                     .finally(() => setDeleting(false));
                 }}
-                disabled={deleting}
                 style={styles.confirmDangerBtn}
-              >
-                <Text style={styles.confirmDangerText}>
-                  {deleting ? 'Deleting...' : 'Delete account'}
-                </Text>
-              </Pressable>
+              />
             </View>
           </View>
         </View>
@@ -860,21 +859,6 @@ const styles = StyleSheet.create({
     color: theme.colors.danger,
     fontSize: 15.5,
   },
-  inlineErrorRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  inlineErrorText: {
-    fontFamily: theme.font.sans,
-    color: theme.colors.danger,
-    fontSize: 12.5,
-  },
-  retryLinkText: {
-    fontFamily: theme.font.sansSemibold,
-    color: theme.colors.purple500,
-    fontSize: 12.5,
-  },
   confirmBackdrop: {
     flex: 1,
     backgroundColor: theme.colors.surfaceOverlay,
@@ -892,44 +876,13 @@ const styles = StyleSheet.create({
     padding: theme.space.xl,
     gap: theme.space.md,
   },
-  confirmTitle: {
-    fontFamily: theme.font.sansSemibold,
-    color: theme.colors.ink900,
-    fontSize: 18,
-  },
-  confirmBody: {
-    fontFamily: theme.font.sans,
-    color: theme.colors.ink600,
-    fontSize: 14,
-    lineHeight: 20,
-  },
   confirmActions: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
-    gap: 10,
-    marginTop: 6,
-  },
-  confirmCancelBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 9999,
-    borderWidth: 1,
-    borderColor: theme.colors.ink200,
-  },
-  confirmCancelText: {
-    fontFamily: theme.font.sansMedium,
-    color: theme.colors.ink900,
-    fontSize: 13.5,
+    gap: theme.space.sm,
+    marginTop: theme.space.xs,
   },
   confirmDangerBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 9999,
-    backgroundColor: theme.colors.danger,
-  },
-  confirmDangerText: {
-    fontFamily: theme.font.sansSemibold,
-    color: theme.colors.textOnAccent,
-    fontSize: 13.5,
+    borderRadius: theme.radius.pill,
   },
 });

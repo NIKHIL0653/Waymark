@@ -19,13 +19,14 @@ import {
 import { useToast } from '@/components/ui/ToastProvider';
 import {
   ActivityItemModel,
+  CheckInIntentRequestDto,
   GallerySnapModel,
+  OnboardingRequestDto,
+  PartyMode,
   PartyQuestModel,
   ProfilePublic,
   PulsePostModel,
-  PulseVisibility,
   QuestModel,
-  TerrainPref,
   UserBadgeModel,
 } from '@/types/domain';
 
@@ -101,19 +102,7 @@ interface AppContextValue extends PersistedState {
     purpose?: 'verify_email' | 'login',
   ) => Promise<void>;
   continueWithDemo: (displayName: string) => Promise<void>;
-  completeOnboarding: (payload: {
-    handle: string;
-    display_name: string;
-    avatar_preset_id: string;
-    macro_region: string;
-    home_lat?: number;
-    home_lng?: number;
-    birth_year?: number;
-    activity_interests?: string[];
-    terrain_pref: TerrainPref;
-    bio: string;
-    pulse_visibility: PulseVisibility;
-  }) => Promise<void>;
+  completeOnboarding: (payload: OnboardingRequestDto) => Promise<void>;
   checkInSpot: (payload: {
     questId: string;
     spotId: string;
@@ -126,7 +115,7 @@ interface AppContextValue extends PersistedState {
   toggleKudos: (postId: string) => Promise<void>;
   toggleBookmark: (questId: string) => Promise<void>;
   refreshFeed: () => Promise<void>;
-  createParty: (title: string, questId: string, mode: 'async_relay' | 'together') => Promise<void>;
+  createParty: (title: string, questId: string, mode: PartyMode) => Promise<void>;
   exportMyData: () => string;
   signOut: () => Promise<void>;
   deleteAccount: () => Promise<void>;
@@ -590,19 +579,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   );
 
   const completeOnboarding = useCallback(
-    async (payload: {
-      handle: string;
-      display_name: string;
-      avatar_preset_id: string;
-      macro_region: string;
-      home_lat?: number;
-      home_lng?: number;
-      birth_year?: number;
-      activity_interests?: string[];
-      terrain_pref: TerrainPref;
-      bio: string;
-      pulse_visibility: PulseVisibility;
-    }) => {
+    async (payload: OnboardingRequestDto) => {
       if (state.token && !state.demoMode) {
         try {
           await apiRequest('/v1/profiles/onboarding', {
@@ -666,10 +643,14 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
       if (state.token && !state.demoMode) {
         try {
+          const intentBody: CheckInIntentRequestDto = {
+            quest_id: payload.questId,
+            spot_id: payload.spotId,
+          };
           const intent = await apiRequest<{ nonce: string }>('/v1/check-ins/intent', {
             method: 'POST',
             token: state.token,
-            body: { quest_id: payload.questId, spot_id: payload.spotId },
+            body: intentBody,
           });
           const res = await apiRequest<CompleteCheckInResponse>(
             '/v1/check-ins/complete',
