@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { RouteSketch } from '@/components/ui/MagicUI';
 import { theme } from '@/theme/tokens';
@@ -20,7 +20,8 @@ export interface MapCheckpoint {
 
 /**
  * Real interactive OpenStreetMap view via Leaflet (no API key required, $0 cost).
- * Centers on the USER's real live GPS position and renders quest checkpoint geofence rings.
+ * Mounts the iframe once and pushes live GPS/trail/checkpoint updates via postMessage
+ * so tiles never reload, flash blank, or shake during active recording.
  */
 export function LiveMapView({
   points,
@@ -43,22 +44,46 @@ export function LiveMapView({
   height?: number | '100%';
   seed?: string;
 }): React.ReactElement {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const readyRef = useRef(false);
+
   const safePoints = useMemo(() => {
     return points.filter(
       (p) => Number.isFinite(p.lat) && Number.isFinite(p.lng) && !(p.lat === 0 && p.lng === 0),
     );
   }, [points]);
 
-  const mapCenter =
+  const initialCenter = useRef<MapPoint>(
     userLocation ??
-    safePoints[safePoints.length - 1] ??
-    (checkpoints[0] ? { lat: checkpoints[0].lat, lng: checkpoints[0].lng } : center);
+      safePoints[safePoints.length - 1] ??
+      (checkpoints[0] ? { lat: checkpoints[0].lat, lng: checkpoints[0].lng } : center),
+  );
 
+  const latestPayloadRef = useRef({
+    points: safePoints.map((p) => [p.lat, p.lng]),
+    userLocation: userLocation ? [userLocation.lat, userLocation.lng] : null,
+    checkpoints,
+    strokeColor,
+    showFinishPin,
+    interactive,
+  });
+
+  latestPayloadRef.current = {
+    points: safePoints.map((p) => [p.lat, p.lng]),
+    userLocation: userLocation ? [userLocation.lat, userLocation.lng] : null,
+    checkpoints,
+    strokeColor,
+    showFinishPin,
+    interactive,
+  };
+
+  // Build iframe HTML once on mount (never depends on live GPS updates).
   const srcDoc = useMemo(() => {
-    const ptsJson = JSON.stringify(safePoints.map((p) => [p.lat, p.lng]));
-    const centerJson = JSON.stringify([mapCenter.lat, mapCenter.lng]);
-    const userJson = JSON.stringify(userLocation ? [userLocation.lat, userLocation.lng] : null);
-    const cpJson = JSON.stringify(checkpoints);
+    const startCenter = JSON.stringify([initialCenter.current.lat, initialCenter.current.lng]);
+    const isInteractive = interactive ? 'true' : 'false';
+    const topPad = interactive ? 100 : 28;
+    const botPad = interactive ? 270 : 28;
+    const panOffset = interactive ? 120 : 0;
 
     return `<!DOCTYPE html>
 <html>
@@ -87,117 +112,165 @@ export function LiveMapView({
 <div id="map"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-  const pts = ${ptsJson};
-  const center = ${centerJson};
-  const userLoc = ${userJson};
-  const checkpoints = ${cpJson};
-
   const map = L.map('map', {
-    center: center,
+    center: ${startCenter},
     zoom: 17,
     zoomControl: false,
-    dragging: ${interactive ? 'true' : 'false'},
-    scrollWheelZoom: ${interactive ? 'true' : 'false'},
-    doubleClickZoom: ${interactive ? 'true' : 'false'},
-    touchZoom: ${interactive ? 'true' : 'false'},
+    dragging: ${isInteractive},
+    scrollWheelZoom: ${isInteractive},
+    doubleClickZoom: ${isInteractive},
+    touchZoom: ${isInteractive},
     attributionControl: true
   });
 
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
+    crossOrigin: true,
     attribution: '&copy; OpenStreetMap'
   }).addTo(map);
 
-  const boundsPts = [];
+  const checkpointLayer = L.layerGroup().addTo(map);
+  const routeLayer = L.layerGroup().addTo(map);
+  let userHalo = null;
+  let userDot = null;
+  let hasFitted = false;
+  let lastCheckpointKey = '';
 
-  // Render quest checkpoint geofence circles + labelled pins
-  checkpoints.forEach((cp) => {
-    const pos = [cp.lat, cp.lng];
-    boundsPts.push(pos);
-    const ringColor = cp.cleared ? '#16A34A' : (cp.active ? '#5B4BD5' : '#8A8696');
-    L.circle(pos, {
-      radius: cp.radiusMeters || 100,
-      color: ringColor,
-      weight: cp.active ? 2 : 1.5,
-      dashArray: cp.cleared ? undefined : '5,5',
-      fillColor: ringColor,
-      fillOpacity: cp.active ? 0.14 : 0.06
-    }).addTo(map);
+  function render(data) {
+    if (!data) return;
+    const pts = Array.isArray(data.points) ? data.points : [];
+    const userLoc = Array.isArray(data.userLocation) ? data.userLocation : null;
+    const cps = Array.isArray(data.checkpoints) ? data.checkpoints : [];
+    const stroke = data.strokeColor || '#5B4BD5';
+    const boundsPts = [];
 
-    L.circleMarker(pos, {
-      radius: cp.active ? 7 : 5,
-      color: '#FFFFFF',
-      weight: 2,
-      fillColor: ringColor,
-      fillOpacity: 1
-    }).addTo(map).bindTooltip(cp.name, {
-      permanent: Boolean(cp.active),
-      direction: 'top',
-      offset: [0, -10],
-      className: 'cp-label'
-    });
+    const cpKey = cps.map((c) => c.id + ':' + (c.cleared ? 1 : 0) + ':' + (c.active ? 1 : 0)).join('|');
+    if (cpKey !== lastCheckpointKey) {
+      checkpointLayer.clearLayers();
+      cps.forEach((cp) => {
+        const pos = [cp.lat, cp.lng];
+        const ringColor = cp.cleared ? '#16A34A' : (cp.active ? '#5B4BD5' : '#8A8696');
+        L.circle(pos, {
+          radius: cp.radiusMeters || 100,
+          color: ringColor,
+          weight: cp.active ? 2 : 1.5,
+          dashArray: cp.cleared ? undefined : '5,5',
+          fillColor: ringColor,
+          fillOpacity: cp.active ? 0.14 : 0.06
+        }).addTo(checkpointLayer);
+
+        L.circleMarker(pos, {
+          radius: cp.active ? 7 : 5,
+          color: '#FFFFFF',
+          weight: 2,
+          fillColor: ringColor,
+          fillOpacity: 1
+        }).addTo(checkpointLayer).bindTooltip(cp.name, {
+          permanent: Boolean(cp.active),
+          direction: 'top',
+          offset: [0, -10],
+          className: 'cp-label'
+        });
+      });
+      lastCheckpointKey = cpKey;
+    }
+    cps.forEach((cp) => boundsPts.push([cp.lat, cp.lng]));
+
+    routeLayer.clearLayers();
+    if (pts.length >= 2) {
+      L.polyline(pts, {
+        color: stroke,
+        weight: 5,
+        opacity: 0.95,
+        lineCap: 'round',
+        lineJoin: 'round'
+      }).addTo(routeLayer);
+      L.circleMarker(pts[0], {
+        radius: 7,
+        color: '#14121A',
+        weight: 2.5,
+        fillColor: '#4ADE80',
+        fillOpacity: 1
+      }).addTo(routeLayer);
+      if (data.showFinishPin) {
+        const finishIcon = L.divIcon({
+          className: 'finish-pin',
+          html: '<div style="width:18px;height:18px;border-radius:9px;background:#14121A;border:2.5px solid #FFFFFF;box-shadow:0 2px 6px rgba(0,0,0,0.3);display:flex;align-items:center;justify-content:center;color:#FFFFFF;font-size:10px;font-weight:700;">✓</div>',
+          iconSize: [18, 18],
+          iconAnchor: [9, 9]
+        });
+        L.marker(pts[pts.length - 1], { icon: finishIcon }).addTo(routeLayer);
+      }
+      pts.forEach((p) => boundsPts.push(p));
+    }
+
+    if (userLoc) {
+      boundsPts.push(userLoc);
+      if (!userHalo) {
+        userHalo = L.circleMarker(userLoc, {
+          radius: 14, color: '#2563EB', weight: 0, fillColor: '#2563EB', fillOpacity: 0.22
+        }).addTo(map);
+        userDot = L.circleMarker(userLoc, {
+          radius: 7, color: '#FFFFFF', weight: 3, fillColor: '#2563EB', fillOpacity: 1
+        }).addTo(map);
+      } else {
+        userHalo.setLatLng(userLoc);
+        userDot.setLatLng(userLoc);
+      }
+    }
+
+    if (!hasFitted && boundsPts.length >= 2) {
+      map.fitBounds(L.latLngBounds(boundsPts), {
+        paddingTopLeft: [36, ${topPad}],
+        paddingBottomRight: [36, ${botPad}],
+        maxZoom: 17,
+        animate: false
+      });
+      hasFitted = true;
+    } else if (!hasFitted && boundsPts.length === 1) {
+      map.setView(boundsPts[0], 17, { animate: false });
+      map.panBy([0, ${panOffset}], { animate: false });
+      hasFitted = true;
+    }
+  }
+
+  window.addEventListener('message', (event) => {
+    const msg = event.data;
+    if (msg && msg.type === 'waymark:update') {
+      render(msg.payload);
+    }
   });
 
-  // Render recorded route polyline
-  if (pts.length >= 2) {
-    L.polyline(pts, {
-      color: '${strokeColor}',
-      weight: 5,
-      opacity: 0.95,
-      lineCap: 'round',
-      lineJoin: 'round'
-    }).addTo(map);
-    L.circleMarker(pts[0], {
-      radius: 7,
-      color: '#14121A',
-      weight: 2.5,
-      fillColor: '#4ADE80',
-      fillOpacity: 1
-    }).addTo(map);
-    if (${showFinishPin ? 'true' : 'false'}) {
-      const finishIcon = L.divIcon({
-        className: 'finish-pin',
-        html: '<div style="width:18px;height:18px;border-radius:9px;background:#14121A;border:2.5px solid #FFFFFF;box-shadow:0 2px 6px rgba(0,0,0,0.3);display:flex;align-items:center;justify-content:center;color:#FFFFFF;font-size:10px;font-weight:700;">✓</div>',
-        iconSize: [18, 18],
-        iconAnchor: [9, 9]
-      });
-      L.marker(pts[pts.length - 1], { icon: finishIcon }).addTo(map);
-    }
-    pts.forEach((p) => boundsPts.push(p));
-  }
-
-  // Render live USER position dot (distinct blue-purple GPS beacon)
-  if (userLoc) {
-    boundsPts.push(userLoc);
-    L.circleMarker(userLoc, {
-      radius: 14,
-      color: '#2563EB',
-      weight: 0,
-      fillColor: '#2563EB',
-      fillOpacity: 0.22
-    }).addTo(map);
-    L.circleMarker(userLoc, {
-      radius: 7,
-      color: '#FFFFFF',
-      weight: 3,
-      fillColor: '#2563EB',
-      fillOpacity: 1
-    }).addTo(map);
-  }
-
-  if (boundsPts.length >= 2) {
-    map.fitBounds(L.latLngBounds(boundsPts), {
-      paddingTopLeft: [36, ${interactive ? 100 : 28}],
-      paddingBottomRight: [36, ${interactive ? 270 : 28}],
-      maxZoom: 17
-    });
-  } else {
-    map.panBy([0, ${interactive ? 120 : 0}], { animate: false });
+  if (window.parent) {
+    window.parent.postMessage({ type: 'waymark:ready' }, '*');
   }
 </script>
 </body>
 </html>`;
-  }, [checkpoints, interactive, mapCenter.lat, mapCenter.lng, safePoints, showFinishPin, strokeColor, userLocation]);
+  }, [interactive]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'waymark:ready') {
+        readyRef.current = true;
+        iframeRef.current?.contentWindow?.postMessage(
+          { type: 'waymark:update', payload: latestPayloadRef.current },
+          '*',
+        );
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !readyRef.current) return;
+    iframeRef.current?.contentWindow?.postMessage(
+      { type: 'waymark:update', payload: latestPayloadRef.current },
+      '*',
+    );
+  }, [checkpoints, interactive, safePoints, showFinishPin, strokeColor, userLocation]);
 
   if (Platform.OS !== 'web') {
     return (
@@ -210,8 +283,16 @@ export function LiveMapView({
   return (
     <View style={[styles.wrap, height === '100%' ? StyleSheet.absoluteFill : { height }]}>
       {React.createElement('iframe', {
+        ref: iframeRef,
         title: 'Waymark Live Map',
         srcDoc,
+        onLoad: () => {
+          readyRef.current = true;
+          iframeRef.current?.contentWindow?.postMessage(
+            { type: 'waymark:update', payload: latestPayloadRef.current },
+            '*',
+          );
+        },
         style: {
           width: '100%',
           height: '100%',
@@ -219,7 +300,6 @@ export function LiveMapView({
           display: 'block',
           pointerEvents: interactive ? 'auto' : 'none',
         },
-        loading: 'lazy',
         sandbox: 'allow-scripts allow-same-origin',
       })}
     </View>

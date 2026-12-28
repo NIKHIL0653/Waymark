@@ -977,13 +977,15 @@ class CheckInService:
                 raise ConflictError("You have already checked in at this spot.", code="spot_already_cleared")
 
             if not simulate_at_spot:
-                max_accuracy = 35.0 if spot.radius_meters <= 30 else 80.0
+                max_accuracy = 40.0 if spot.radius_meters <= 30 else 80.0
                 if accuracy_meters > max_accuracy:
                     raise GeofenceMissedError(
                         f"GPS signal too weak (±{int(accuracy_meters)} m). Step outdoors near {spot.name} and try again."
                     )
                 distance = _haversine_meters(lat, lng, spot.lat, spot.lng)
-                if distance > spot.radius_meters:
+                # Account for real-world urban GPS drift (capped at +25 m so spoofing stays blocked).
+                effective_radius = spot.radius_meters + min(max(0.0, accuracy_meters), 25.0)
+                if distance > effective_radius:
                     raise GeofenceMissedError(
                         f"You are {int(distance)} m from {spot.name}. Move within {spot.radius_meters} m to verify."
                     )

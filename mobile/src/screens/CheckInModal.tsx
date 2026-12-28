@@ -310,7 +310,6 @@ export function CheckInModal({
       onAddRoutePoint(pt);
       setLastCoords({ lat, lng, accuracyMeters: accuracy, isMockLocation: isMock });
       setGpsStatus('locked');
-      setLocationVerified(true);
     };
 
     if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.geolocation) {
@@ -403,7 +402,8 @@ export function CheckInModal({
 
   const isInRange =
     distanceToSpotMeters !== null && activeSpot
-      ? distanceToSpotMeters <= activeSpot.radius_meters
+      ? distanceToSpotMeters <=
+        activeSpot.radius_meters + Math.min(Math.max(0, lastCoords?.accuracyMeters ?? 0), 25)
       : false;
 
   const distanceKm = useMemo(() => {
@@ -511,10 +511,10 @@ export function CheckInModal({
 
     try {
       if (Platform.OS === 'web') {
-        // On web, keep lastCoords undefined so __DEV__ backend verification succeeds cleanly.
-        setGpsStatus('locked');
-        setLocationVerified(true);
-        setLastCoords(null);
+        // Keep any real live GPS fix already acquired; watchPosition continues updating it.
+        if (lastCoords) {
+          setGpsStatus('locked');
+        }
         return;
       }
       const { status } = await Location.requestForegroundPermissionsAsync();
@@ -900,10 +900,18 @@ export function CheckInModal({
                 <Text style={styles.eyebrow}>{activeQuest?.title ?? 'QUEST'}</Text>
                 <Text style={styles.sheetTitle}>{activeSpot?.name ?? 'Checkpoint'}</Text>
                 <View style={styles.verifyRow}>
-                  <Check size={14} color={theme.colors.purple500} strokeWidth={2.4} />
+                  <Check
+                    size={14}
+                    color={isInRange || locationVerified ? theme.colors.purple500 : theme.colors.ink400}
+                    strokeWidth={2.4}
+                  />
                   <Text style={styles.verifyText}>
-                    {locationVerified ? 'Location verified' : 'Ready to verify checkpoint'} ·{' '}
-                    {formatDuration(elapsedSeconds)}
+                    {isInRange
+                      ? 'In range · ready to save'
+                      : distanceToSpotMeters !== null
+                        ? `${distanceToSpotMeters} m away (move closer)`
+                        : 'Checking location...'}{' '}
+                    · {formatDuration(elapsedSeconds)}
                   </Text>
                 </View>
               </View>

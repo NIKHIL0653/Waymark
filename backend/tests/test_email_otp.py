@@ -145,6 +145,9 @@ def test_email_otp_disabled_in_staging_with_supabase() -> None:
         app_secret_key="test-secret-key-for-otp-staging-32bytes",
         log_hash_secret="test-log-hash-secret-for-otp-staging",
         supabase_url="https://example.supabase.co",
+        database_url="",
+        sqlite_path="",
+        gcs_bucket_name="",
     )
     client = TestClient(create_app(settings))
     res = client.post(
