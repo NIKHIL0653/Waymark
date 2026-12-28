@@ -4,10 +4,16 @@
     "slug": "waymark",
     "version": "0.1.0",
     "orientation": "portrait",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "light",
     "newArchEnabled": true,
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/e60fe552-17b8-49f1-8082-6727f98518fd"
+    },
     "splash": {
-      "backgroundColor": "#000000"
+      "backgroundColor": "#FBFAF8"
     },
     "ios": {
       "supportsTablet": false,
@@ -23,7 +29,7 @@
       "package": "com.waymark.app",
       "versionCode": 1,
       "adaptiveIcon": {
-        "backgroundColor": "#000000"
+        "backgroundColor": "#FBFAF8"
       },
       "permissions": [
         "CAMERA",

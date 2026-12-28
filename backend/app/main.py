@@ -95,6 +95,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         from app.infra.gcs import GCSMediaStore
 
         object_store = GCSMediaStore(cfg.gcs_bucket_name, cfg.gcp_project_id or None)
+    elif cfg.env == "production":
+        logger.warning(
+            "gcs_not_configured_in_production",
+            detail="Set GCS_BUCKET_NAME to keep photos out of DB/API payloads.",
+        )
+    if cfg.env == "production" and not cfg.database_url:
+        logger.warning(
+            "database_url_missing_in_production",
+            detail="Set DATABASE_URL so state survives container restarts.",
+        )
     app.state.profile_service = ProfileService(store, cfg, media, object_store=object_store)
     app.state.quest_service = QuestService(store)
     app.state.check_in_service = CheckInService(store, cfg, media, object_store=object_store)
@@ -123,8 +133,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         start = time.perf_counter()
 
         forwarded = request.headers.get("X-Forwarded-For", "")
+        # Behind Cloud Run/LB, take the rightmost proxy-appended IP (leftmost is client-spoofable).
         client_ip = (
-            forwarded.split(",")[0].strip()
+            forwarded.split(",")[-1].strip()
             if forwarded
             else (request.client.host if request.client else "unknown")
         )

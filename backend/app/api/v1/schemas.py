@@ -99,6 +99,7 @@ class CompleteCheckInRequest(BaseModel):
     simulate_at_spot: bool = False
     snap_base64: str | None = Field(default=None, max_length=MAX_BASE64_IMAGE_CHARS)
     snap_base64_list: list[Base64ImageStr] = Field(default_factory=list, max_length=3)
+    route_points: list[list[float]] = Field(default_factory=list, max_length=250)
     caption: str = Field(default="", max_length=200)
     publish_to_pulse: bool = True
 

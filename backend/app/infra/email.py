@@ -86,6 +86,29 @@ class ResendEmailSender:
         try:
             with urllib.request.urlopen(req, timeout=self._timeout) as resp:
                 resp.read()
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                raw = exc.read().decode("utf-8", errors="ignore")
+                parsed = json.loads(raw)
+                detail = str(parsed.get("message") or "").strip()
+            except Exception:
+                detail = ""
+            self._logger.error(
+                "email_otp_send_failed",
+                extra={
+                    "request_id": request_id,
+                    "recipient": _mask_email(to_email),
+                    "error_code": "email_send_failed",
+                    "http_status": exc.code,
+                    "provider_message": detail,
+                },
+            )
+            if exc.code == 403 and "verify a domain" in detail.lower():
+                raise RuntimeError(
+                    "Resend sandbox sender cannot email this address. Verify a domain in Resend and set EMAIL_FROM_ADDRESS."
+                ) from exc
+            raise RuntimeError(detail or "Could not deliver verification email. Please try again.") from exc
         except (urllib.error.URLError, TimeoutError) as exc:
             self._logger.error(
                 "email_otp_send_failed",

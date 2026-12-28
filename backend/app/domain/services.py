@@ -106,6 +106,21 @@ def compute_level_progress(points: int) -> dict[str, Any]:
     }
 
 
+def _downsample_route_points(raw: list[list[float]] | None, max_points: int = 60) -> list[list[float]]:
+    """Trim invalid points and evenly downsample public trails to cap feed payload size."""
+    if not raw:
+        return []
+    valid = [
+        [round(float(p[0]), 5), round(float(p[1]), 5)]
+        for p in raw
+        if len(p) >= 2 and -90.0 <= float(p[0]) <= 90.0 and -180.0 <= float(p[1]) <= 180.0
+    ]
+    if len(valid) <= max_points:
+        return valid
+    step = (len(valid) - 1) / (max_points - 1)
+    return [valid[round(i * step)] for i in range(max_points)]
+
+
 def _resolve_media_url(value: str | None, object_store: Any | None) -> str | None:
     """Sign GCS object keys on read so stored URLs never expire."""
     if not value or value.startswith(("data:", "http://", "https://")) or object_store is None:
@@ -132,8 +147,12 @@ class AuthService:
 
         now = _utcnow()
         with self._store.lock:
-            if normalized_email not in self._store.accounts_by_email:
+            account = self._store.accounts_by_email.get(normalized_email)
+            if account is None:
                 raise NotFoundError("No account found for this email address.")
+            profile = self._store.profiles_by_id.get(account.user_id)
+            if profile is None or profile.deleted_at is not None:
+                raise NotFoundError("No active account found for this email address.")
             existing = self._store.email_otps.get(normalized_email)
             if existing is not None:
                 elapsed = (now - existing.last_sent_at).total_seconds()
@@ -161,9 +180,8 @@ class AuthService:
             "expires_in_seconds": self._settings.email_otp_ttl_seconds,
             "cooldown_seconds": self._settings.email_otp_resend_cooldown_seconds,
         }
-        if self._settings.env == "test" or (
-            self._settings.env == "development" and not self._settings.resend_api_key
-        ):
+        # Security: NEVER expose OTP codes in API responses outside automated unit tests.
+        if self._settings.env == "test":
             payload["dev_code"] = code
         return payload
 
@@ -633,6 +651,11 @@ class ProfileService:
                 raise NotFoundError("Account not found.")
             if profile.handle:
                 self._store.handle_to_user_id.pop(profile.handle, None)
+            # Release email & OTP records so deleted accounts can cleanly re-register later.
+            for acc_email, acc in list(self._store.accounts_by_email.items()):
+                if acc.user_id == user_id:
+                    self._store.accounts_by_email.pop(acc_email, None)
+                    self._store.email_otps.pop(acc_email, None)
             self._store.profiles_by_id[user_id] = profile.model_copy(
                 update={"deleted_at": now, "updated_at": now}
             )
@@ -705,6 +728,8 @@ class QuestService:
                                 "id": s.id,
                                 "name": s.name,
                                 "region": s.region,
+                                "lat": s.lat,
+                                "lng": s.lng,
                                 "radius_meters": s.radius_meters,
                                 "elevation_meters": s.elevation_meters,
                                 "points": s.points,
@@ -773,6 +798,7 @@ class CheckInService:
         simulate_at_spot: bool,
         snap_base64: str | None = None,
         snap_base64_list: list[str] | None = None,
+        route_points: list[list[float]] | None = None,
         caption: str,
         publish_to_pulse: bool,
         request_id: str,
@@ -811,10 +837,15 @@ class CheckInService:
                 raise ConflictError("You have already checked in at this spot.", code="spot_already_cleared")
 
             if not simulate_at_spot:
+                max_accuracy = 35.0 if spot.radius_meters <= 30 else 80.0
+                if accuracy_meters > max_accuracy:
+                    raise GeofenceMissedError(
+                        f"GPS signal too weak (±{int(accuracy_meters)} m). Step outdoors near {spot.name} and try again."
+                    )
                 distance = _haversine_meters(lat, lng, spot.lat, spot.lng)
                 if distance > spot.radius_meters:
                     raise GeofenceMissedError(
-                        f"You are {int(distance)}m from the safe spot (limit {spot.radius_meters}m)."
+                        f"You are {int(distance)} m from {spot.name}. Move within {spot.radius_meters} m to verify."
                     )
 
         raw_snaps = list(snap_base64_list or [])
@@ -967,6 +998,7 @@ class CheckInService:
                     quest_progress=f"{cleared_count} / {len(quest.spots)} cleared",
                     caption=caption.strip() or f"Verified check-in at {spot.name}.",
                     image_url=primary_snap_url,
+                    route_points=_downsample_route_points(route_points, max_points=60),
                     feed_scope="global",
                     kudos_count=1,
                     created_at=now,
@@ -985,6 +1017,9 @@ class CheckInService:
 
             return {
                 "check_in_id": record.id,
+                "quest_completed": cleared_count >= len(quest.spots),
+                "cleared_spots": cleared_count,
+                "total_spots": len(quest.spots),
                 "points_awarded": spot.points,
                 "snap_bonus_points": snap_bonus,
                 "total_award": total_award,
@@ -1023,7 +1058,15 @@ class PulseService:
         self._store = store
         self._object_store = object_store
 
-    def list_feed(self, *, user_id: str | None = None, scope: str = "global") -> list[dict[str, Any]]:
+    def list_feed(
+        self,
+        *,
+        user_id: str | None = None,
+        scope: str = "global",
+        limit: int = 20,
+        cursor: str | None = None,
+    ) -> list[dict[str, Any]]:
+        safe_limit = max(1, min(limit, 50))
         with self._store.lock:
             liked = self._store.kudos_by_user.get(user_id, set()) if user_id else set()
             bookmarked = self._store.bookmarks_by_user.get(user_id, set()) if user_id else set()
@@ -1031,13 +1074,18 @@ class PulseService:
             posts = [p for p in self._store.pulse_posts if p.user_id not in blocked]
             if scope in {"following", "near_you"}:
                 posts = [p for p in posts if p.feed_scope == scope]
+            if cursor:
+                idx = next((i for i, p in enumerate(posts) if p.id == cursor), None)
+                if idx is not None:
+                    posts = posts[idx + 1 :]
+            page = posts[:safe_limit]
             return [
                 PrivacySanitizer.sanitize_pulse_post(
                     p.model_copy(update={"image_url": _resolve_media_url(p.image_url, self._object_store)}),
                     liked_by_me=p.id in liked,
                     bookmarked_by_me=p.quest_id in bookmarked,
                 )
-                for p in posts
+                for p in page
             ]
 
     def list_stories(self, *, user_id: str | None = None, max_age_hours: int = 24) -> list[dict[str, Any]]:

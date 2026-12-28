@@ -70,15 +70,15 @@ def test_follow_comment_notify_search_block_report_and_join_squad() -> None:
     intent = client.post(
         "/v1/check-ins/intent",
         headers=ha,
-        json={"quest_id": "q_himachal_ridge", "spot_id": "sp_gallu_gate"},
+        json={"quest_id": "q_neighbourhood", "spot_id": "sp_sanjay_kirana"},
     )
     done = client.post(
         "/v1/check-ins/complete",
         headers=ha,
         json={
             "nonce": intent.json()["data"]["nonce"],
-            "quest_id": "q_himachal_ridge",
-            "spot_id": "sp_gallu_gate",
+            "quest_id": "q_neighbourhood",
+            "spot_id": "sp_sanjay_kirana",
             "simulate_at_spot": True,
             "caption": "Hello social network",
             "publish_to_pulse": True,
@@ -111,7 +111,7 @@ def test_follow_comment_notify_search_block_report_and_join_squad() -> None:
     party = client.post(
         "/v1/parties",
         headers=ha,
-        json={"title": "Peak Crew", "quest_id": "q_himachal_ridge", "mode": "async_relay"},
+        json={"title": "Peak Crew", "quest_id": "q_neighbourhood", "mode": "async_relay"},
     )
     code = party.json()["data"]["invite_code"]
     joined = client.post("/v1/parties/join", headers=hb, json={"invite_code": code})

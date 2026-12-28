@@ -1,42 +1,49 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Platform, StyleSheet, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { useFonts } from 'expo-font';
+import { Newsreader_500Medium } from '@expo-google-fonts/newsreader';
+import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold } from '@expo-google-fonts/inter';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppProvider, useApp } from '@/context/AppContext';
-import { ToastOutlet, ToastProvider } from '@/components/ui/ToastProvider';
+import { ToastProvider } from '@/components/ui/ToastProvider';
 import { FloatingTabBar } from '@/components/ui/FloatingTabBar';
+import { ScreenTransition } from '@/components/ui/MotionPrimitives';
 import { SplashScreen } from '@/screens/SplashScreen';
 import { AuthScreen } from '@/screens/AuthScreen';
+import { WelcomeSuccessScreen } from '@/screens/WelcomeSuccessScreen';
 import { OnboardingScreen } from '@/screens/OnboardingScreen';
 import { PulseScreen } from '@/screens/PulseScreen';
 import { QuestsScreen } from '@/screens/QuestsScreen';
 import { PartiesScreen } from '@/screens/PartiesScreen';
 import { BoardScreen } from '@/screens/BoardScreen';
-import { CheckInModal } from '@/screens/CheckInModal';
+import { CheckInModal, formatDuration, RoutePoint } from '@/screens/CheckInModal';
 import { theme } from '@/theme/tokens';
 import { TabKey } from '@/types/domain';
 
 function Shell(): React.ReactElement {
-  const { hydrating, profile, onboardingCompleted } = useApp();
+  const { hydrating, profile, onboardingCompleted, pendingWelcome, dismissWelcome, quests } = useApp();
   const [authMode, setAuthMode] = useState<'welcome' | 'signup' | 'login'>('welcome');
   const [tab, setTab] = useState<TabKey>('pulse');
-  const screenMotion = useRef(new Animated.Value(0)).current;
   const [checkInOpen, setCheckInOpen] = useState(false);
+
+  // Persistent quest recording state (keeps ticking across the whole app!)
   const [isRecording, setIsRecording] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
+  const [snaps, setSnaps] = useState<string[]>([]);
   const [selectedSpot, setSelectedSpot] = useState<{ questId: string | null; spotId: string | null }>({
     questId: null,
     spotId: null,
   });
 
   useEffect(() => {
-    screenMotion.setValue(0);
-    Animated.timing(screenMotion, {
-      toValue: 1,
-      duration: 240,
-      easing: Easing.bezier(0.22, 1, 0.36, 1),
-      useNativeDriver: true,
-    }).start();
-  }, [screenMotion, tab]);
+    if (!isRecording) return;
+    const timer = setInterval(() => {
+      setElapsedSeconds((s) => s + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isRecording]);
 
   if (hydrating) {
     return <SplashScreen mode="loading" />;
@@ -60,38 +67,62 @@ function Shell(): React.ReactElement {
     );
   }
 
+  if (pendingWelcome) {
+    return <WelcomeSuccessScreen onStartExploring={dismissWelcome} />;
+  }
+
   if (!onboardingCompleted) {
     return <OnboardingScreen />;
   }
 
   const openCheckIn = (questId: string | null = null, spotId: string | null = null) => {
-    setSelectedSpot({ questId, spotId });
+    if (questId || spotId) {
+      setSelectedSpot({ questId, spotId });
+    }
     setCheckInOpen(true);
   };
 
+  const resetSession = () => {
+    setIsRecording(false);
+    setElapsedSeconds(0);
+    setRoutePoints([]);
+    setSnaps([]);
+  };
+
+  const activeQuest = quests.find((q) => q.id === selectedSpot.questId) ?? quests[0];
+  const activeSpot = activeQuest?.spots.find((s) => s.id === selectedSpot.spotId) ?? activeQuest?.spots[0];
+
   return (
     <View style={styles.root}>
-      <Animated.View
-        style={[
-          styles.activeScreen,
-          {
-            opacity: screenMotion,
-            transform: [{ translateY: screenMotion.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
-          },
-        ]}
-      >
-      {tab === 'pulse' ? (
-        <PulseScreen
-          onPressCheckIn={() => openCheckIn()}
-          onPressProfile={() => setTab('board')}
-        />
+      <ScreenTransition key={tab}>
+        {tab === 'pulse' ? (
+          <PulseScreen
+            onPressCheckIn={() => openCheckIn()}
+            onPressProfile={() => setTab('board')}
+          />
+        ) : null}
+        {tab === 'quests' ? (
+          <QuestsScreen onSelectSpot={(questId, spotId) => openCheckIn(questId, spotId)} />
+        ) : null}
+        {tab === 'parties' ? <PartiesScreen /> : null}
+        {tab === 'board' ? <BoardScreen /> : null}
+      </ScreenTransition>
+
+      {/* Persistent Live Quest Recording Bar (visible on every screen while recording) */}
+      {isRecording && !checkInOpen ? (
+        <Pressable
+          onPress={() => setCheckInOpen(true)}
+          style={({ pressed }) => [styles.liveBanner, pressed && { opacity: 0.9, transform: [{ scale: 0.985 }] }]}
+          accessibilityRole="button"
+          accessibilityLabel="Return to active quest recording"
+        >
+          <View style={styles.liveDot} />
+          <Text style={styles.liveSpot} numberOfLines={1}>
+            Recording · {activeSpot?.name ?? 'Active Quest'}
+          </Text>
+          <Text style={styles.liveTimer}>{formatDuration(elapsedSeconds)}</Text>
+        </Pressable>
       ) : null}
-      {tab === 'quests' ? (
-        <QuestsScreen onSelectSpot={(questId, spotId) => openCheckIn(questId, spotId)} onOpenSquads={() => setTab('parties')} />
-      ) : null}
-      {tab === 'parties' ? <PartiesScreen /> : null}
-      {tab === 'board' ? <BoardScreen onPressRecord={() => openCheckIn()} /> : null}
-      </Animated.View>
 
       <FloatingTabBar
         activeTab={tab}
@@ -104,7 +135,14 @@ function Shell(): React.ReactElement {
         visible={checkInOpen}
         initialQuestId={selectedSpot.questId}
         initialSpotId={selectedSpot.spotId}
-        onRecordingChange={setIsRecording}
+        recording={isRecording}
+        elapsedSeconds={elapsedSeconds}
+        routePoints={routePoints}
+        snaps={snaps}
+        onSetRecording={setIsRecording}
+        onAddRoutePoint={(pt) => setRoutePoints((prev) => [...prev, pt])}
+        onSetSnaps={setSnaps}
+        onResetSession={resetSession}
         onClose={() => setCheckInOpen(false)}
       />
     </View>
@@ -112,6 +150,17 @@ function Shell(): React.ReactElement {
 }
 
 export default function App(): React.ReactElement {
+  const [fontsLoaded] = useFonts({
+    Newsreader_500Medium,
+    Inter_400Regular,
+    Inter_500Medium,
+    Inter_600SemiBold,
+  });
+
+  if (!fontsLoaded) {
+    return <View style={styles.fontLoading} />;
+  }
+
   return (
     <SafeAreaProvider>
       <ToastProvider>
@@ -120,7 +169,6 @@ export default function App(): React.ReactElement {
           <View style={styles.webBackdrop}>
             <View style={[styles.frame, Platform.OS === 'web' && styles.webFrame]}>
               <Shell />
-              <ToastOutlet />
             </View>
           </View>
         </AppProvider>
@@ -130,14 +178,50 @@ export default function App(): React.ReactElement {
 }
 
 const styles = StyleSheet.create({
+  fontLoading: {
+    flex: 1,
+    backgroundColor: theme.colors.canvas,
+  },
   root: {
     flex: 1,
     backgroundColor: theme.colors.canvas,
   },
-  activeScreen: { flex: 1 },
+  liveBanner: {
+    position: 'absolute',
+    left: 20,
+    right: 20,
+    bottom: 94,
+    height: 44,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.colors.ink900,
+    paddingHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    zIndex: 45,
+    ...theme.shadow.float,
+  },
+  liveDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: theme.colors.purple400,
+  },
+  liveSpot: {
+    flex: 1,
+    fontFamily: theme.font.sansMedium,
+    color: '#FFFFFF',
+    fontSize: 13,
+  },
+  liveTimer: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.purple300,
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+  },
   webBackdrop: {
     flex: 1,
-    backgroundColor: '#000000',
+    backgroundColor: theme.colors.ink100,
     alignItems: 'center',
   },
   frame: {
@@ -149,6 +233,6 @@ const styles = StyleSheet.create({
     maxWidth: 420,
     borderLeftWidth: 1,
     borderRightWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: theme.colors.ink200,
   },
 });

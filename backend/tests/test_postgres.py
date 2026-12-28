@@ -125,14 +125,14 @@ def test_media_rejects_disallowed_format_and_oversized_base64() -> None:
     with pytest.raises(ValidationError):
         CompleteCheckInRequest(
             nonce="12345678",
-            quest_id="q_himachal_ridge",
-            spot_id="sp_gallu_gate",
+            quest_id="q_neighbourhood",
+            spot_id="sp_sanjay_kirana",
             snap_base64="A" * 3_000_001,
         )
     with pytest.raises(ValidationError):
         CompleteCheckInRequest(
             nonce="12345678",
-            quest_id="q_himachal_ridge",
-            spot_id="sp_gallu_gate",
+            quest_id="q_neighbourhood",
+            spot_id="sp_sanjay_kirana",
             snap_base64_list=["A" * 3_000_001],
         )

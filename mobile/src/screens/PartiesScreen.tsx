@@ -6,7 +6,8 @@ import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { apiRequest } from '@/services/api';
 import { Avatar } from '@/components/ui/Avatar';
-import { Button, InputField, ProgressBar } from '@/components/ui/Primitives';
+import { StaggerItem } from '@/components/ui/MotionPrimitives';
+import { Button, InputField, ProgressBar, SegmentedControl } from '@/components/ui/Primitives';
 import { theme } from '@/theme/tokens';
 
 interface LeagueEntry {
@@ -50,14 +51,14 @@ export function PartiesScreen(): React.ReactElement {
     if (!token || demoMode) return;
     apiRequest<{ standings: LeagueEntry[] }>('/v1/leagues/me', { token })
       .then((res) => setLeagueRows(res.standings))
-      .catch(() => showToast({ kind: 'warning', title: 'Leagues unavailable', description: 'Showing cached standings.' }));
+      .catch(() => {});
     apiRequest<RelicItem[]>('/v1/relics')
       .then((res) => setRelics(res))
-      .catch(() => showToast({ kind: 'warning', title: 'Relics unavailable', description: 'Showing cached relics.' }));
-  }, [demoMode, showToast, token]);
+      .catch(() => {});
+  }, [demoMode, token]);
 
   const handleCreate = async () => {
-    if (title.trim().length < 2) return;
+    if (title.trim().length < 2 || !quests[0]) return;
     await createParty(title, quests[0].id, mode);
     setTitle('');
   };
@@ -97,29 +98,9 @@ export function PartiesScreen(): React.ReactElement {
           body: { note: clean },
         });
         setRelics((prev) => prev.map((r) => (r.id === relicId ? updated : r)));
-      } else {
-        setRelics((prev) =>
-          prev.map((r) =>
-            r.id === relicId
-              ? {
-                  ...r,
-                  current_region: profile?.macro_region ?? 'Global',
-                  stamps: [
-                    {
-                      explorer_handle: profile?.handle ?? 'you',
-                      macro_region: profile?.macro_region ?? 'Global',
-                      note: clean,
-                      stamped_at_bucket: 'Recently',
-                    },
-                    ...r.stamps,
-                  ],
-                }
-              : r,
-          ),
-        );
       }
       setRelicNote('');
-      showToast({ kind: 'success', title: 'Relic stamped and passed on' });
+      showToast({ kind: 'success', title: 'Relic stamped' });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Please try again.';
       showToast({ kind: 'error', title: 'Could not stamp relic', description: msg });
@@ -130,123 +111,118 @@ export function PartiesScreen(): React.ReactElement {
 
   return (
     <View style={styles.root}>
-      <View style={[styles.topBar, { paddingTop: Math.max(16, insets.top + 8) }]}>
-        <Text style={styles.topTitle}>Squads</Text>
+      {/* Editorial Header */}
+      <View style={[styles.topBar, { paddingTop: Math.max(14, insets.top + 8) }]}>
+        <Text style={styles.eyebrow}>COMMUNITY</Text>
+        <Text style={styles.screenTitle}>Squads</Text>
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <View style={styles.filterRow}>
-          {([
-            ['squads', 'Squads'],
-            ['leagues', 'Leagues'],
-            ['relics', 'Relics'],
-          ] as const).map(([key, label]) => {
-            const active = tab === key;
-            return (
-              <Pressable
-                key={key}
-                onPress={() => setTab(key)}
-                style={[styles.filterPill, active && styles.filterPillActive]}
-              >
-                <Text style={[styles.filterText, active && styles.filterTextActive]}>{label}</Text>
-              </Pressable>
-            );
-          })}
+        {/* Sliding white pill segmented control */}
+        <View style={styles.segWrap}>
+          <SegmentedControl
+            options={[
+              ['squads', 'Squads'],
+              ['leagues', 'Leagues'],
+              ['relics', 'Relics'],
+            ] as const}
+            value={tab}
+            onChange={setTab}
+          />
         </View>
 
         <View style={styles.contentStack}>
           {tab === 'squads' ? (
             <>
-              <View style={styles.card}>
-                <Text style={styles.sectionTitle}>Create a Squad</Text>
-                <InputField
-                  label="Squad name"
-                  placeholder="Saturday ridge crew"
-                  value={title}
-                  onChangeText={setTitle}
-                />
-                <View style={styles.modeRow}>
-                  {([
-                    ['async_relay', 'Async relay'],
-                    ['together', 'Same day'],
-                  ] as const).map(([key, label]) => (
-                    <Pressable
-                      key={key}
-                      onPress={() => setMode(key)}
-                      style={[styles.modeBtn, mode === key && styles.modeBtnActive]}
-                    >
-                      <Text style={[styles.modeText, mode === key && styles.modeTextActive]}>
-                        {label}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-                <Button
-                  label="Create Squad"
-                  variant="accent"
-                  onPress={() => void handleCreate()}
-                  disabled={title.trim().length < 2}
-                />
-              </View>
-
-              <View style={styles.card}>
-                <Text style={styles.sectionTitle}>Join with invite code</Text>
-                <InputField
-                  label="Invite code"
-                  placeholder="WM-1234"
-                  value={inviteCode}
-                  onChangeText={setInviteCode}
-                  autoCapitalize="characters"
-                />
-                <Button
-                  label={joining ? 'Joining...' : 'Join Squad'}
-                  variant="outlineAccent"
-                  onPress={() => void handleJoinByCode()}
-                  disabled={inviteCode.trim().length < 3 || joining}
-                />
-              </View>
-
-              {parties.length === 0 ? (
+              <StaggerItem index={0}>
                 <View style={styles.card}>
-                  <Text style={styles.partyTitle}>No squads yet</Text>
-                  <Text style={styles.partyMeta}>
-                    Create your first squad above to share quests and invite friends.
-                  </Text>
+                  <Text style={styles.cardTitle}>Start a squad</Text>
+                  <InputField
+                    label="Squad name"
+                    placeholder="Saturday ridge crew"
+                    value={title}
+                    onChangeText={setTitle}
+                  />
+                  <View style={styles.modeRow}>
+                    {([
+                      ['async_relay', 'Async relay'],
+                      ['together', 'Same day'],
+                    ] as const).map(([key, label]) => {
+                      const active = mode === key;
+                      return (
+                        <Pressable
+                          key={key}
+                          onPress={() => setMode(key)}
+                          style={[styles.modeBtn, active && styles.modeBtnActive]}
+                        >
+                          <Text style={[styles.modeText, active && styles.modeTextActive]}>
+                            {label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  <Button
+                    label="Create squad"
+                    onPress={() => void handleCreate()}
+                    disabled={title.trim().length < 2}
+                  />
                 </View>
-              ) : null}
+              </StaggerItem>
 
-              {parties.map((party) => (
-                <View key={party.id} style={styles.card}>
-                  <View style={styles.partyTop}>
-                    <View style={styles.iconCircle}>
-                      <Users size={18} color={theme.colors.accent} strokeWidth={2} />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.partyTitle}>{party.title}</Text>
-                      <Text style={styles.partyMeta}>
-                        {party.region} · {party.mode === 'async_relay' ? 'Async relay' : 'Same day'}
+              <StaggerItem index={1}>
+                <View style={styles.card}>
+                  <Text style={styles.cardTitle}>Join with invite code</Text>
+                  <InputField
+                    label="Invite code"
+                    placeholder="WM-1234"
+                    value={inviteCode}
+                    onChangeText={setInviteCode}
+                    autoCapitalize="characters"
+                  />
+                  <Button
+                    label={joining ? 'Joining...' : 'Join squad'}
+                    variant="outlineAccent"
+                    onPress={() => void handleJoinByCode()}
+                    disabled={inviteCode.trim().length < 3 || joining}
+                  />
+                </View>
+              </StaggerItem>
+
+              {parties.map((party, idx) => (
+                <StaggerItem key={party.id} index={idx + 2}>
+                  <View style={styles.card}>
+                    <View style={styles.partyTop}>
+                      <View style={styles.iconCircle}>
+                        <Users size={18} color={theme.colors.ink900} strokeWidth={1.85} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.partyTitle}>{party.title}</Text>
+                        <Text style={styles.partyMeta}>
+                          {party.region} · {party.mode === 'async_relay' ? 'Async relay' : 'Same day'}
+                        </Text>
+                      </View>
+                      <Text style={styles.countText}>
+                        {party.cleared_spots}/{party.total_spots}
                       </Text>
                     </View>
-                    <Text style={styles.countText}>
-                      {party.cleared_spots}/{party.total_spots}
-                    </Text>
+                    <ProgressBar
+                      value={party.total_spots > 0 ? party.cleared_spots / party.total_spots : 0}
+                    />
+                    <View style={styles.footerRow}>
+                      <Text style={styles.partyMeta}>
+                        {party.members.length} member{party.members.length === 1 ? '' : 's'}
+                      </Text>
+                      <Pressable
+                        onPress={() => showToast({ kind: 'info', title: `Invite code: ${party.invite_code}` })}
+                        style={styles.copyPill}
+                      >
+                        <Copy size={12} color={theme.colors.purple700} strokeWidth={2} />
+                        <Text style={styles.copyText}>{party.invite_code}</Text>
+                      </Pressable>
+                    </View>
                   </View>
-                  <ProgressBar
-                    value={party.total_spots > 0 ? party.cleared_spots / party.total_spots : 0}
-                  />
-                  <View style={styles.footerRow}>
-                    <Text style={styles.partyMeta}>
-                      {party.members.length} member{party.members.length === 1 ? '' : 's'}
-                    </Text>
-                    <Pressable
-                      onPress={() => showToast({ kind: 'info', title: `Invite code: ${party.invite_code}` })}
-                      style={styles.copyPill}
-                    >
-                      <Copy size={12} color={theme.colors.accent} strokeWidth={2.2} />
-                      <Text style={styles.copyText}>{party.invite_code}</Text>
-                    </Pressable>
-                  </View>
-                </View>
+                </StaggerItem>
               ))}
             </>
           ) : null}
@@ -254,17 +230,17 @@ export function PartiesScreen(): React.ReactElement {
           {tab === 'leagues' ? (
             <View style={styles.card}>
               <View style={styles.partyTop}>
-                <View style={[styles.iconCircle, { backgroundColor: theme.colors.goldSoft }]}>
-                  <Trophy size={18} color={theme.colors.gold} strokeWidth={2} />
+                <View style={styles.iconCircle}>
+                  <Trophy size={18} color={theme.colors.ink900} strokeWidth={1.85} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.sectionTitle}>Trail Tier · Week 52</Text>
-                  <Text style={styles.partyMeta}>Top 3 advance · matched bracket</Text>
+                  <Text style={styles.cardTitle}>Trail tier</Text>
+                  <Text style={styles.partyMeta}>Top 3 advance each week</Text>
                 </View>
               </View>
               {ranked.map((entry, idx) => (
                 <View key={entry.handle} style={[styles.leagueRow, entry.is_me && styles.leagueMe]}>
-                  <Text style={[styles.rank, idx < 3 && { color: theme.colors.gold }]}>
+                  <Text style={[styles.rank, entry.is_me && { color: theme.colors.purple700 }]}>
                     {idx + 1}
                   </Text>
                   <Avatar name={entry.display_name} size={34} />
@@ -292,36 +268,26 @@ export function PartiesScreen(): React.ReactElement {
               </View>
               {relics.length === 0 ? (
                 <View style={styles.card}>
-                  <Text style={styles.partyTitle}>No active relics yet</Text>
+                  <Text style={styles.cardTitle}>No active relics yet</Text>
                   <Text style={styles.partyMeta}>
-                    Relics appear once explorers begin passing stamps between regions.
+                    Relics appear once explorers pass stamps between regions.
                   </Text>
                 </View>
               ) : null}
               {relics.map((relic) => (
                 <View key={relic.id} style={styles.card}>
                   <View style={styles.partyTop}>
-                    <View style={[styles.iconCircle, { backgroundColor: theme.colors.cyanSoft }]}>
-                      <Compass size={18} color={theme.colors.cyan} strokeWidth={2} />
+                    <View style={styles.iconCircle}>
+                      <Compass size={18} color={theme.colors.ink900} strokeWidth={1.85} />
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.partyTitle}>{relic.name}</Text>
                       <Text style={styles.partyMeta}>Now in {relic.current_region}</Text>
                     </View>
                   </View>
-                  <Text style={styles.members}>{relic.description}</Text>
-                  {relic.stamps.slice(0, 3).map((s, idx) => (
-                    <View key={`${s.explorer_handle}_${idx}`} style={styles.stampRow}>
-                      <Text style={styles.stampAuthor}>
-                        @{s.explorer_handle} · {s.macro_region}
-                      </Text>
-                      <Text style={styles.partyMeta}>
-                        {s.note} ({s.stamped_at_bucket})
-                      </Text>
-                    </View>
-                  ))}
+                  <Text style={styles.desc}>{relic.description}</Text>
                   <Button
-                    label="Stamp & Pass On"
+                    label="Stamp and pass on"
                     variant="outlineAccent"
                     onPress={() => void handleStamp(relic.id)}
                   />
@@ -338,66 +304,114 @@ export function PartiesScreen(): React.ReactElement {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.colors.canvas },
   topBar: {
-    paddingHorizontal: 18,
-    paddingBottom: 12,
+    paddingHorizontal: theme.layout.screenPadding,
+    paddingBottom: 14,
   },
-  topTitle: { fontFamily: theme.font.display, color: theme.colors.textPrimary, fontSize: 27, fontWeight: '400', letterSpacing: -0.5 },
-  scroll: { paddingBottom: 120, gap: 14 },
-  filterRow: { flexDirection: 'row', paddingHorizontal: 18, gap: 0, borderBottomWidth: 1, borderBottomColor: theme.colors.glassBorder },
-  filterPill: { flex: 1, alignItems: 'center', paddingHorizontal: 4, paddingVertical: 12, borderBottomWidth: 2, borderColor: 'transparent' },
-  filterPillActive: { borderBottomColor: theme.colors.accent },
-  filterText: { fontFamily: theme.font.family, color: theme.colors.textSecondary, fontSize: 13, fontWeight: '400' },
-  filterTextActive: { color: theme.colors.textPrimary, fontWeight: '500' },
-  contentStack: { paddingHorizontal: 18, gap: 0 },
-  card: { backgroundColor: 'transparent', borderBottomWidth: 1, borderBottomColor: theme.colors.glassBorderSubtle, paddingVertical: 18, gap: 12 },
-  sectionTitle: { fontFamily: theme.font.family, color: theme.colors.textPrimary, fontSize: 16, fontWeight: '500' },
+  eyebrow: {
+    fontFamily: theme.font.sansMedium,
+    color: theme.colors.ink400,
+    fontSize: 11,
+    letterSpacing: 0.88,
+    textTransform: 'uppercase',
+  },
+  screenTitle: {
+    fontFamily: theme.font.serif,
+    color: theme.colors.ink900,
+    fontSize: 30,
+    fontWeight: '500',
+    lineHeight: 34,
+    letterSpacing: -0.4,
+  },
+  scroll: { paddingBottom: theme.layout.navReserve, gap: 20 },
+  segWrap: { paddingHorizontal: theme.layout.screenPadding },
+  contentStack: { paddingHorizontal: theme.layout.screenPadding, gap: 16 },
+  card: {
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.lg,
+    borderWidth: 1,
+    borderColor: theme.colors.ink200,
+    padding: theme.layout.cardPadding,
+    gap: 14,
+    ...theme.shadow.card,
+  },
+  cardTitle: {
+    fontFamily: theme.font.serif,
+    color: theme.colors.ink900,
+    fontSize: 20,
+    fontWeight: '500',
+  },
   modeRow: { flexDirection: 'row', gap: 10 },
   modeBtn: {
     flex: 1,
-    height: 42,
-    borderRadius: theme.radius.sm,
+    height: 40,
+    borderRadius: theme.radius.md,
     borderWidth: 1,
-    borderColor: theme.colors.glassBorder,
-    backgroundColor: theme.colors.surfaceMuted,
+    borderColor: theme.colors.ink200,
+    backgroundColor: theme.colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  modeBtnActive: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },
-  modeText: { color: theme.colors.textSecondary, fontSize: 13, fontWeight: '700' },
-  modeTextActive: { color: theme.colors.accent },
+  modeBtnActive: {
+    borderColor: theme.colors.purple500,
+    backgroundColor: theme.colors.purple50,
+  },
+  modeText: {
+    fontFamily: theme.font.sansMedium,
+    color: theme.colors.ink600,
+    fontSize: 13,
+  },
+  modeTextActive: {
+    color: theme.colors.purple700,
+    fontFamily: theme.font.sansSemibold,
+  },
   partyTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   iconCircle: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
-    backgroundColor: theme.colors.accentSoft,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: theme.colors.ink100,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  partyTitle: { fontFamily: theme.font.family, color: theme.colors.textPrimary, fontSize: 14, fontWeight: '500' },
-  partyMeta: { fontFamily: theme.font.family, color: theme.colors.textMuted, fontSize: 12, fontWeight: '400', marginTop: 2 },
+  partyTitle: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 14.5,
+  },
+  partyMeta: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink400,
+    fontSize: 12,
+    marginTop: 1,
+  },
   countText: {
-    fontFamily: theme.font.family,
-    color: theme.colors.accent,
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.purple700,
     fontSize: 14,
-    fontWeight: '500',
     fontVariant: ['tabular-nums'],
   },
-  footerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  memberStack: { flexDirection: 'row', alignItems: 'center' },
-  members: { color: theme.colors.textSecondary, fontSize: 13, lineHeight: 19 },
+  footerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
   copyPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.accentSoft,
+    backgroundColor: theme.colors.purple50,
     borderWidth: 1,
-    borderColor: theme.colors.accentBorder,
+    borderColor: theme.colors.purple200,
   },
-  copyText: { color: theme.colors.accent, fontSize: 11, fontWeight: '700' },
+  copyText: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.purple700,
+    fontSize: 11.5,
+    fontVariant: ['tabular-nums'],
+  },
   leagueRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -405,17 +419,31 @@ const styles = StyleSheet.create({
     padding: 10,
     borderRadius: theme.radius.md,
     borderWidth: 1,
-    borderColor: theme.colors.glassBorderSubtle,
-    backgroundColor: theme.colors.surfaceMuted,
+    borderColor: theme.colors.ink200,
+    backgroundColor: theme.colors.canvas,
   },
-  leagueMe: { borderColor: theme.colors.accentBorder, backgroundColor: theme.colors.accentSoft },
-  rank: { fontFamily: theme.font.family, width: 22, textAlign: 'center', color: theme.colors.textPrimary, fontSize: 14, fontWeight: '500' },
-  pts: { fontFamily: theme.font.family, color: theme.colors.accent, fontSize: 13, fontWeight: '500', fontVariant: ['tabular-nums'] },
-  stampRow: {
-    padding: 12,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.colors.surfaceMuted,
-    gap: 3,
+  leagueMe: {
+    borderColor: theme.colors.purple200,
+    backgroundColor: theme.colors.purple50,
   },
-  stampAuthor: { color: theme.colors.textPrimary, fontSize: 12, fontWeight: '700' },
+  rank: {
+    fontFamily: theme.font.sansSemibold,
+    width: 22,
+    textAlign: 'center',
+    color: theme.colors.ink600,
+    fontSize: 14,
+    fontVariant: ['tabular-nums'],
+  },
+  pts: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 13.5,
+    fontVariant: ['tabular-nums'],
+  },
+  desc: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink600,
+    fontSize: 13.5,
+    lineHeight: 20,
+  },
 });

@@ -87,6 +87,16 @@ class SocialService:
             follower_count = sum(1 for s in self._store.follows_by_user.values() if target_id in s)
             return {"following": False, "follower_count": follower_count}
 
+    def list_following_handles(self, actor_id: str) -> list[str]:
+        with self._store.lock:
+            target_ids = self._store.follows_by_user.get(actor_id, set())
+            handles: list[str] = []
+            for tid in target_ids:
+                profile = self._store.profiles_by_id.get(tid)
+                if profile and profile.deleted_at is None and profile.handle:
+                    handles.append(profile.handle)
+            return sorted(handles)
+
     def search_users(self, query: str, actor_id: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
         needle = query.strip().lower().lstrip("@")
         if len(needle) < 1:

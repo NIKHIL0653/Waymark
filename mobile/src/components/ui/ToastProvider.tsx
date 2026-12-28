@@ -14,11 +14,6 @@ interface ToastMessage {
 
 interface ToastContextValue {
   showToast: (toast: Omit<ToastMessage, 'id'>) => void;
-  toast: ToastMessage | null;
-  dismiss: () => void;
-  translateY: Animated.Value;
-  opacity: Animated.Value;
-  iconColor: string;
 }
 
 const ToastContext = createContext<ToastContextValue | null>(null);
@@ -68,46 +63,37 @@ export function ToastProvider({ children }: { children: React.ReactNode }): Reac
           : theme.colors.accent;
 
   return (
-    <ToastContext.Provider
-      value={{ showToast, toast, dismiss, translateY, opacity, iconColor }}
-    >
+    <ToastContext.Provider value={{ showToast }}>
       {children}
+      {toast ? (
+        <Animated.View
+          pointerEvents="box-none"
+          style={[styles.host, { opacity, transform: [{ translateY }] }]}
+        >
+          <Pressable onPress={dismiss}>
+            <View style={styles.pill}>
+              <View style={styles.iconWrap}>
+                {toast.kind === 'success' ? (
+                  <CheckCircle2 size={18} color={iconColor} strokeWidth={1.75} />
+                ) : toast.kind === 'error' ? (
+                  <ShieldAlert size={18} color={iconColor} strokeWidth={1.75} />
+                ) : toast.kind === 'warning' ? (
+                  <CloudOff size={18} color={iconColor} strokeWidth={1.75} />
+                ) : (
+                  <Info size={18} color={iconColor} strokeWidth={1.75} />
+                )}
+              </View>
+              <View style={styles.copy}>
+                <Text style={styles.title}>{toast.title}</Text>
+                {toast.description ? (
+                  <Text style={styles.description}>{toast.description}</Text>
+                ) : null}
+              </View>
+            </View>
+          </Pressable>
+        </Animated.View>
+      ) : null}
     </ToastContext.Provider>
-  );
-}
-
-export function ToastOutlet(): React.ReactElement | null {
-  const context = useContext(ToastContext);
-  if (!context) throw new Error('ToastOutlet must be used within ToastProvider');
-  const { toast, dismiss, opacity, translateY, iconColor } = context;
-
-  if (!toast) return null;
-
-  return (
-    <Animated.View
-      pointerEvents="box-none"
-      style={[styles.host, { opacity, transform: [{ translateY }] }]}
-    >
-      <Pressable onPress={dismiss} accessibilityRole="button" accessibilityLabel="Dismiss notification">
-        <View style={styles.pill}>
-          <View style={styles.iconWrap}>
-            {toast.kind === 'success' ? (
-              <CheckCircle2 size={18} color={iconColor} strokeWidth={1.75} />
-            ) : toast.kind === 'error' ? (
-              <ShieldAlert size={18} color={iconColor} strokeWidth={1.75} />
-            ) : toast.kind === 'warning' ? (
-              <CloudOff size={18} color={iconColor} strokeWidth={1.75} />
-            ) : (
-              <Info size={18} color={iconColor} strokeWidth={1.75} />
-            )}
-          </View>
-          <View style={styles.copy}>
-            <Text style={styles.title}>{toast.title}</Text>
-            {toast.description ? <Text style={styles.description}>{toast.description}</Text> : null}
-          </View>
-        </View>
-      </Pressable>
-    </Animated.View>
   );
 }
 
@@ -129,7 +115,7 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.md,
     backgroundColor: theme.colors.surface,
     borderWidth: 1,
-    borderColor: theme.colors.glassBorder,
+    borderColor: theme.colors.ink200,
     gap: 12,
     ...theme.shadow.float,
   },

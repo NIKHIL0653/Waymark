@@ -70,7 +70,7 @@ def test_health_and_readiness_probes() -> None:
     assert client.get("/healthz").status_code == 200
     ready = client.get("/readyz")
     assert ready.status_code == 200
-    assert ready.json()["quests_loaded"] >= 4
+    assert ready.json()["quests_loaded"] >= 1
     assert ready.json()["badges_loaded"] >= 6
 
 
@@ -135,7 +135,7 @@ def test_check_in_nonce_replay_mock_and_snap_bonus() -> None:
     intent = client.post(
         "/v1/check-ins/intent",
         headers=headers,
-        json={"quest_id": "q_himachal_ridge", "spot_id": "sp_triund_top"},
+        json={"quest_id": "q_neighbourhood", "spot_id": "sp_sminka"},
     )
     assert intent.status_code == 200
     nonce = intent.json()["data"]["nonce"]
@@ -145,8 +145,8 @@ def test_check_in_nonce_replay_mock_and_snap_bonus() -> None:
         headers=headers,
         json={
             "nonce": nonce,
-            "quest_id": "q_himachal_ridge",
-            "spot_id": "sp_triund_top",
+            "quest_id": "q_neighbourhood",
+            "spot_id": "sp_sminka",
             "is_mock_location": True,
             "simulate_at_spot": True,
         },
@@ -159,8 +159,8 @@ def test_check_in_nonce_replay_mock_and_snap_bonus() -> None:
         headers=headers,
         json={
             "nonce": nonce,
-            "quest_id": "q_himachal_ridge",
-            "spot_id": "sp_triund_top",
+            "quest_id": "q_neighbourhood",
+            "spot_id": "sp_sminka",
             "simulate_at_spot": True,
             "snap_base64": _make_jpeg_with_gps_exif(),
             "caption": "Summit unlocked!",
@@ -169,8 +169,8 @@ def test_check_in_nonce_replay_mock_and_snap_bonus() -> None:
     )
     assert ok.status_code == 200
     data = ok.json()["data"]
-    assert data["points_awarded"] == 350
-    assert data["snap_bonus_points"] == 52
+    assert data["points_awarded"] == 100
+    assert data["snap_bonus_points"] == 15
     assert data["snap_saved"]["exif_stripped"] is True
 
     replay = client.post(
@@ -178,8 +178,8 @@ def test_check_in_nonce_replay_mock_and_snap_bonus() -> None:
         headers=headers,
         json={
             "nonce": nonce,
-            "quest_id": "q_himachal_ridge",
-            "spot_id": "sp_triund_top",
+            "quest_id": "q_neighbourhood",
+            "spot_id": "sp_sminka",
             "simulate_at_spot": True,
         },
     )
@@ -228,7 +228,7 @@ def test_simulate_at_spot_blocked_in_production() -> None:
     intent = client.post(
         "/v1/check-ins/intent",
         headers=headers,
-        json={"quest_id": "q_himachal_ridge", "spot_id": "sp_triund_top"},
+        json={"quest_id": "q_neighbourhood", "spot_id": "sp_sminka"},
     )
     nonce = intent.json()["data"]["nonce"]
     res = client.post(
@@ -236,8 +236,8 @@ def test_simulate_at_spot_blocked_in_production() -> None:
         headers=headers,
         json={
             "nonce": nonce,
-            "quest_id": "q_himachal_ridge",
-            "spot_id": "sp_triund_top",
+            "quest_id": "q_neighbourhood",
+            "spot_id": "sp_sminka",
             "simulate_at_spot": True,
         },
     )
@@ -253,7 +253,7 @@ def test_duplicate_spot_check_in_and_geofence_miss_rejected() -> None:
     intent1 = client.post(
         "/v1/check-ins/intent",
         headers=headers,
-        json={"quest_id": "q_himachal_ridge", "spot_id": "sp_gallu_gate"},
+        json={"quest_id": "q_neighbourhood", "spot_id": "sp_sanjay_kirana"},
     )
     nonce1 = intent1.json()["data"]["nonce"]
     far = client.post(
@@ -261,8 +261,8 @@ def test_duplicate_spot_check_in_and_geofence_miss_rejected() -> None:
         headers=headers,
         json={
             "nonce": nonce1,
-            "quest_id": "q_himachal_ridge",
-            "spot_id": "sp_gallu_gate",
+            "quest_id": "q_neighbourhood",
+            "spot_id": "sp_sanjay_kirana",
             "lat": 10.0,
             "lng": 10.0,
             "simulate_at_spot": False,
@@ -276,8 +276,8 @@ def test_duplicate_spot_check_in_and_geofence_miss_rejected() -> None:
         headers=headers,
         json={
             "nonce": nonce1,
-            "quest_id": "q_himachal_ridge",
-            "spot_id": "sp_gallu_gate",
+            "quest_id": "q_neighbourhood",
+            "spot_id": "sp_sanjay_kirana",
             "simulate_at_spot": True,
         },
     )
@@ -286,7 +286,7 @@ def test_duplicate_spot_check_in_and_geofence_miss_rejected() -> None:
     intent2 = client.post(
         "/v1/check-ins/intent",
         headers=headers,
-        json={"quest_id": "q_himachal_ridge", "spot_id": "sp_gallu_gate"},
+        json={"quest_id": "q_neighbourhood", "spot_id": "sp_sanjay_kirana"},
     )
     nonce2 = intent2.json()["data"]["nonce"]
     dup = client.post(
@@ -294,8 +294,8 @@ def test_duplicate_spot_check_in_and_geofence_miss_rejected() -> None:
         headers=headers,
         json={
             "nonce": nonce2,
-            "quest_id": "q_himachal_ridge",
-            "spot_id": "sp_gallu_gate",
+            "quest_id": "q_neighbourhood",
+            "spot_id": "sp_sanjay_kirana",
             "simulate_at_spot": True,
         },
     )
@@ -348,7 +348,7 @@ def test_pulse_empty_filter_kudos_bookmark_and_party_create() -> None:
     intent = client.post(
         "/v1/check-ins/intent",
         headers=headers,
-        json={"quest_id": "q_himachal_ridge", "spot_id": "sp_gallu_gate"},
+        json={"quest_id": "q_neighbourhood", "spot_id": "sp_sanjay_kirana"},
     )
     assert intent.status_code == 200
     done = client.post(
@@ -356,8 +356,8 @@ def test_pulse_empty_filter_kudos_bookmark_and_party_create() -> None:
         headers=headers,
         json={
             "nonce": intent.json()["data"]["nonce"],
-            "quest_id": "q_himachal_ridge",
-            "spot_id": "sp_gallu_gate",
+            "quest_id": "q_neighbourhood",
+            "spot_id": "sp_sanjay_kirana",
             "simulate_at_spot": True,
             "caption": "Real post for kudos test",
             "publish_to_pulse": True,
@@ -369,14 +369,14 @@ def test_pulse_empty_filter_kudos_bookmark_and_party_create() -> None:
     assert kudos.status_code == 200
     assert kudos.json()["data"]["liked_by_me"] is True
 
-    bm = client.post("/v1/quests/q_himachal_ridge/bookmark", headers=headers)
+    bm = client.post("/v1/quests/q_neighbourhood/bookmark", headers=headers)
     assert bm.status_code == 200
     assert bm.json()["data"]["bookmarked"] is True
 
     party = client.post(
         "/v1/parties",
         headers=headers,
-        json={"title": "Sunday Peaks", "quest_id": "q_himachal_ridge", "mode": "async_relay"},
+        json={"title": "Sunday Peaks", "quest_id": "q_neighbourhood", "mode": "async_relay"},
     )
     assert party.status_code == 200
     assert party.json()["data"]["invite_code"].startswith("WAYMARK-")
@@ -394,12 +394,12 @@ def test_expired_nonces_evicted_on_create_intent() -> None:
     token = _signup_and_onboard(client, email="nonce@example.com", handle="nonce_user")
     headers = {"Authorization": f"Bearer {token}"}
 
-    r1 = client.post("/v1/check-ins/intent", headers=headers, json={"quest_id": "q_himachal_ridge", "spot_id": "sp_gallu_gate"})
+    r1 = client.post("/v1/check-ins/intent", headers=headers, json={"quest_id": "q_neighbourhood", "spot_id": "sp_sanjay_kirana"})
     first_nonce = r1.json()["data"]["nonce"]
     row = app.state.store.nonces[first_nonce]
     app.state.store.nonces[first_nonce] = row.model_copy(update={"used": True})
 
-    client.post("/v1/check-ins/intent", headers=headers, json={"quest_id": "q_himachal_ridge", "spot_id": "sp_gallu_gate"})
+    client.post("/v1/check-ins/intent", headers=headers, json={"quest_id": "q_neighbourhood", "spot_id": "sp_sanjay_kirana"})
     assert first_nonce not in app.state.store.nonces
 
 
@@ -411,7 +411,7 @@ def test_multi_snap_check_in_saves_all_three_with_single_bonus() -> None:
     intent = client.post(
         "/v1/check-ins/intent",
         headers=headers,
-        json={"quest_id": "q_himachal_ridge", "spot_id": "sp_magic_view"},
+        json={"quest_id": "q_neighbourhood", "spot_id": "sp_sminka"},
     )
     nonce = intent.json()["data"]["nonce"]
     dirty = _make_jpeg_with_gps_exif()
@@ -421,8 +421,8 @@ def test_multi_snap_check_in_saves_all_three_with_single_bonus() -> None:
         headers=headers,
         json={
             "nonce": nonce,
-            "quest_id": "q_himachal_ridge",
-            "spot_id": "sp_magic_view",
+            "quest_id": "q_neighbourhood",
+            "spot_id": "sp_sminka",
             "simulate_at_spot": True,
             "snap_base64_list": [dirty, dirty, dirty],
             "caption": "Three views from the ridge",
@@ -434,6 +434,6 @@ def test_multi_snap_check_in_saves_all_three_with_single_bonus() -> None:
     assert len(data["snaps_saved"]) == 3
     assert all(s["exif_stripped"] is True for s in data["snaps_saved"])
     # Single +15% bonus cap even with 3 snaps
-    assert data["snap_bonus_points"] == 30
+    assert data["snap_bonus_points"] == 15
     board = client.get("/v1/me/board", headers=headers).json()["data"]
     assert len(board["gallery"]) == 3

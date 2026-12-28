@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import timedelta
 
 
@@ -13,14 +14,21 @@ class GCSMediaStore:
 
         self._client = storage.Client(project=project_id or None)
         self._bucket = self._client.bucket(bucket_name)
+        self._signed_url_cache: dict[str, tuple[str, float]] = {}
 
     def upload_webp(self, object_key: str, data: bytes) -> str:
         blob = self._bucket.blob(object_key)
         blob.cache_control = "private, max-age=300"
         blob.upload_from_string(data, content_type="image/webp", timeout=10)
+        self._signed_url_cache.pop(object_key, None)
         return object_key
 
     def get_signed_read_url(self, object_key: str, expires_minutes: int = 15) -> str:
+        now = time.monotonic()
+        cached = self._signed_url_cache.get(object_key)
+        if cached and cached[1] > now:
+            return cached[0]
+
         blob = self._bucket.blob(object_key)
         creds = self._client._credentials
         kwargs: dict[str, object] = {
@@ -39,9 +47,16 @@ class GCSMediaStore:
             if email and token:
                 kwargs["service_account_email"] = email
                 kwargs["access_token"] = token
-        return str(blob.generate_signed_url(**kwargs))
+        url = str(blob.generate_signed_url(**kwargs))
+        # Cache signed URL for 10 min (buffer before 15-min expiry) to cut signing calls & egress churn.
+        ttl_seconds = max(60, (expires_minutes - 5) * 60)
+        if len(self._signed_url_cache) > 1000:
+            self._signed_url_cache.clear()
+        self._signed_url_cache[object_key] = (url, now + ttl_seconds)
+        return url
 
     def delete_object(self, object_key: str) -> None:
+        self._signed_url_cache.pop(object_key, None)
         blob = self._bucket.blob(object_key)
         try:
             blob.delete(timeout=10)

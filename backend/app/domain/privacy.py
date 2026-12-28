@@ -91,6 +91,7 @@ class PrivacySanitizer:
             "quest_progress": post.quest_progress,
             "caption": post.caption,
             "image_url": post.image_url,
+            "route_points": post.route_points,
             "feed_scope": post.feed_scope,
             "kudos_count": post.kudos_count,
             "liked_by_me": liked_by_me,

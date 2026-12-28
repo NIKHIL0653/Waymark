@@ -1,9 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, StyleSheet, Text, TextStyle, View } from 'react-native';
+import { Animated, StyleSheet, Text, TextStyle, View } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import { EASING_STANDARD } from '@/components/ui/MotionPrimitives';
 import { theme } from '@/theme/tokens';
-
-const EASE_OUT = Easing.bezier(0.22, 1, 0.36, 1);
 
 export function NumberTicker({
   value,
@@ -21,8 +20,8 @@ export function NumberTicker({
     const id = anim.addListener(({ value: v }) => setDisplay(Math.round(v)));
     Animated.timing(anim, {
       toValue: value,
-      duration: 460,
-      easing: EASE_OUT,
+      duration: 420,
+      easing: EASING_STANDARD,
       useNativeDriver: false,
     }).start();
     return () => anim.removeListener(id);
@@ -39,7 +38,7 @@ export function NumberTicker({
 export function StepProgressBar({
   progress,
   height = 4,
-  color = theme.colors.accent,
+  color = theme.colors.purple500,
 }: {
   progress: number;
   height?: number;
@@ -50,8 +49,8 @@ export function StepProgressBar({
   useEffect(() => {
     Animated.timing(scaleX, {
       toValue: Math.max(0.04, Math.min(1, progress)),
-      duration: 280,
-      easing: EASE_OUT,
+      duration: 240,
+      easing: EASING_STANDARD,
       useNativeDriver: true,
     }).start();
   }, [progress, scaleX]);
@@ -64,22 +63,18 @@ export function StepProgressBar({
 }
 
 /**
- * Clean elevation/trail profile card; the orange line is a route motif, not a geographic map.
- * Scales cleanly with `meet` so endpoints never clip on any viewport width.
+ * Editorial warm-paper topographic route sketch with crisp purple trail stroke.
  */
 export function RouteSketch({
   seed = 'a',
   height = 148,
-  appearance = 'dark',
+  compact = false,
 }: {
   seed?: string;
   width?: number;
   height?: number;
-  appearance?: 'dark' | 'light';
+  compact?: boolean;
 }): React.ReactElement {
-  const light = appearance === 'light';
-  const mapSurface = light ? theme.colors.surfaceMuted : theme.colors.mapLand;
-  const gridColor = light ? theme.colors.glassBorderSubtle : theme.colors.mapGrid;
   let hash = 0;
   for (let i = 0; i < seed.length; i += 1) {
     hash = (hash * 31 + seed.charCodeAt(i)) | 0;
@@ -88,43 +83,84 @@ export function RouteSketch({
 
   const linePath =
     variant === 0
-      ? 'M28 106 L74 88 L118 94 L162 62 L212 52 L272 34'
+      ? 'M24 108 C64 96, 86 68, 134 78 C182 88, 212 44, 276 34'
       : variant === 1
-        ? 'M28 102 L68 78 L112 86 L158 58 L206 72 L272 44'
-        : 'M28 96 L82 64 L132 76 L184 42 L228 56 L272 36';
+        ? 'M24 98 C72 64, 118 96, 166 56 C206 24, 238 66, 276 42'
+        : 'M24 104 C66 86, 108 48, 152 62 C196 76, 224 42, 276 32';
 
-  const areaPath = `${linePath} L272 126 L28 126 Z`;
-  const endY = variant === 0 ? 34 : variant === 1 ? 44 : 36;
-  const startY = variant === 0 ? 106 : variant === 1 ? 102 : 96;
+  const endY = variant === 0 ? 34 : variant === 1 ? 42 : 32;
+  const startY = variant === 0 ? 108 : variant === 1 ? 98 : 104;
 
   return (
-    <View style={{ backgroundColor: mapSurface, height, justifyContent: 'center' }}>
-      <Svg width="100%" height={height} viewBox="0 0 300 140" preserveAspectRatio="xMidYMid meet">
-        <Rect x={0} y={0} width={300} height={140} fill={mapSurface} />
+    <View
+      style={{
+        backgroundColor: theme.colors.mapLand,
+        height,
+        width: '100%',
+        justifyContent: 'center',
+        overflow: 'hidden',
+      }}
+    >
+      <Svg
+        width="100%"
+        height={height}
+        viewBox="0 0 300 140"
+        preserveAspectRatio={compact ? 'xMidYMid slice' : 'xMidYMid meet'}
+      >
+        <Rect x={0} y={0} width={300} height={140} fill={theme.colors.mapLand} />
 
-        {/* Subtle horizontal elevation gridlines */}
+        {/* Subtle topographic contour lines */}
         <Path
-          d="M20 34 H280 M20 64 H280 M20 94 H280 M20 124 H280"
-          stroke={gridColor}
+          d="M-10 38 Q90 10 180 42 T320 28"
+          fill="none"
+          stroke={theme.colors.ink200}
           strokeWidth={1}
-          strokeDasharray="3,4"
+        />
+        <Path
+          d="M-10 74 Q110 46 196 80 T320 66"
+          fill="none"
+          stroke={theme.colors.ink200}
+          strokeWidth={1}
+        />
+        <Path
+          d="M-10 112 Q84 92 170 116 T320 104"
+          fill="none"
+          stroke={theme.colors.ink200}
+          strokeWidth={1}
         />
 
-        {/* Subtle filled area under trail elevation profile */}
-        <Path d={areaPath} fill={theme.colors.accent} opacity={light ? 0.12 : 0.08} />
-
+        {/* Crisp route line */}
         <Path
           d={linePath}
           fill="none"
-          stroke={theme.colors.accent}
-          strokeWidth={2.4}
+          stroke={theme.colors.purple500}
+          strokeWidth={compact ? 5.5 : 3}
           strokeLinecap="round"
           strokeLinejoin="round"
         />
 
-        <Circle cx={28} cy={startY} r={4} fill={mapSurface} stroke={theme.colors.textMuted} strokeWidth={1.5} />
-        <Circle cx={272} cy={endY} r={7} fill={theme.colors.accent} opacity={0.2} />
-        <Circle cx={272} cy={endY} r={3.5} fill={theme.colors.accent} />
+        {/* Start & end markers */}
+        <Circle
+          cx={24}
+          cy={startY}
+          r={compact ? 7 : 4.5}
+          fill={theme.colors.surface}
+          stroke={theme.colors.ink900}
+          strokeWidth={compact ? 2.5 : 2}
+        />
+        <Circle
+          cx={276}
+          cy={endY}
+          r={compact ? 11 : 8}
+          fill={theme.colors.purple500}
+          opacity={0.18}
+        />
+        <Circle
+          cx={276}
+          cy={endY}
+          r={compact ? 6.5 : 4.5}
+          fill={theme.colors.purple500}
+        />
       </Svg>
     </View>
   );
@@ -134,7 +170,7 @@ const styles = StyleSheet.create({
   progressTrack: {
     width: '100%',
     borderRadius: 4,
-    backgroundColor: theme.colors.surfaceRaised,
+    backgroundColor: theme.colors.ink100,
     overflow: 'hidden',
   },
   progressFill: {

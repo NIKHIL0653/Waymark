@@ -2,15 +2,27 @@ import React, { useEffect, useRef } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Home, Map, User, Users } from 'lucide-react-native';
+import { Compass, Home, User, Users } from 'lucide-react-native';
+import { EASING_STANDARD, MOTION_DURATION, useReduceMotion } from '@/components/ui/MotionPrimitives';
 import { theme } from '@/theme/tokens';
 import { TabKey } from '@/types/domain';
 
-const ITEMS: ReadonlyArray<{ key: TabKey; label: string; Icon: typeof Home }> = [
-  { key: 'pulse', label: 'Home', Icon: Home },
-  { key: 'quests', label: 'Explore', Icon: Map },
+const LEFT_ITEMS: ReadonlyArray<{
+  key: TabKey;
+  label: string;
+  Icon: typeof Home;
+}> = [
+  { key: 'pulse', label: 'Feed', Icon: Home },
+  { key: 'quests', label: 'Explore', Icon: Compass },
+];
+
+const RIGHT_ITEMS: ReadonlyArray<{
+  key: TabKey;
+  label: string;
+  Icon: typeof Home;
+}> = [
   { key: 'parties', label: 'Squads', Icon: Users },
-  { key: 'board', label: 'You', Icon: User },
+  { key: 'board', label: 'Profile', Icon: User },
 ];
 
 export function FloatingTabBar({
@@ -25,140 +37,202 @@ export function FloatingTabBar({
   onPressCheckIn: () => void;
 }): React.ReactElement {
   const insets = useSafeAreaInsets();
-  const recordScale = useRef(new Animated.Value(1)).current;
+  const reduced = useReduceMotion();
+  const bottomOffset = Math.max(14, insets.bottom + 8);
+  const fabScale = useRef(new Animated.Value(1)).current;
   const pulseScale = useRef(new Animated.Value(1)).current;
+  const pulseOpacity = useRef(new Animated.Value(0)).current;
+  const prevRecordingRef = useRef(false);
 
+  // Single purple pulse on recording start (respects reduced motion)
   useEffect(() => {
-    if (!isRecording) {
+    if (isRecording && !prevRecordingRef.current && !reduced) {
       pulseScale.setValue(1);
-      return;
+      pulseOpacity.setValue(0.45);
+      Animated.parallel([
+        Animated.timing(pulseScale, {
+          toValue: 1.55,
+          duration: 520,
+          easing: EASING_STANDARD,
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseOpacity, {
+          toValue: 0,
+          duration: 520,
+          easing: EASING_STANDARD,
+          useNativeDriver: true,
+        }),
+      ]).start();
     }
-    const pulse = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseScale, { toValue: 1.12, duration: 760, useNativeDriver: true }),
-        Animated.timing(pulseScale, { toValue: 1, duration: 760, useNativeDriver: true }),
-      ]),
-    );
-    pulse.start();
-    return () => pulse.stop();
-  }, [isRecording, pulseScale]);
+    prevRecordingRef.current = isRecording;
+  }, [isRecording, pulseOpacity, pulseScale, reduced]);
 
-  const selectTab = (key: TabKey) => {
-    void Haptics.selectionAsync().catch(() => {});
-    onSelectTab(key);
+  const animateFab = (toValue: number) => {
+    if (reduced) return;
+    Animated.timing(fabScale, {
+      toValue,
+      duration: MOTION_DURATION.tap,
+      easing: EASING_STANDARD,
+      useNativeDriver: true,
+    }).start();
+  };
+
+  const renderItem = ({ key, label, Icon }: { key: TabKey; label: string; Icon: typeof Home }) => {
+    const active = activeTab === key;
+    return (
+      <Pressable
+        key={key}
+        onPress={() => {
+          void Haptics.selectionAsync().catch(() => {});
+          onSelectTab(key);
+        }}
+        style={({ pressed }) => [styles.navItem, pressed && styles.navItemPressed]}
+        accessibilityRole="tab"
+        accessibilityState={{ selected: active }}
+        accessibilityLabel={label}
+      >
+        <Icon
+          size={19}
+          color={active ? theme.colors.purple500 : theme.colors.ink400}
+          strokeWidth={active ? 2.1 : 1.75}
+        />
+        <Text
+          style={[
+            styles.navLabel,
+            {
+              color: active ? theme.colors.purple500 : theme.colors.ink400,
+              fontFamily: active ? theme.font.sansSemibold : theme.font.sansMedium,
+            },
+          ]}
+        >
+          {label}
+        </Text>
+      </Pressable>
+    );
   };
 
   return (
-    <View style={[styles.dock, { bottom: Math.max(12, insets.bottom + 10) }]}>
-      <View style={styles.row}>
-        {ITEMS.slice(0, 2).map(({ key, label, Icon }) => (
-          <TabButton key={key} active={activeTab === key} label={label} Icon={Icon} onPress={() => selectTab(key)} />
-        ))}
-        <View style={styles.recordSlot}>
-          {isRecording ? (
-            <Animated.View style={[styles.recordPulse, { transform: [{ scale: pulseScale }] }]} pointerEvents="none" />
-          ) : null}
-          <View style={styles.recordContent}>
-            <Animated.View style={{ transform: [{ scale: recordScale }] }}>
-              <Pressable
-                onPressIn={() => Animated.spring(recordScale, { toValue: 0.92, useNativeDriver: true, speed: 24, bounciness: 4 }).start()}
-                onPressOut={() => Animated.spring(recordScale, { toValue: 1, useNativeDriver: true, speed: 20, bounciness: 5 }).start()}
-                onPress={() => {
-                  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-                  onPressCheckIn();
-                }}
-                style={styles.recordButton}
-                accessibilityRole="button"
-                accessibilityLabel={isRecording ? 'Open active quest recording' : 'Record quest path'}
-              >
-                <View style={styles.recordIconRing}>
-                  <View style={[styles.recordIconDot, isRecording && styles.recordIconStop]} />
-                </View>
-              </Pressable>
-            </Animated.View>
-            <Text style={styles.navLabel}>Record</Text>
-          </View>
-        </View>
-        {ITEMS.slice(2).map(({ key, label, Icon }) => (
-          <TabButton key={key} active={activeTab === key} label={label} Icon={Icon} onPress={() => selectTab(key)} />
-        ))}
+    <View style={[styles.wrap, { bottom: bottomOffset }]} pointerEvents="box-none">
+      <View style={styles.pill}>
+        <View style={styles.sideGroup}>{LEFT_ITEMS.map(renderItem)}</View>
+
+        <View style={styles.centerSpacer} />
+
+        <View style={styles.sideGroup}>{RIGHT_ITEMS.map(renderItem)}</View>
+      </View>
+
+      {/* Center 56px purple Record button raised above the floating pill */}
+      <View style={styles.recordAnchor} pointerEvents="box-none">
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.recordPulseRing,
+            { opacity: pulseOpacity, transform: [{ scale: pulseScale }] },
+          ]}
+        />
+        <Animated.View style={{ transform: [{ scale: fabScale }] }}>
+          <Pressable
+            onPressIn={() => animateFab(0.97)}
+            onPressOut={() => animateFab(1)}
+            onPress={() => {
+              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+              onPressCheckIn();
+            }}
+            style={styles.recordButton}
+            accessibilityRole="button"
+            accessibilityLabel={isRecording ? 'Open active recording' : 'Start recording'}
+          >
+            <View style={[styles.recordGlyph, isRecording && styles.recordGlyphStop]} />
+          </Pressable>
+        </Animated.View>
       </View>
     </View>
   );
 }
 
-function TabButton({
-  active,
-  label,
-  Icon,
-  onPress,
-}: {
-  active: boolean;
-  label: string;
-  Icon: typeof Home;
-  onPress: () => void;
-}): React.ReactElement {
-  return (
-    <Pressable
-      onPress={onPress}
-      style={({ pressed }) => [styles.navItem, pressed && styles.navItemPressed]}
-      accessibilityRole="tab"
-      accessibilityState={{ selected: active }}
-      accessibilityLabel={label}
-    >
-      <Icon size={19} color={active ? theme.colors.accent : theme.colors.textSecondary} strokeWidth={active ? 2 : 1.7} />
-      <Text style={[styles.navLabel, { color: active ? theme.colors.accent : theme.colors.textMuted }]}>{label}</Text>
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
-  dock: {
+  wrap: {
     position: 'absolute',
-    left: 12,
-    right: 12,
+    left: 20,
+    right: 20,
+    alignItems: 'center',
     zIndex: 40,
+  },
+  pill: {
+    width: '100%',
+    height: 60,
+    borderRadius: theme.radius.pill,
     backgroundColor: theme.colors.surface,
     borderWidth: 1,
-    borderColor: theme.colors.glassBorder,
-    borderRadius: 999,
-    ...theme.shadow.float,
-  },
-  row: {
+    borderColor: theme.colors.ink200,
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 62,
-    paddingHorizontal: 4,
+    justifyContent: 'space-between',
+    paddingHorizontal: 10,
+    ...theme.shadow.float,
+  },
+  sideGroup: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+  },
+  centerSpacer: {
+    width: 68,
   },
   navItem: {
-    flex: 1,
-    minWidth: 0,
-    height: 52,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 3,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: theme.radius.pill,
+    minWidth: 54,
   },
-  navItemPressed: { opacity: 0.65 },
-  navLabel: { fontFamily: theme.font.family, fontSize: 10, fontWeight: '600' },
-  recordSlot: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center' },
-  recordContent: { alignItems: 'center', gap: 2 },
-  recordButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+  navItemPressed: {
+    opacity: 0.72,
+    transform: [{ scale: 0.97 }],
+  },
+  navLabel: {
+    fontSize: 10.5,
+    letterSpacing: 0.1,
+  },
+  recordAnchor: {
+    position: 'absolute',
+    top: -16,
+    width: 56,
+    height: 56,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: theme.colors.accent,
   },
-  recordIconRing: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: theme.colors.textOnAccent, alignItems: 'center', justifyContent: 'center' },
-  recordIconDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: theme.colors.textOnAccent },
-  recordIconStop: { width: 8, height: 8, borderRadius: 1 },
-  recordPulse: {
+  recordPulseRing: {
     position: 'absolute',
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    borderWidth: 1.5,
-    borderColor: theme.colors.accent,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: theme.colors.purple500,
+  },
+  recordButton: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: theme.colors.purple500,
+    borderWidth: 3,
+    borderColor: theme.colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...theme.shadow.glowAccent,
+  },
+  recordGlyph: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: theme.colors.surface,
+  },
+  recordGlyphStop: {
+    width: 16,
+    height: 16,
+    borderRadius: 4,
+    backgroundColor: theme.colors.surface,
   },
 });

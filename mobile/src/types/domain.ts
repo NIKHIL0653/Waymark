@@ -17,6 +17,8 @@ export interface SpotModel {
   id: string;
   name: string;
   region: string;
+  lat?: number;
+  lng?: number;
   radius_meters: number;
   elevation_meters: number;
   points: number;
@@ -100,6 +102,7 @@ export interface PulsePostModel {
   quest_progress: string;
   caption: string;
   image_url: string | null;
+  route_points?: [number, number][];
   feed_scope: 'global' | 'following' | 'near_you';
   kudos_count: number;
   liked_by_me: boolean;

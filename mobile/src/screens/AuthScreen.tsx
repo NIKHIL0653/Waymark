@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import * as WebBrowser from 'expo-web-browser';
 import * as Google from 'expo-auth-session/providers/google';
 import * as AppleAuthentication from 'expo-apple-authentication';
@@ -9,15 +9,14 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import { ArrowLeft, ShieldCheck, X } from 'lucide-react-native';
+import { ShieldCheck, X } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
-import { isOAuthConfigured } from '@/services/oauth';
+import { isOAuthConfigured, OAuthProvider } from '@/services/oauth';
 import { BrandSplashMark } from '@/screens/SplashScreen';
 import { Button, InputField } from '@/components/ui/Primitives';
 import { theme } from '@/theme/tokens';
@@ -57,67 +56,6 @@ function AppleLogo(): React.ReactElement {
   );
 }
 
-function GoogleSignInButton(): React.ReactElement {
-  const { loginWithOAuth } = useApp();
-  const { showToast } = useToast();
-  const [oauthLoading, setOauthLoading] = useState(false);
-  const webRedirectUri =
-    Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : undefined;
-  const [googleRequest, googleResponse, promptGoogleAsync] = Google.useIdTokenAuthRequest({
-    webClientId: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID || undefined,
-    iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || undefined,
-    androidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || undefined,
-    redirectUri: webRedirectUri,
-  });
-
-  useEffect(() => {
-    if (!googleResponse) return;
-    if (googleResponse.type === 'success') {
-      const idToken = googleResponse.params?.id_token;
-      if (!idToken) {
-        showToast({ kind: 'error', title: 'Google sign-in failed', description: 'No ID token returned.' });
-        setOauthLoading(false);
-        return;
-      }
-      loginWithOAuth('google', idToken)
-        .catch(() => {})
-        .finally(() => setOauthLoading(false));
-    } else if (googleResponse.type === 'error') {
-      showToast({
-        kind: 'error',
-        title: 'Google sign-in failed',
-        description: googleResponse.error?.message || 'Please check OAuth redirect URI settings.',
-      });
-      setOauthLoading(false);
-    } else {
-      setOauthLoading(false);
-    }
-  }, [googleResponse, loginWithOAuth, showToast]);
-
-  const handlePress = async () => {
-    if (!googleRequest) return;
-    setOauthLoading(true);
-    try {
-      await promptGoogleAsync();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Please try again.';
-      showToast({ kind: 'error', title: 'Google sign-in failed', description: msg });
-      setOauthLoading(false);
-    }
-  };
-
-  return (
-    <Button
-      label="Continue with Google"
-      variant="social"
-      icon={<GoogleLogo />}
-      loading={oauthLoading}
-      disabled={!googleRequest || oauthLoading}
-      onPress={() => void handlePress()}
-    />
-  );
-}
-
 export function AuthScreen({
   initialMode = 'signup',
   onClose,
@@ -141,15 +79,9 @@ export function AuthScreen({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [otpCode, setOtpCode] = useState('');
-  const otpInputRef = useRef<TextInput | null>(null);
-  const [otpFocused, setOtpFocused] = useState(false);
-  const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [oauthLoading, setOauthLoading] = useState<'apple' | null>(null);
-  const showGoogleAuth = isOAuthConfigured('google');
-  const showAppleAuth = Platform.OS === 'ios' || Boolean(process.env.EXPO_PUBLIC_APPLE_CLIENT_ID);
-  const showSocialAuth = showGoogleAuth || showAppleAuth;
+  const [oauthLoading, setOauthLoading] = useState<OAuthProvider | null>(null);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -157,13 +89,69 @@ export function AuthScreen({
     return () => clearTimeout(timer);
   }, [resendCooldown]);
 
-  const handleAppleOAuth = async () => {
-    // Apple Sign-In is native on iOS; Web and Android use email sign-in.
+  const webRedirectUri =
+    Platform.OS === 'web' && typeof window !== 'undefined'
+      ? window.location.origin
+      : undefined;
+
+  const [googleRequest, googleResponse, promptGoogleAsync] = Google.useIdTokenAuthRequest({
+    webClientId: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID || undefined,
+    iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || undefined,
+    androidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || undefined,
+    redirectUri: webRedirectUri,
+  });
+
+  useEffect(() => {
+    if (!googleResponse) return;
+    if (googleResponse.type === 'success') {
+      const idToken = googleResponse.params?.id_token;
+      if (!idToken) {
+        showToast({ kind: 'error', title: 'Google sign-in failed', description: 'No ID token returned.' });
+        setOauthLoading(null);
+        return;
+      }
+      loginWithOAuth('google', idToken)
+        .catch(() => {})
+        .finally(() => setOauthLoading(null));
+    } else if (googleResponse.type === 'error') {
+      showToast({
+        kind: 'error',
+        title: 'Google sign-in failed',
+        description: googleResponse.error?.message || 'Please check OAuth redirect URI settings.',
+      });
+      setOauthLoading(null);
+    } else {
+      setOauthLoading(null);
+    }
+  }, [googleResponse, loginWithOAuth, showToast]);
+
+  const handleOAuth = async (provider: OAuthProvider) => {
+    if (provider === 'google') {
+      if (!isOAuthConfigured('google') || !googleRequest) {
+        showToast({
+          kind: 'warning',
+          title: 'Google sign-in not ready',
+          description: 'Verify EXPO_PUBLIC_GOOGLE_CLIENT_ID is set and reload.',
+        });
+        return;
+      }
+      setOauthLoading('google');
+      try {
+        await promptGoogleAsync();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Please try again.';
+        showToast({ kind: 'error', title: 'Google sign-in failed', description: msg });
+        setOauthLoading(null);
+      }
+      return;
+    }
+
+    // Apple Sign-In (native on iOS; honest message on Web/Android without Services ID)
     if (Platform.OS !== 'ios') {
       showToast({
         kind: 'info',
         title: 'Apple Sign-In is iOS native',
-        description: 'Use Email + OTP on Web/Android.',
+        description: 'Use Google or Email + OTP on Web/Android.',
       });
       return;
     }
@@ -200,10 +188,9 @@ export function AuthScreen({
     }
     setLoading(true);
     try {
-      const { cooldownSeconds, devCode } = await sendEmailOtp(email.trim(), purpose);
+      const { cooldownSeconds } = await sendEmailOtp(email.trim(), purpose);
       setOtpPurpose(purpose);
       setOtpCode('');
-      setDevOtpHint(devCode ?? null);
       setResendCooldown(cooldownSeconds);
       setMode('otp');
     } catch (err) {
@@ -260,13 +247,28 @@ export function AuthScreen({
     try {
       if (mode === 'signup') {
         const derivedName = cleanEmail.split('@')[0]?.replace(/[._-]+/g, ' ') || 'Explorer';
-        await signup(cleanEmail, password, derivedName);
-        const { cooldownSeconds, devCode } = await sendEmailOtp(cleanEmail, 'verify_email');
-        setOtpPurpose('verify_email');
+        let otpPurposeNext: 'verify_email' | 'login' = 'verify_email';
+        try {
+          await signup(cleanEmail, password, derivedName);
+        } catch (err) {
+          const code = (err as { code?: string })?.code;
+          if (code === 'email_taken') {
+            // Existing account — gracefully send login OTP instead of stranding the user.
+            otpPurposeNext = 'login';
+          } else {
+            throw err;
+          }
+        }
+        setOtpPurpose(otpPurposeNext);
         setOtpCode('');
-        setDevOtpHint(devCode ?? null);
-        setResendCooldown(cooldownSeconds);
         setMode('otp');
+        try {
+          const { cooldownSeconds } = await sendEmailOtp(cleanEmail, otpPurposeNext);
+          setResendCooldown(cooldownSeconds);
+        } catch (otpErr) {
+          const msg = otpErr instanceof Error ? otpErr.message : 'Could not send verification code. Tap Resend.';
+          showToast({ kind: 'error', title: 'Email delivery failed', description: msg });
+        }
       } else {
         await login(cleanEmail, password);
       }
@@ -294,20 +296,24 @@ export function AuthScreen({
       >
         {/* Top Bar with Close button */}
         <View style={styles.topRow}>
-          <View style={styles.brandRow}>
-            <BrandSplashMark size={18} />
-            <Text style={styles.brandName}>Waymark</Text>
-            <View style={[styles.statusDot, { backgroundColor: backendOnline ? theme.colors.positive : theme.colors.textMuted }]} />
+          <View style={styles.brandChip}>
+            <BrandSplashMark size={16} />
+            <Text style={styles.brandChipText}>Waymark</Text>
+            <View
+              style={[
+                styles.statusDot,
+                { backgroundColor: backendOnline ? theme.colors.positive : theme.colors.gold },
+              ]}
+            />
           </View>
           {onClose ? (
             <Pressable
-              onPress={() => (mode === 'otp' ? setMode('login') : onClose())}
-              style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.65 }]}
+              onPress={onClose}
+              style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.72 }]}
               hitSlop={10}
-              accessibilityRole="button"
-              accessibilityLabel={mode === 'otp' ? 'Back to sign in' : 'Back to welcome'}
+              accessibilityLabel="Back to welcome"
             >
-              {mode === 'otp' ? <ArrowLeft size={21} color={theme.colors.textPrimary} strokeWidth={1.8} /> : <X size={20} color={theme.colors.textPrimary} strokeWidth={1.8} />}
+              <X size={20} color={theme.colors.textPrimary} strokeWidth={2} />
             </Pressable>
           ) : null}
         </View>
@@ -316,53 +322,33 @@ export function AuthScreen({
         <View style={styles.headerBlock}>
           <Text style={styles.headline}>
             {mode === 'otp'
-              ? 'We sent you a code'
+              ? 'Check your email'
               : mode === 'signup'
                 ? 'Create an Account'
                 : 'Welcome back'}
           </Text>
           <Text style={styles.subhead}>
-            {mode === 'otp' ? (
-              <>Please enter the 6-digit code sent to{' '}<Text style={styles.emailEmphasis}>{email.trim().toLowerCase()}.</Text></>
-            ) : mode === 'signup' ? (
-              'Save your quests, badges, and streaks securely.'
-            ) : (
-              'Sign in with your email and password, or request a one-time code.'
-            )}
+            {mode === 'otp'
+              ? `Enter the 6-digit code sent to ${email.trim().toLowerCase()}.`
+              : mode === 'signup'
+                ? 'Save your quests, badges, and streaks securely.'
+                : Platform.OS === 'ios' || Boolean(process.env.EXPO_PUBLIC_APPLE_CLIENT_ID)
+                  ? 'Sign in with Google, Apple, password, or an email code.'
+                  : 'Sign in with Google, password, or a 6-digit email code.'}
           </Text>
         </View>
 
         {mode === 'otp' ? (
-          <View style={styles.otpForm}>
-            <Text style={styles.otpLabel}>6-digit verification code</Text>
-            <Pressable onPress={() => otpInputRef.current?.focus()} style={styles.otpCellRow} accessibilityLabel="Enter your six-digit code">
-              <TextInput
-                ref={otpInputRef}
-                value={otpCode}
-                onChangeText={(value) => setOtpCode(value.replace(/\D/g, '').slice(0, 6))}
-                onFocus={() => setOtpFocused(true)}
-                onBlur={() => setOtpFocused(false)}
-                keyboardType="number-pad"
-                textContentType="oneTimeCode"
-                autoComplete="sms-otp"
-                maxLength={6}
-                accessibilityLabel="Six-digit verification code"
-                style={styles.otpInput}
-              />
-              <View style={styles.otpCells} pointerEvents="none">
-                {Array.from({ length: 6 }, (_, index) => (
-                  <View key={index} style={[styles.otpCell, otpFocused && index === Math.min(otpCode.length, 5) && styles.otpCellActive]}>
-                    <Text style={styles.otpDigit}>{otpCode[index] ?? ''}</Text>
-                  </View>
-                ))}
-              </View>
-            </Pressable>
-            {devOtpHint ? (
-              <Text style={styles.legalText}>
-                Dev mode code: <Text style={styles.switchAccent}>{devOtpHint}</Text> (add{' '}
-                <Text style={styles.legalLink}>RESEND_API_KEY</Text> to send real emails)
-              </Text>
-            ) : null}
+          <View style={styles.form}>
+            <InputField
+              label="6-digit verification code"
+              placeholder="000000"
+              value={otpCode}
+              onChangeText={(t) => setOtpCode(t.replace(/\D/g, '').slice(0, 6))}
+              keyboardType="number-pad"
+              maxLength={6}
+              style={{ letterSpacing: 6, textAlign: 'center', fontSize: 20 }}
+            />
             <Button
               label="Verify & Continue"
               variant="accent"
@@ -389,28 +375,34 @@ export function AuthScreen({
           </View>
         ) : (
           <>
-            {showSocialAuth ? (
-              <>
-                <View style={styles.socialGroup}>
-                  {showGoogleAuth ? <GoogleSignInButton /> : null}
-                  {showAppleAuth ? (
-                    <Button
-                      label="Continue with Apple"
-                      variant="social"
-                      icon={<AppleLogo />}
-                      loading={oauthLoading === 'apple'}
-                      disabled={oauthLoading !== null}
-                      onPress={() => void handleAppleOAuth()}
-                    />
-                  ) : null}
-                </View>
-                <View style={styles.dividerRow}>
-                  <View style={styles.dividerLine} />
-                  <Text style={styles.dividerText}>or</Text>
-                  <View style={styles.dividerLine} />
-                </View>
-              </>
-            ) : null}
+            {/* Social SSO Pill Buttons */}
+            <View style={styles.socialGroup}>
+              <Button
+                label="Continue with Google"
+                variant="social"
+                icon={<GoogleLogo />}
+                loading={oauthLoading === 'google'}
+                disabled={oauthLoading !== null}
+                onPress={() => void handleOAuth('google')}
+              />
+              {Platform.OS === 'ios' || Boolean(process.env.EXPO_PUBLIC_APPLE_CLIENT_ID) ? (
+                <Button
+                  label="Continue with Apple"
+                  variant="social"
+                  icon={<AppleLogo />}
+                  loading={oauthLoading === 'apple'}
+                  disabled={oauthLoading !== null}
+                  onPress={() => void handleOAuth('apple')}
+                />
+              ) : null}
+            </View>
+
+            {/* Clean Divider */}
+            <View style={styles.dividerRow}>
+              <View style={styles.dividerLine} />
+              <Text style={styles.dividerText}>or</Text>
+              <View style={styles.dividerLine} />
+            </View>
 
             {/* Email Form */}
             <View style={styles.form}>
@@ -500,22 +492,46 @@ const styles = StyleSheet.create({
   },
   scroll: {
     flexGrow: 1,
-    paddingHorizontal: 20,
-    gap: 22,
+    paddingHorizontal: 22,
+    gap: 20,
   },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  brandName: { fontFamily: theme.font.family, color: theme.colors.textPrimary, fontSize: 16, fontWeight: '700' },
+  brandChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.glassBorder,
+  },
+  brandChipText: {
+    fontFamily: theme.font.family,
+    color: theme.colors.textPrimary,
+    fontSize: 13,
+    fontWeight: '500',
+  },
   statusDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
   },
-  closeBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  closeBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.glassBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   headerBlock: {
     gap: 6,
     marginTop: 4,
@@ -523,31 +539,26 @@ const styles = StyleSheet.create({
   headline: {
     fontFamily: theme.font.family,
     color: theme.colors.textPrimary,
-    fontSize: 30,
-    fontWeight: '800',
-    letterSpacing: -0.7,
-    lineHeight: 36,
+    fontSize: 28,
+    fontWeight: '500',
+    letterSpacing: -0.6,
+    lineHeight: 34,
   },
-  emailEmphasis: { color: theme.colors.textPrimary, fontWeight: '700' },
-  otpForm: { gap: 18, paddingTop: 8 },
-  otpLabel: { color: theme.colors.textSecondary, fontFamily: theme.font.family, fontSize: 14, fontWeight: '600' },
-  otpCellRow: { position: 'relative' },
-  otpInput: { ...StyleSheet.absoluteFillObject, zIndex: 1, opacity: 0.01, color: 'transparent', fontSize: 24 },
-  otpCells: { flexDirection: 'row', gap: 7 },
-  otpCell: { flex: 1, minWidth: 0, height: 56, borderWidth: 1, borderColor: theme.colors.glassBorder, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.surface },
-  otpCellActive: { borderColor: theme.colors.accent, borderBottomWidth: 2 },
-  otpDigit: { color: theme.colors.textPrimary, fontFamily: theme.font.family, fontSize: 23, fontWeight: '600', fontVariant: ['tabular-nums'] },
   subhead: {
     fontFamily: theme.font.family,
     color: theme.colors.textSecondary,
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '400',
-    lineHeight: 22,
+    lineHeight: 24,
   },
   socialGroup: {
     gap: 12,
   },
-  dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 2 },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
   dividerLine: {
     flex: 1,
     height: 1,

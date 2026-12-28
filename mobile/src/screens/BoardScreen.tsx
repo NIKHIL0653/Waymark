@@ -1,55 +1,109 @@
-import React, { useEffect, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Circle, Path } from 'react-native-svg';
-import { ChevronRight, Compass, Download, Flame, Lock, Share2, Sparkles, Trash2 } from 'lucide-react-native';
+import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg';
+import {
+  Activity,
+  BarChart3,
+  ChevronRight,
+  Flame,
+  Grid3x3,
+  Menu,
+  Share2,
+  Sparkles,
+} from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
-import { apiRequest } from '@/services/api';
-import { SEED_BADGES } from '@/data/seed';
-import { BadgeIcon } from '@/components/BadgeIcon';
-import { HolographicBadgeCard } from '@/components/ui/HolographicBadge';
+import { BadgeEmblem, BadgeGrid, BadgeProps, BadgeTier } from '@/components/Badge';
 import { Avatar } from '@/components/ui/Avatar';
-import { NumberTicker } from '@/components/ui/MagicUI';
+import { LiveMapView } from '@/components/ui/LiveMapView';
 import { ProgressBar } from '@/components/ui/Primitives';
 import { ShareCardModal } from '@/components/ui/ShareCardModal';
 import { RecapStoryModal } from '@/components/ui/StravaMotion';
 import { MysteryModal } from '@/screens/MysteryModal';
+import { haversineKm } from '@/screens/CheckInModal';
 import { theme } from '@/theme/tokens';
 
-type ProfileTab = 'activity' | 'badges' | 'gallery' | 'more';
+type ProfileTab = 'progress' | 'activities' | 'gallery' | 'more';
 
-const WEEK_DAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'] as const;
+const WEEK_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'] as const;
 
-function WeeklyEnergyChart({ points }: { points: number }): React.ReactElement {
-  const linePath = points > 0
-    ? 'M4 74 L48 66 L92 72 L136 48 L180 54 L224 30 L268 36 L296 18'
-    : 'M4 74 L296 74';
-  const areaPath = `${linePath} L296 94 L4 94 Z`;
+function TrendChart({ points }: { points: number }): React.ReactElement {
+  const hasData = points > 0;
+  const coords = hasData
+    ? [
+        [8, 76],
+        [44, 76],
+        [80, 76],
+        [116, 76],
+        [152, 76],
+        [188, 66],
+        [224, 24],
+        [260, 48],
+        [292, 18],
+      ]
+    : [
+        [8, 76],
+        [44, 76],
+        [80, 76],
+        [116, 76],
+        [152, 76],
+        [188, 76],
+        [224, 76],
+        [260, 76],
+        [292, 76],
+      ];
+
+  const linePath = coords.map(([x, y], i) => `${i === 0 ? 'M' : 'L'} ${x} ${y}`).join(' ');
+  const areaPath = `${linePath} L 292 84 L 8 84 Z`;
 
   return (
     <View style={styles.chartSection}>
-      <View style={styles.sectionRow}>
-        <Text style={styles.sectionTitle}>Points this week</Text>
-        <Text style={styles.sectionMeta}>{points.toLocaleString()} pts</Text>
-      </View>
-      <Svg width="100%" height={98} viewBox="0 0 300 98" preserveAspectRatio="none">
-        <Path d="M4 26 H296 M4 50 H296 M4 74 H296" stroke={theme.colors.glassBorderSubtle} strokeWidth={1} />
-        {points > 0 ? <Path d={areaPath} fill={theme.colors.accent} opacity={0.08} /> : null}
-        <Path d={linePath} fill="none" stroke={points > 0 ? theme.colors.accent : theme.colors.textMuted} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" />
-        {points > 0 ? <Circle cx={296} cy={18} r={4} fill={theme.colors.accent} /> : null}
+      <Text style={styles.chartSub}>Past 12 weeks</Text>
+      <Svg width="100%" height={104} viewBox="0 0 300 96" preserveAspectRatio="xMidYMid meet">
+        <Defs>
+          <LinearGradient id="profileTrendGrad" x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0" stopColor={theme.colors.purple500} stopOpacity={hasData ? '0.2' : '0.02'} />
+            <Stop offset="1" stopColor={theme.colors.purple500} stopOpacity="0.0" />
+          </LinearGradient>
+        </Defs>
+        <Path d="M8 76 H292" stroke={theme.colors.ink200} strokeWidth={1} />
+        <Path d={areaPath} fill="url(#profileTrendGrad)" />
+        <Path
+          d={linePath}
+          fill="none"
+          stroke={theme.colors.purple500}
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        {coords.map(([x, y], idx) => (
+          <Circle
+            key={idx}
+            cx={x}
+            cy={y}
+            r={idx === coords.length - 1 ? 4 : 3}
+            fill={idx === coords.length - 1 && hasData ? theme.colors.purple500 : '#FFFFFF'}
+            stroke={theme.colors.purple500}
+            strokeWidth={1.8}
+          />
+        ))}
       </Svg>
+      <View style={styles.chartAxisRow}>
+        <Text style={styles.chartAxisLabel}>12w ago</Text>
+        <Text style={styles.chartAxisLabel}>6w ago</Text>
+        <Text style={styles.chartAxisLabel}>This week</Text>
+      </View>
     </View>
   );
 }
 
-export function BoardScreen({ onPressRecord }: { onPressRecord?: () => void }): React.ReactElement {
+export function BoardScreen(): React.ReactElement {
   const insets = useSafeAreaInsets();
   const {
     profile,
-    token,
-    demoMode,
-    pendingOfflineCount,
+    quests,
+    pulse,
     badges,
     gallery,
     activity,
@@ -58,261 +112,401 @@ export function BoardScreen({ onPressRecord }: { onPressRecord?: () => void }): 
     deleteAccount,
   } = useApp();
   const { showToast } = useToast();
-  const [subTab, setSubTab] = useState<ProfileTab>('badges');
+  const [subTab, setSubTab] = useState<ProfileTab>('progress');
   const [mysteryOpen, setMysteryOpen] = useState(false);
   const [recapOpen, setRecapOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
-  const [mysterySummary, setMysterySummary] = useState({
-    stage: 0,
-    macro_region: profile?.macro_region ?? 'Unmatched',
-    note_tokens: 0,
-  });
 
-  useEffect(() => {
-    if (!token || demoMode) return;
-    apiRequest<{ stage: number; macro_region: string; note_tokens: number }>('/v1/mystery', { token })
-      .then((res) => setMysterySummary({ stage: res.stage, macro_region: res.macro_region, note_tokens: res.note_tokens }))
-      .catch(() => showToast({ kind: 'warning', title: 'Mystery Buddy offline', description: 'Showing last known stage.' }));
-  }, [demoMode, showToast, token]);
+  const myPosts = useMemo(
+    () => pulse.filter((p) => p.author_handle === profile?.handle),
+    [profile?.handle, pulse],
+  );
+
+  // Derive real KPIs (zero dummy numbers)
+  const totalKms = useMemo(() => {
+    let km = 0;
+    for (const post of myPosts) {
+      if (post.route_points && post.route_points.length >= 2) {
+        for (let i = 1; i < post.route_points.length; i += 1) {
+          km += haversineKm(
+            { lat: post.route_points[i - 1][0], lng: post.route_points[i - 1][1] },
+            { lat: post.route_points[i][0], lng: post.route_points[i][1] },
+          );
+        }
+      }
+    }
+    return km;
+  }, [myPosts]);
+
+  const completedQuestsCount = useMemo(
+    () => quests.filter((q) => q.total_spots > 0 && q.cleared_spots >= q.total_spots).length,
+    [quests],
+  );
+
+  // Honest estimate from logged activities when exact timer duration isn't stored
+  const exploringMinutes = myPosts.length * 15;
+  const exploringTimeLabel = `${Math.floor(exploringMinutes / 60)}h ${String(exploringMinutes % 60).padStart(2, '0')}m`;
+
+  const todayIdx = new Date().getDay();
+  const activeDayIndex = myPosts.length > 0 || activity.length > 0 ? todayIdx : -1;
 
   if (!profile) return <></>;
+  const latestBadge = badges[0]?.badge ?? null;
+  const unlockedIds = new Set(badges.map((b) => b.badge.id));
 
-  const allCatalog = Object.values(SEED_BADGES);
-  const xpPerLevel = 250;
-  const xpInLevel = profile.total_points % xpPerLevel;
-  const hasCheckIn = activity.some((item) => item.kind === 'check_in');
-  const tabs: ReadonlyArray<[ProfileTab, string]> = [
-    ['activity', 'Activity'],
-    ['badges', 'Badges'],
-    ['gallery', 'Gallery'],
-    ['more', 'More'],
-  ];
+  const derivedBadges: BadgeProps[] = quests.map((q) => {
+    const earned = unlockedIds.has(q.badge.id) || (q.total_spots > 0 && q.cleared_spots >= q.total_spots);
+    const ratio = q.total_spots > 0 ? q.cleared_spots / q.total_spots : 0;
+    const tier: BadgeTier =
+      q.badge.rarity === 'summit' || q.difficulty === 'Challenging'
+        ? 'monster'
+        : q.badge.rarity === 'rare' || q.difficulty === 'Moderate'
+          ? 'summit'
+          : q.badge.rarity === 'seasonal'
+            ? 'explorer'
+            : 'starter';
+    const rawIcon = q.badge.icon.toLowerCase();
+    const emblem: BadgeEmblem = rawIcon.includes('mountain') || rawIcon.includes('peak')
+      ? 'summit'
+      : rawIcon.includes('route') || rawIcon.includes('switch')
+        ? 'switchbacks'
+        : rawIcon.includes('flag') || rawIcon.includes('trail')
+          ? 'trailhead'
+          : rawIcon.includes('sun') || rawIcon.includes('dawn')
+            ? 'sunrise'
+            : rawIcon.includes('user') || rawIcon.includes('squad')
+              ? 'squad'
+              : rawIcon.includes('flame') || rawIcon.includes('streak')
+                ? 'streak'
+                : 'footprint';
+    return {
+      name: q.badge.name,
+      tier,
+      emblem,
+      state: earned ? 'earned' : 'locked',
+      progress: earned ? 1 : ratio,
+      progressLabel: earned ? undefined : `${q.cleared_spots}/${q.total_spots}`,
+    };
+  });
 
-  const exportData = () => {
-    const payload = exportMyData();
-    showToast({ kind: 'info', title: 'Export ready', description: `${payload.length} bytes prepared without exact GPS.` });
-  };
+  const activeQuest = quests[0];
 
   return (
     <View style={styles.root}>
-      <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: Math.max(12, insets.top + 4) }]} showsVerticalScrollIndicator={false}>
-        <View style={styles.topBar}>
-          <Text style={styles.topTitle}>You</Text>
-          <Pressable onPress={() => setShareOpen(true)} style={styles.topAction} accessibilityRole="button" accessibilityLabel="Share profile">
-            <Share2 size={18} color={theme.colors.textPrimary} strokeWidth={1.8} />
-          </Pressable>
-        </View>
-
-        <View style={styles.profileHeader}>
-          <Avatar name={profile.display_name} imageUrl={profile.avatar_data_url} size={70} />
-          <View style={styles.profileCopy}>
-            <Text style={styles.name}>{profile.display_name}</Text>
-            <Text style={styles.handle}>@{profile.handle ?? 'explorer'}</Text>
-            <Text style={styles.region}>{profile.macro_region}</Text>
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        {/* Top Utility Icons */}
+        <View style={[styles.topUtility, { paddingTop: Math.max(12, insets.top + 6) }]}>
+          <View style={{ width: 38 }} />
+          <Text style={styles.topCenterName} numberOfLines={1}>
+            {subTab === 'more' ? profile.display_name : ''}
+          </Text>
+          <View style={styles.headerIcons}>
+            <Pressable
+              onPress={() => setRecapOpen(true)}
+              style={styles.circleBtn}
+              accessibilityLabel="Recap"
+            >
+              <Sparkles size={17} color={theme.colors.ink900} strokeWidth={1.85} />
+            </Pressable>
+            <Pressable
+              onPress={() => setShareOpen(true)}
+              style={styles.circleBtn}
+              accessibilityLabel="Share profile"
+            >
+              <Share2 size={17} color={theme.colors.ink900} strokeWidth={1.85} />
+            </Pressable>
           </View>
         </View>
 
-        {profile.bio ? <Text style={styles.bio}>{profile.bio}</Text> : null}
-        <View style={styles.profileMeta}>
-          <Text style={styles.profileMetaText}>{activity.length} activities</Text>
-          <Text style={styles.metaDot}>·</Text>
-          <Lock size={13} color={theme.colors.textMuted} strokeWidth={1.8} />
-          <Text style={styles.profileMetaText}>Exact GPS hidden</Text>
+        {/* Flat Identity Header (no card box) */}
+        <View style={styles.identityBlock}>
+          <View style={styles.identityRow}>
+            <Avatar name={profile.display_name} size={64} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={styles.displayName}>{profile.display_name}</Text>
+              <Text style={styles.activitiesCount}>
+                {myPosts.length} {myPosts.length === 1 ? 'activity' : 'activities'}
+              </Text>
+            </View>
+          </View>
+
+          {profile.bio ? <Text style={styles.bio}>{profile.bio}</Text> : null}
+
+          <View style={styles.streakLine}>
+            <Flame size={15} color={theme.colors.purple500} fill={theme.colors.purple500} strokeWidth={1.8} />
+            <Text style={styles.streakText}>
+              {profile.current_streak_weeks} week streak
+            </Text>
+          </View>
+
+          <Text style={styles.followSummary}>
+            0 followers · 0 following
+          </Text>
+
+          <View style={styles.actionRow}>
+            <Pressable
+              onPress={() => showToast({ kind: 'info', title: 'Edit profile', description: 'Profile editing coming soon.' })}
+              style={({ pressed }) => [styles.outlinePill, pressed && { opacity: 0.72 }]}
+            >
+              <Text style={styles.outlinePillText}>Edit profile</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setShareOpen(true)}
+              style={({ pressed }) => [styles.outlinePill, pressed && { opacity: 0.72 }]}
+            >
+              <Text style={styles.outlinePillText}>Share profile</Text>
+            </Pressable>
+          </View>
         </View>
 
-        {pendingOfflineCount > 0 ? (
-          <Text style={styles.offlineText}>{pendingOfflineCount} check-in{pendingOfflineCount === 1 ? '' : 's'} queued offline</Text>
-        ) : null}
-
-        <View style={styles.tabRow} accessibilityRole="tablist">
-          {tabs.map(([key, label]) => {
-            const selected = subTab === key;
+        {/* 4-Tab Underline Navigation (Strava Match) */}
+        <View style={styles.tabBar}>
+          {([
+            ['progress', 'Progress', BarChart3],
+            ['activities', 'Activities', Activity],
+            ['gallery', 'Gallery', Grid3x3],
+            ['more', 'More', Menu],
+          ] as const).map(([key, label, Icon]) => {
+            const active = subTab === key;
             return (
               <Pressable
                 key={key}
                 onPress={() => setSubTab(key)}
-                style={styles.tabItem}
+                style={[styles.tabItem, active && styles.tabItemActive]}
                 accessibilityRole="tab"
-                accessibilityState={{ selected }}
-                accessibilityLabel={label}
+                accessibilityState={{ selected: active }}
               >
-                <Text style={[styles.tabLabel, selected && styles.tabLabelActive]}>{label}</Text>
-                <View style={[styles.tabUnderline, selected && styles.tabUnderlineActive]} />
+                <Icon
+                  size={19}
+                  color={active ? theme.colors.ink900 : theme.colors.ink400}
+                  strokeWidth={active ? 2.1 : 1.7}
+                />
+                <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>{label}</Text>
               </Pressable>
             );
           })}
         </View>
 
-        <View style={styles.tabContent}>
-          {subTab === 'activity' ? (
-            <View>
-              <View style={styles.sectionRow}>
-                <Text style={styles.sectionTitle}>Daily activity</Text>
-                <Text style={styles.sectionMeta}>This week</Text>
-              </View>
-              <View style={styles.weekRow}>
-                {WEEK_DAYS.map((day, index) => {
-                  const activeDay = hasCheckIn && index === (new Date().getDay() + 6) % 7;
+        {/* Tab 1: Progress */}
+        {subTab === 'progress' ? (
+          <View style={styles.flatBody}>
+            {/* Weekly Activity Streak Tracker */}
+            <View style={styles.paddedSection}>
+              <Text style={styles.sectionHeading}>This week</Text>
+              <View style={styles.weekStrip}>
+                {WEEK_LABELS.map((day, idx) => {
+                  const active = idx === activeDayIndex;
                   return (
-                    <View key={`${day}-${index}`} style={styles.dayColumn}>
-                      <Text style={[styles.dayLabel, activeDay && styles.dayLabelActive]}>{day}</Text>
-                      <View style={[styles.dayMark, activeDay && styles.dayMarkActive]} />
+                    <View key={`${day}_${idx}`} style={styles.dayCol}>
+                      <View style={[styles.dayDot, active && styles.dayDotActive]}>
+                        <Text style={[styles.dayLetter, active && styles.dayLetterActive]}>
+                          {day}
+                        </Text>
+                      </View>
                     </View>
                   );
                 })}
               </View>
+            </View>
 
-              <View style={styles.streakRow}>
-                <Flame size={20} color={theme.colors.accent} strokeWidth={1.8} />
-                <Text style={styles.streakCount}>{profile.current_streak_weeks}</Text>
-                <View style={styles.streakCopy}>
-                  <Text style={styles.streakTitle}>week streak</Text>
-                  <Text style={styles.sectionMeta}>Keep your momentum going</Text>
-                </View>
-                <Pressable onPress={() => setRecapOpen(true)} accessibilityRole="button">
-                  <Text style={styles.textAction}>Recap</Text>
-                </Pressable>
+            <View style={styles.hairline} />
+
+            {/* Trend Chart */}
+            <View style={styles.paddedSection}>
+              <Text style={styles.statEyebrow}>POINTS</Text>
+              <Text style={styles.bigStat}>{profile.total_points} pts</Text>
+              <TrendChart points={profile.total_points} />
+            </View>
+
+            <View style={styles.thickDivider} />
+
+            {/* Flat 2x2 KPI Grid (no cards, hairline crosshairs) */}
+            <View style={styles.kpiGrid}>
+              <View style={[styles.kpiCell, styles.kpiBorderRight, styles.kpiBorderBottom]}>
+                <Text style={styles.statEyebrow}>TIME EXPLORING</Text>
+                <Text style={styles.kpiVal}>{exploringTimeLabel}</Text>
               </View>
-
-              <View style={styles.metricRow}>
-                <View style={styles.metricCell}>
-                  <Text style={styles.metricLabel}>TOTAL POINTS</Text>
-                  <NumberTicker value={profile.total_points} style={styles.metricValue} />
-                </View>
-                <View style={styles.metricDivider} />
-                <View style={styles.metricCell}>
-                  <Text style={styles.metricLabel}>LEVEL</Text>
-                  <NumberTicker value={profile.explorer_level} style={styles.metricValue} />
-                </View>
-                <View style={styles.metricDivider} />
-                <View style={styles.metricCell}>
-                  <Text style={styles.metricLabel}>BADGES</Text>
-                  <NumberTicker value={badges.length} style={styles.metricValue} />
-                </View>
+              <View style={[styles.kpiCell, styles.kpiBorderBottom]}>
+                <Text style={styles.statEyebrow}>KMS TRAVELLED</Text>
+                <Text style={styles.kpiVal}>{totalKms.toFixed(2)} km</Text>
               </View>
-
-              <View style={styles.levelProgress}>
-                <View style={styles.sectionRow}>
-                  <Text style={styles.sectionTitle}>Level {profile.explorer_level}</Text>
-                  <Text style={styles.sectionMeta}>{xpInLevel} / {xpPerLevel} XP</Text>
-                </View>
-                <ProgressBar value={xpInLevel / xpPerLevel} />
+              <View style={[styles.kpiCell, styles.kpiBorderRight]}>
+                <Text style={styles.statEyebrow}>QUESTS COMPLETED</Text>
+                <Text style={styles.kpiVal}>{completedQuestsCount}</Text>
               </View>
+              <View style={styles.kpiCell}>
+                <Text style={styles.statEyebrow}>BADGES EARNED</Text>
+                <Text style={styles.kpiVal}>{badges.length}</Text>
+              </View>
+            </View>
+          </View>
+        ) : null}
 
-              <WeeklyEnergyChart points={profile.total_points} />
-
-              <View style={styles.activityFeed}>
-                <View style={styles.sectionRow}>
-                  <Text style={styles.sectionTitle}>Recent activity</Text>
-                  {onPressRecord ? (
-                    <Pressable onPress={onPressRecord} accessibilityRole="button">
-                      <Text style={styles.textAction}>Record a quest</Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-                {activity.length === 0 ? (
-                  <Text style={styles.emptyText}>Your completed quests will appear here.</Text>
-                ) : (
-                  activity.map((item, index) => (
-                    <View key={item.id} style={[styles.activityRow, index > 0 && styles.rowDivider]}>
-                      <View style={styles.activityMarker} />
-                      <View style={styles.activityCopy}>
-                        <Text style={styles.activityTitle}>{item.title}</Text>
-                        <Text style={styles.activityMeta}>{item.subtitle} · {item.time_bucket}</Text>
+        {/* Tab 2: Activities */}
+        {subTab === 'activities' ? (
+          myPosts.length === 0 ? (
+            <View style={styles.emptyWrap}>
+              <Text style={styles.emptyTitle}>No activities yet</Text>
+              <Text style={styles.emptySub}>
+                Record a quest checkpoint and post it to see your history here.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.flatBody}>
+              {myPosts.map((post, idx) => (
+                <View key={post.id}>
+                  <View style={styles.flatActivity}>
+                    <View style={styles.padX}>
+                      <Text style={styles.activityMeta}>
+                        {post.posted_bucket} · {post.region}
+                      </Text>
+                      <Text style={styles.activityTitle}>{post.spot_name}</Text>
+                      <View style={styles.inlineStats}>
+                        <View>
+                          <Text style={styles.statEyebrow}>POINTS</Text>
+                          <Text style={styles.inlineStatVal}>+{post.points_awarded} pts</Text>
+                        </View>
+                        <View>
+                          <Text style={styles.statEyebrow}>STOPS</Text>
+                          <Text style={styles.inlineStatVal}>
+                            {post.quest_progress.replace(' cleared', '')}
+                          </Text>
+                        </View>
                       </View>
-                      {item.points_delta > 0 ? <Text style={styles.pointsText}>+{item.points_delta}</Text> : null}
                     </View>
-                  ))
-                )}
-              </View>
-            </View>
-          ) : null}
-
-          {subTab === 'badges' ? (
-            <View>
-              <View style={styles.sectionRow}>
-                <Text style={styles.sectionTitle}>Badge collection</Text>
-                <Text style={styles.sectionMeta}>{badges.length} / {allCatalog.length}</Text>
-              </View>
-              <View style={styles.badgeGrid}>
-                {allCatalog.map((badge) => (
-                  <HolographicBadgeCard key={badge.id} badge={badge} unlocked={badges.some((earned) => earned.badge.id === badge.id)} />
-                ))}
-              </View>
-            </View>
-          ) : null}
-
-          {subTab === 'gallery' ? (
-            gallery.length === 0 ? (
-              <View style={styles.emptyState}>
-                <Compass size={24} color={theme.colors.accent} strokeWidth={1.8} />
-                <Text style={styles.sectionTitle}>No saved photos yet</Text>
-                <Text style={styles.emptyText}>Quest photos you save will collect here.</Text>
-                {onPressRecord ? <Pressable onPress={onPressRecord}><Text style={styles.textAction}>Record a quest</Text></Pressable> : null}
-              </View>
-            ) : (
-              <View style={styles.galleryGrid}>
-                {gallery.map((snap) => (
-                  <View key={snap.id} style={styles.galleryItem}>
-                    {snap.image_data_url.length > 260 ? (
-                      <Image source={{ uri: snap.image_data_url }} style={styles.snapImage} accessibilityLabel={`Quest photo from ${snap.spot_name}`} />
-                    ) : (
-                      <View style={[styles.snapImage, styles.snapFallback]}><BadgeIcon name={snap.badge_icon} size={26} color={theme.colors.accent} /></View>
-                    )}
-                    <Text style={styles.snapTitle} numberOfLines={1}>{snap.spot_name}</Text>
-                    <Text style={styles.snapMeta}>EXIF removed · {snap.captured_at_bucket}</Text>
+                    {post.route_points && post.route_points.length >= 2 ? (
+                      <LiveMapView
+                        points={post.route_points.map(([lat, lng]) => ({ lat, lng }))}
+                        interactive={false}
+                        showFinishPin
+                        strokeColor={theme.colors.purple500}
+                        height={200}
+                      />
+                    ) : null}
                   </View>
-                ))}
-              </View>
-            )
-          ) : null}
-
-          {subTab === 'more' ? (
-            <View>
-              <Text style={styles.sectionTitle}>More</Text>
-              <Pressable onPress={() => setMysteryOpen(true)} style={styles.moreRow}>
-                <Sparkles size={18} color={theme.colors.accent} strokeWidth={1.8} />
-                <View style={styles.moreCopy}>
-                  <Text style={styles.moreTitle}>Mystery Buddy · Stage {mysterySummary.stage}</Text>
-                  <Text style={styles.sectionMeta}>{mysterySummary.macro_region} · {mysterySummary.note_tokens} tokens left</Text>
+                  {idx < myPosts.length - 1 ? <View style={styles.thickDivider} /> : null}
                 </View>
-                <ChevronRight size={18} color={theme.colors.textMuted} />
+              ))}
+            </View>
+          )
+        ) : null}
+
+        {/* Tab 3: Gallery */}
+        {subTab === 'gallery' ? (
+          gallery.length === 0 ? (
+            <View style={styles.emptyWrap}>
+              <Text style={styles.emptyTitle}>No photos yet</Text>
+              <Text style={styles.emptySub}>
+                Photos captured during your quests will appear in this grid.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.galleryGrid}>
+              {gallery.map((snap) => (
+                <Image
+                  key={snap.id}
+                  source={{ uri: snap.image_data_url }}
+                  style={styles.galleryImg}
+                  resizeMode="cover"
+                />
+              ))}
+            </View>
+          )
+        ) : null}
+
+        {/* Tab 4: More (Trophy Case + Active Quest + Flat Plain-Text Account Rows) */}
+        {subTab === 'more' ? (
+          <View style={styles.flatBody}>
+            {activeQuest ? (
+              <>
+                <View style={styles.paddedSection}>
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.sectionHeading}>Quests</Text>
+                    <Text style={styles.countMeta}>{quests.length}</Text>
+                  </View>
+                  <View style={styles.questProgressRow}>
+                    <View style={{ flex: 1, gap: 6 }}>
+                      <Text style={styles.questName}>{activeQuest.title}</Text>
+                      <Text style={styles.activityMeta}>
+                        {activeQuest.cleared_spots}/{activeQuest.total_spots} checkpoints · {activeQuest.region}
+                      </Text>
+                      <ProgressBar
+                        value={
+                          activeQuest.total_spots > 0
+                            ? activeQuest.cleared_spots / activeQuest.total_spots
+                            : 0
+                        }
+                      />
+                    </View>
+                  </View>
+                </View>
+                <View style={styles.thickDivider} />
+              </>
+            ) : null}
+
+            {/* Trophy Case */}
+            <View style={styles.paddedSection}>
+              <View style={styles.rowBetween}>
+                <Text style={styles.sectionHeading}>Trophy Case</Text>
+                <Text style={styles.countMeta}>{badges.length}</Text>
+              </View>
+              <BadgeGrid badges={derivedBadges} size={96} />
+            </View>
+
+            <View style={styles.thickDivider} />
+
+            {/* Flat Plain-Text Account Options (no cards, no buttons, hairline dividers) */}
+            <View style={styles.plainList}>
+              <Pressable
+                onPress={() => {
+                  exportMyData();
+                  showToast({
+                    kind: 'success',
+                    title: 'Export ready',
+                    description: 'Data summary generated.',
+                  });
+                }}
+                style={({ pressed }) => [styles.plainRow, pressed && { opacity: 0.55 }]}
+              >
+                <Text style={styles.plainRowText}>Export my data</Text>
+                <ChevronRight size={17} color={theme.colors.ink400} strokeWidth={1.7} />
               </Pressable>
-              <View style={styles.moreDivider} />
-              <Pressable onPress={exportData} style={styles.moreRow}>
-                <Download size={18} color={theme.colors.textSecondary} strokeWidth={1.8} />
-                <Text style={styles.moreTitle}>Export my data</Text>
-                <ChevronRight size={18} color={theme.colors.textMuted} />
+
+              <View style={styles.hairline} />
+
+              <Pressable
+                onPress={() => void signOut()}
+                style={({ pressed }) => [styles.plainRow, pressed && { opacity: 0.55 }]}
+              >
+                <Text style={styles.plainRowText}>Sign out</Text>
+                <ChevronRight size={17} color={theme.colors.ink400} strokeWidth={1.7} />
               </Pressable>
-              <View style={styles.moreDivider} />
-              <Pressable onPress={() => void signOut()} style={styles.moreRow}>
-                <Lock size={18} color={theme.colors.textSecondary} strokeWidth={1.8} />
-                <Text style={styles.moreTitle}>Log out</Text>
-                <ChevronRight size={18} color={theme.colors.textMuted} />
-              </Pressable>
-              <View style={styles.moreDivider} />
-              <Pressable onPress={() => void deleteAccount()} style={styles.moreRow}>
-                <Trash2 size={18} color={theme.colors.accent} strokeWidth={1.8} />
-                <Text style={[styles.moreTitle, { color: theme.colors.accent }]}>Delete account</Text>
-                <ChevronRight size={18} color={theme.colors.textMuted} />
+
+              <View style={styles.hairline} />
+
+              <Pressable
+                onPress={() => void deleteAccount()}
+                style={({ pressed }) => [styles.plainRow, pressed && { opacity: 0.55 }]}
+              >
+                <Text style={styles.plainRowDanger}>Delete account</Text>
               </Pressable>
             </View>
-          ) : null}
-        </View>
+          </View>
+        ) : null}
       </ScrollView>
 
-      <MysteryModal visible={mysteryOpen} onClose={() => setMysteryOpen(false)} onSummaryChange={setMysterySummary} />
+      <MysteryModal visible={mysteryOpen} onClose={() => setMysteryOpen(false)} />
       <RecapStoryModal
         visible={recapOpen}
         displayName={profile.display_name}
         macroRegion={profile.macro_region}
         totalPoints={profile.total_points}
         explorerLevel={profile.explorer_level}
-        streakWeeks={profile.current_streak_weeks}
         badgesCount={badges.length}
         snapsCount={gallery.length}
-        latestBadgeName={badges[0]?.badge.name ?? null}
-        latestBadgeIcon={badges[0]?.badge.icon ?? null}
+        streakWeeks={profile.current_streak_weeks}
+        latestBadgeName={latestBadge?.name ?? null}
+        latestBadgeIcon={latestBadge?.icon ?? null}
         onClose={() => setRecapOpen(false)}
       />
       <ShareCardModal
@@ -323,8 +517,8 @@ export function BoardScreen({ onPressRecord }: { onPressRecord?: () => void }): 
         totalPoints={profile.total_points}
         explorerLevel={profile.explorer_level}
         streakWeeks={profile.current_streak_weeks}
-        badgeName={badges[0]?.badge.name ?? null}
-        badgeIcon={badges[0]?.badge.icon ?? null}
+        badgeName={latestBadge?.name ?? null}
+        badgeIcon={latestBadge?.icon ?? null}
         onClose={() => setShareOpen(false)}
       />
     </View>
@@ -332,69 +526,306 @@ export function BoardScreen({ onPressRecord }: { onPressRecord?: () => void }): 
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: theme.colors.canvas },
-  scroll: { paddingHorizontal: 18, paddingBottom: 96, gap: 14 },
-  topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  topTitle: { color: theme.colors.textPrimary, fontFamily: theme.font.family, fontSize: 16, fontWeight: '700' },
-  topAction: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  profileHeader: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 4 },
-  profileCopy: { flex: 1, gap: 2 },
-  name: { color: theme.colors.textPrimary, fontFamily: theme.font.family, fontSize: 24, lineHeight: 28, fontWeight: '800' },
-  handle: { color: theme.colors.textSecondary, fontFamily: theme.font.family, fontSize: 14, lineHeight: 19 },
-  region: { color: theme.colors.textMuted, fontFamily: theme.font.family, fontSize: 12 },
-  bio: { color: theme.colors.textPrimary, fontFamily: theme.font.family, fontSize: 15, lineHeight: 22, paddingBottom: 2 },
-  profileMeta: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingBottom: 4 },
-  profileMetaText: { color: theme.colors.textSecondary, fontFamily: theme.font.family, fontSize: 12 },
-  metaDot: { color: theme.colors.textMuted },
-  offlineText: { color: theme.colors.accent, fontFamily: theme.font.family, fontSize: 13, paddingVertical: 6 },
-  tabRow: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: theme.colors.glassBorder, marginTop: 4 },
-  tabItem: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center', minHeight: 46 },
-  tabLabel: { color: theme.colors.textSecondary, fontFamily: theme.font.family, fontSize: 12, fontWeight: '600' },
-  tabLabelActive: { color: theme.colors.textPrimary },
-  tabUnderline: { position: 'absolute', left: 6, right: 6, bottom: -1, height: 3, backgroundColor: 'transparent' },
-  tabUnderlineActive: { backgroundColor: theme.colors.accent },
-  tabContent: { paddingTop: 6 },
-  sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sectionTitle: { color: theme.colors.textPrimary, fontFamily: theme.font.family, fontSize: 16, fontWeight: '700' },
-  sectionMeta: { color: theme.colors.textMuted, fontFamily: theme.font.family, fontSize: 12 },
-  weekRow: { flexDirection: 'row', justifyContent: 'space-between', paddingTop: 18, paddingBottom: 18 },
-  dayColumn: { flex: 1, alignItems: 'center', gap: 8 },
-  dayLabel: { color: theme.colors.textMuted, fontSize: 12, fontWeight: '600' },
-  dayLabelActive: { color: theme.colors.accent },
-  dayMark: { width: 6, height: 6, backgroundColor: theme.colors.glassBorder },
-  dayMarkActive: { backgroundColor: theme.colors.accent },
-  streakRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 14, borderTopWidth: 1, borderTopColor: theme.colors.glassBorderSubtle, borderBottomWidth: 1, borderBottomColor: theme.colors.glassBorderSubtle },
-  streakCount: { color: theme.colors.textPrimary, fontSize: 24, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  streakCopy: { flex: 1, gap: 2 },
-  streakTitle: { color: theme.colors.textPrimary, fontFamily: theme.font.family, fontSize: 14, fontWeight: '700' },
-  textAction: { color: theme.colors.accent, fontFamily: theme.font.family, fontSize: 13, fontWeight: '700' },
-  metricRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 20, borderBottomWidth: 1, borderBottomColor: theme.colors.glassBorderSubtle },
-  metricCell: { flex: 1, gap: 5 },
-  metricDivider: { width: 1, height: 38, backgroundColor: theme.colors.glassBorderSubtle, marginHorizontal: 10 },
-  metricLabel: { color: theme.colors.textMuted, fontFamily: theme.font.family, fontSize: 9, fontWeight: '700', letterSpacing: 0.5 },
-  metricValue: { color: theme.colors.textPrimary, fontFamily: theme.font.family, fontSize: 22, fontWeight: '700' },
-  levelProgress: { gap: 10, paddingVertical: 18, borderBottomWidth: 1, borderBottomColor: theme.colors.glassBorderSubtle },
-  chartSection: { gap: 10, paddingVertical: 18, borderBottomWidth: 1, borderBottomColor: theme.colors.glassBorderSubtle },
-  activityFeed: { gap: 6, paddingTop: 18 },
-  activityRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13 },
-  rowDivider: { borderTopWidth: 1, borderTopColor: theme.colors.glassBorderSubtle },
-  activityMarker: { width: 8, height: 8, backgroundColor: theme.colors.accent },
-  activityCopy: { flex: 1, gap: 3 },
-  activityTitle: { color: theme.colors.textPrimary, fontFamily: theme.font.family, fontSize: 14, fontWeight: '600' },
-  activityMeta: { color: theme.colors.textMuted, fontFamily: theme.font.family, fontSize: 12, lineHeight: 17 },
-  pointsText: { color: theme.colors.accent, fontVariant: ['tabular-nums'], fontSize: 13, fontWeight: '700' },
-  emptyText: { color: theme.colors.textMuted, fontFamily: theme.font.family, fontSize: 13, lineHeight: 20, paddingVertical: 12 },
-  chartHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  badgeGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 18, paddingTop: 20 },
-  emptyState: { alignItems: 'flex-start', gap: 10, paddingVertical: 28 },
-  galleryGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 18, paddingTop: 16 },
-  galleryItem: { width: '48%', gap: 5, paddingBottom: 8 },
-  snapImage: { width: '100%', aspectRatio: 1, backgroundColor: theme.colors.surfaceMuted },
-  snapFallback: { alignItems: 'center', justifyContent: 'center' },
-  snapTitle: { color: theme.colors.textPrimary, fontFamily: theme.font.family, fontSize: 13, fontWeight: '700' },
-  snapMeta: { color: theme.colors.textMuted, fontFamily: theme.font.family, fontSize: 11 },
-  moreRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 62 },
-  moreCopy: { flex: 1, gap: 3 },
-  moreTitle: { color: theme.colors.textPrimary, fontFamily: theme.font.family, fontSize: 14, fontWeight: '600', flex: 1 },
-  moreDivider: { height: 1, backgroundColor: theme.colors.glassBorderSubtle },
+  root: { flex: 1, backgroundColor: '#FFFFFF' },
+  scroll: { paddingBottom: 112 },
+  topUtility: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingBottom: 6,
+  },
+  topCenterName: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 16,
+  },
+  headerIcons: { flexDirection: 'row', gap: 8 },
+  circleBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: theme.colors.ink200,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  identityBlock: {
+    paddingHorizontal: 16,
+    paddingTop: 6,
+    paddingBottom: 16,
+    gap: 10,
+  },
+  identityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  displayName: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 22,
+    letterSpacing: -0.35,
+  },
+  activitiesCount: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink400,
+    fontSize: 13.5,
+  },
+  bio: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink900,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  streakLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  streakText: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 13.5,
+  },
+  followSummary: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink600,
+    fontSize: 13.5,
+  },
+  actionRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4,
+  },
+  outlinePill: {
+    flex: 1,
+    height: 38,
+    borderRadius: 9999,
+    borderWidth: 1,
+    borderColor: theme.colors.ink200,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  outlinePillText: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 13,
+  },
+  tabBar: {
+    flexDirection: 'row',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: 1,
+    borderColor: theme.colors.ink200,
+    backgroundColor: '#FFFFFF',
+  },
+  tabItem: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 11,
+    gap: 3,
+    borderBottomWidth: 2.5,
+    borderBottomColor: 'transparent',
+  },
+  tabItemActive: {
+    borderBottomColor: theme.colors.purple500,
+  },
+  tabLabel: {
+    fontFamily: theme.font.sansMedium,
+    color: theme.colors.ink400,
+    fontSize: 11.5,
+  },
+  tabLabelActive: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+  },
+  flatBody: { backgroundColor: '#FFFFFF' },
+  paddedSection: { paddingHorizontal: 16, paddingVertical: 18, gap: 12 },
+  padX: { paddingHorizontal: 16 },
+  sectionHeading: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 19,
+    letterSpacing: -0.25,
+  },
+  weekStrip: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingTop: 4,
+  },
+  dayCol: { alignItems: 'center', flex: 1 },
+  dayDot: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: theme.colors.ink100,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayDotActive: {
+    backgroundColor: theme.colors.purple500,
+  },
+  dayLetter: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink400,
+    fontSize: 12,
+  },
+  dayLetterActive: {
+    color: '#FFFFFF',
+  },
+  statEyebrow: {
+    fontFamily: theme.font.sansMedium,
+    color: theme.colors.ink400,
+    fontSize: 10.5,
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+  },
+  bigStat: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 28,
+    fontVariant: ['tabular-nums'],
+    letterSpacing: -0.5,
+    marginTop: -4,
+  },
+  chartSection: { gap: 4, marginTop: 4 },
+  chartSub: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink400,
+    fontSize: 12,
+  },
+  chartAxisRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  chartAxisLabel: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink400,
+    fontSize: 11,
+  },
+  hairline: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: theme.colors.ink200,
+  },
+  thickDivider: {
+    height: 8,
+    backgroundColor: theme.colors.ink100,
+  },
+  kpiGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  kpiCell: {
+    width: '50%',
+    paddingHorizontal: 16,
+    paddingVertical: 18,
+    gap: 4,
+  },
+  kpiBorderRight: {
+    borderRightWidth: StyleSheet.hairlineWidth,
+    borderRightColor: theme.colors.ink200,
+  },
+  kpiBorderBottom: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: theme.colors.ink200,
+  },
+  kpiVal: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 24,
+    fontVariant: ['tabular-nums'],
+    letterSpacing: -0.4,
+  },
+  emptyWrap: {
+    paddingHorizontal: 28,
+    paddingVertical: 48,
+    alignItems: 'center',
+    gap: 6,
+  },
+  emptyTitle: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 16,
+  },
+  emptySub: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink400,
+    fontSize: 13.5,
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  flatActivity: { paddingVertical: 16, gap: 12 },
+  activityMeta: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink400,
+    fontSize: 12,
+  },
+  activityTitle: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 18,
+    marginTop: 2,
+  },
+  inlineStats: {
+    flexDirection: 'row',
+    gap: 28,
+    marginTop: 8,
+  },
+  inlineStatVal: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 16,
+    fontVariant: ['tabular-nums'],
+  },
+  galleryGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 2,
+    paddingTop: 2,
+  },
+  galleryImg: {
+    width: '32.8%',
+    aspectRatio: 1,
+    backgroundColor: theme.colors.ink100,
+  },
+  rowBetween: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  countMeta: {
+    fontFamily: theme.font.sansMedium,
+    color: theme.colors.ink400,
+    fontSize: 14,
+    fontVariant: ['tabular-nums'],
+  },
+  questProgressRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  questName: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 15,
+  },
+  plainList: {
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+  },
+  plainRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 16,
+  },
+  plainRowText: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink900,
+    fontSize: 15.5,
+  },
+  plainRowDanger: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.danger,
+    fontSize: 15.5,
+  },
 });

@@ -112,7 +112,7 @@ class Spot(BaseModel):
     region: str
     lat: float
     lng: float
-    radius_meters: int = Field(default=100, ge=25, le=250)
+    radius_meters: int = Field(default=100, ge=10, le=250)
     elevation_meters: int = 0
     points: int = 50
     access_type: AccessType = "Public Outdoor"
@@ -200,6 +200,7 @@ class PulsePost(BaseModel):
     quest_progress: str
     caption: str
     image_url: str | None = None
+    route_points: list[list[float]] = Field(default_factory=list)
     feed_scope: Literal["global", "following", "near_you"] = "global"
     kudos_count: int = 0
     created_at: datetime

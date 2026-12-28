@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
-import { SEED_PARTIES, SEED_PULSE, SEED_QUESTS } from '@/data/seed';
+import { SEED_QUESTS } from '@/data/seed';
 import { ApiError, apiRequest, pingBackend } from '@/services/api';
 import {
   clearOfflineQueue,
@@ -42,6 +42,8 @@ interface AppContextValue extends PersistedState {
   hydrating: boolean;
   backendOnline: boolean;
   pendingOfflineCount: number;
+  pendingWelcome: boolean;
+  dismissWelcome: () => void;
   signup: (email: string, password: string, displayName: string) => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
   loginWithOAuth: (
@@ -73,6 +75,7 @@ interface AppContextValue extends PersistedState {
     spotId: string;
     caption: string;
     snapDataUrls: string[];
+    routePoints?: [number, number][];
     publishToPulse: boolean;
     coords?: { lat: number; lng: number; accuracyMeters: number; isMockLocation: boolean };
   }) => Promise<'verified' | 'queued'>;
@@ -115,7 +118,13 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const [hydrating, setHydrating] = useState(true);
   const [backendOnline, setBackendOnline] = useState(false);
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
+  const [pendingWelcome, setPendingWelcome] = useState(false);
   const flushingRef = useRef(false);
+
+  const dismissWelcome = useCallback(() => {
+    setPendingWelcome(false);
+    setState((prev) => ({ ...prev, onboardingCompleted: true }));
+  }, []);
   const stateRef = useRef<PersistedState>(state);
   stateRef.current = state;
 
@@ -137,15 +146,45 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     (async () => {
       try {
         const raw = await AsyncStorage.getItem(STORAGE_KEY);
+        let hydratedToken: string | null = null;
+        let hydratedDemo = false;
+        let nextHydrated: PersistedState = DEFAULT_STATE;
         if (raw && active) {
           const parsed = JSON.parse(raw) as Partial<PersistedState>;
-          setState({ ...DEFAULT_STATE, ...parsed });
+          // Drop stale pre-existing dummy quests from older cached localStorage state.
+          const hasOnlyCurrentQuests =
+            Array.isArray(parsed.quests) &&
+            parsed.quests.length > 0 &&
+            parsed.quests.every((q) => q.id === 'q_neighbourhood');
+          nextHydrated = {
+            ...DEFAULT_STATE,
+            ...parsed,
+            quests: hasOnlyCurrentQuests ? parsed.quests! : SEED_QUESTS,
+          };
+          hydratedToken = nextHydrated.token;
+          hydratedDemo = Boolean(nextHydrated.demoMode);
+          setState(nextHydrated);
+        }
+        const online = await pingBackend();
+        if (active) setBackendOnline(online);
+        // Always sync fresh quests & feed from backend when online with a real session.
+        if (online && hydratedToken && !hydratedDemo && active) {
+          try {
+            const [quests, pulse, stories] = await Promise.all([
+              apiRequest<QuestModel[]>('/v1/quests', { token: hydratedToken }),
+              apiRequest<PulsePostModel[]>('/v1/pulse', { token: hydratedToken }),
+              apiRequest<PulsePostModel[]>('/v1/pulse/stories', { token: hydratedToken }),
+            ]);
+            if (active) {
+              setState((prev) => ({ ...prev, quests, pulse, stories }));
+            }
+          } catch {
+            // Keep hydrated state if backend call fails
+          }
         }
       } catch {
         // Ignore corrupt cache
       }
-      const online = await pingBackend();
-      if (active) setBackendOnline(online);
       const queued = await loadOfflineQueue();
       if (active) setPendingOfflineCount(queued.length);
       if (active) setHydrating(false);
@@ -295,9 +334,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       showToast({
         kind: 'info',
         title: 'Verification code sent',
-        description: res.dev_code
-          ? `Dev mode OTP: ${res.dev_code}`
-          : 'Check your email inbox for the 6-digit code.',
+        description: 'Check your email inbox for the 6-digit code.',
       });
       return { cooldownSeconds: res.cooldown_seconds, devCode: res.dev_code };
     },
@@ -321,11 +358,11 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         profile: res.profile,
         onboardingCompleted: res.onboarding_completed,
       });
-      showToast({
-        kind: 'success',
-        title: 'Email verified',
-        description: res.onboarding_completed ? 'Welcome back!' : 'Let’s set up your profile.',
-      });
+      if (!res.onboarding_completed) {
+        setPendingWelcome(true);
+      } else {
+        showToast({ kind: 'success', title: 'Welcome back', description: `Signed in as ${res.profile.display_name}` });
+      }
     },
     [refreshFromBackend, showToast, state],
   );
@@ -353,9 +390,6 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         demoMode: true,
         profile: localProfile,
         onboardingCompleted: false,
-        pulse: SEED_PULSE,
-        stories: SEED_PULSE,
-        parties: SEED_PARTIES,
         activity: [
           {
             id: `act_${Date.now()}`,
@@ -430,6 +464,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       spotId: string;
       caption: string;
       snapDataUrls: string[];
+      routePoints?: [number, number][];
       publishToPulse: boolean;
       coords?: { lat: number; lng: number; accuracyMeters: number; isMockLocation: boolean };
     }) => {
@@ -460,6 +495,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
                 simulate_at_spot: !payload.coords && __DEV__,
                 snap_base64: primarySnap,
                 snap_base64_list: snaps,
+                route_points: payload.routePoints ?? [],
                 caption: payload.caption,
                 publish_to_pulse: payload.publishToPulse,
               },
@@ -562,6 +598,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
                 quest_progress: `${updatedQuest.cleared_spots} / ${updatedQuest.total_spots} cleared`,
                 caption: payload.caption.trim() || `Verified check-in at ${spot.name}.`,
                 image_url: primarySnap,
+                route_points: payload.routePoints ?? [],
                 feed_scope: 'global',
                 kudos_count: 1,
                 liked_by_me: true,
@@ -571,6 +608,11 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
               ...state.pulse,
             ]
           : state.pulse;
+
+      const nextStories: PulsePostModel[] =
+        payload.publishToPulse && state.profile.pulse_visibility !== 'private'
+          ? [nextPulse[0], ...state.stories]
+          : state.stories;
 
       await persist({
         ...state,
@@ -583,6 +625,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         badges: nextBadges,
         gallery: nextGallery,
         pulse: nextPulse,
+        stories: nextStories,
         activity: [
           {
             id: `act_${Date.now()}`,
@@ -802,6 +845,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         hydrating,
         backendOnline,
         pendingOfflineCount,
+        pendingWelcome,
+        dismissWelcome,
         signup,
         login,
         loginWithOAuth,

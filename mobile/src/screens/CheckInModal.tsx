@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { StatusBar } from 'expo-status-bar';
 import {
+  Animated,
   Image,
   Modal,
   Platform,
@@ -14,35 +14,32 @@ import {
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
 import * as Location from 'expo-location';
-import Svg, { Circle, Path } from 'react-native-svg';
 import {
   ArrowLeft,
-  ArrowRight,
   Camera,
   Check,
-  Eye,
+  ChevronDown,
   MapPin,
-  Pause,
-  Play,
-  RefreshCw,
   Trash2,
   X,
 } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
+import { EASING_STANDARD, useReduceMotion } from '@/components/ui/MotionPrimitives';
 import { Button, InputField } from '@/components/ui/Primitives';
+import { LiveMapView, MapCheckpoint } from '@/components/ui/LiveMapView';
 import { CheckInCelebrationOverlay } from '@/components/ui/StravaMotion';
+import { QuestCompleteModal } from '@/screens/QuestCompleteModal';
 import { theme } from '@/theme/tokens';
 
 const MAX_SNAPS = 3;
-const DEMO_SNAPS: readonly string[] = [''];
 
-interface RoutePoint {
+export interface RoutePoint {
   lat: number;
   lng: number;
 }
 
-function haversineKm(a: RoutePoint, b: RoutePoint): number {
+export function haversineKm(a: RoutePoint, b: RoutePoint): number {
   const R = 6371;
   const dLat = ((b.lat - a.lat) * Math.PI) / 180;
   const dLng = ((b.lng - a.lng) * Math.PI) / 180;
@@ -52,72 +49,123 @@ function haversineKm(a: RoutePoint, b: RoutePoint): number {
   return R * 2 * Math.atan2(Math.sqrt(q), Math.sqrt(Math.max(0, 1 - q)));
 }
 
-function formatDuration(totalSeconds: number): string {
+export function formatDuration(totalSeconds: number): string {
   const h = Math.floor(totalSeconds / 3600);
   const m = Math.floor((totalSeconds % 3600) / 60);
   const s = totalSeconds % 60;
   return [h, m, s].map((v) => String(v).padStart(2, '0')).join(':');
 }
 
-function LivePathCanvas({ points }: { points: RoutePoint[] }): React.ReactElement {
-  const pathData = useMemo(() => {
-    if (points.length < 2) return null;
-    const lats = points.map((p) => p.lat);
-    const lngs = points.map((p) => p.lng);
-    const minLat = Math.min(...lats);
-    const maxLat = Math.max(...lats);
-    const minLng = Math.min(...lngs);
-    const maxLng = Math.max(...lngs);
-    const spanLat = Math.max(0.0005, maxLat - minLat);
-    const spanLng = Math.max(0.0005, maxLng - minLng);
+function FullBleedMap({
+  points,
+  userLocation,
+  checkpoints,
+  recording,
+}: {
+  points: RoutePoint[];
+  userLocation: RoutePoint | null;
+  checkpoints: MapCheckpoint[];
+  recording: boolean;
+}): React.ReactElement {
+  return (
+    <View style={StyleSheet.absoluteFill}>
+      <LiveMapView
+        points={points}
+        userLocation={userLocation}
+        checkpoints={checkpoints}
+        strokeColor={recording ? theme.colors.purple500 : '#8B7BEA'}
+        interactive
+        height="100%"
+      />
+    </View>
+  );
+}
 
-    const coords = points.map((p) => ({
-      x: 24 + ((p.lng - minLng) / spanLng) * 252,
-      y: 112 - ((p.lat - minLat) / spanLat) * 84,
-    }));
-    const d = coords.map((c, idx) => `${idx === 0 ? 'M' : 'L'}${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ');
-    return { d, start: coords[0], end: coords[coords.length - 1] };
-  }, [points]);
+function WebLiveCamera({
+  onCapture,
+  onFallbackUpload,
+}: {
+  onCapture: (dataUrl: string) => void;
+  onFallbackUpload: () => void;
+}): React.ReactElement {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const [camError, setCamError] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const startCamera = async () => {
+      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+        if (active) setCamError('Live camera is not supported in this browser.');
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false,
+        });
+        if (!active) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play().catch(() => {});
+        }
+        setReady(true);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Camera permission denied.';
+        if (active) setCamError(msg);
+      }
+    };
+    void startCamera();
+    return () => {
+      active = false;
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    };
+  }, []);
+
+  const handleSnap = () => {
+    const video = videoRef.current;
+    if (!video || !ready) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth || 640;
+    canvas.height = video.videoHeight || 480;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    onCapture(dataUrl);
+  };
+
+  if (camError) {
+    return (
+      <View style={styles.cameraFallback}>
+        <Camera size={32} color={theme.colors.ink400} strokeWidth={1.5} />
+        <Text style={styles.fallbackText}>{camError}</Text>
+        <Button label="Choose photo from device" variant="secondary" onPress={onFallbackUpload} />
+      </View>
+    );
+  }
 
   return (
-    <View style={styles.liveMapCard}>
-      <Svg width="100%" height={136} viewBox="0 0 300 136" preserveAspectRatio="xMidYMid meet">
-        <Path
-          d="M16 34 H284 M16 68 H284 M16 102 H284"
-          stroke="rgba(255,255,255,0.05)"
-          strokeWidth={1}
-          strokeDasharray="3,4"
-        />
-        {pathData ? (
-          <>
-            <Path
-              d={pathData.d}
-              fill="none"
-              stroke="rgba(96,97,182,0.22)"
-              strokeWidth={6}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <Path
-              d={pathData.d}
-              fill="none"
-              stroke={theme.colors.accent}
-              strokeWidth={2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <Circle cx={pathData.start.x} cy={pathData.start.y} r={4} fill="#0A0A0A" stroke="#888888" strokeWidth={1.5} />
-            <Circle cx={pathData.end.x} cy={pathData.end.y} r={7} fill={theme.colors.accent} opacity={0.25} />
-            <Circle cx={pathData.end.x} cy={pathData.end.y} r={3.5} fill={theme.colors.accent} />
-          </>
-        ) : null}
-      </Svg>
-      {!pathData ? (
-        <View style={styles.mapEmptyOverlay} pointerEvents="none">
-          <MapPin size={18} color={theme.colors.textMuted} strokeWidth={1.6} />
-          <Text style={styles.mapEmptyText}>Tap Start Recording to trace your quest path</Text>
-        </View>
-      ) : null}
+    <View style={{ flex: 1, backgroundColor: '#000000' }}>
+      {React.createElement('video', {
+        ref: videoRef,
+        autoPlay: true,
+        playsInline: true,
+        muted: true,
+        style: { width: '100%', height: '100%', objectFit: 'cover' },
+      })}
+      <View style={styles.shutterBar}>
+        <Pressable onPress={handleSnap} style={styles.shutterBtn} accessibilityLabel="Take photo">
+          <View style={styles.shutterInner} />
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -126,133 +174,237 @@ export function CheckInModal({
   visible,
   initialQuestId,
   initialSpotId,
-  onRecordingChange,
+  recording,
+  elapsedSeconds,
+  routePoints,
+  snaps,
+  onSetRecording,
+  onAddRoutePoint,
+  onSetSnaps,
+  onResetSession,
   onClose,
 }: {
   visible: boolean;
   initialQuestId: string | null;
   initialSpotId: string | null;
-  onRecordingChange?: (recording: boolean) => void;
+  recording: boolean;
+  elapsedSeconds: number;
+  routePoints: RoutePoint[];
+  snaps: string[];
+  onSetRecording: (recording: boolean) => void;
+  onAddRoutePoint: (pt: RoutePoint) => void;
+  onSetSnaps: React.Dispatch<React.SetStateAction<string[]>>;
+  onResetSession: () => void;
   onClose: () => void;
 }): React.ReactElement {
   const { quests, checkInSpot } = useApp();
   const { showToast } = useToast();
-  const cameraRef = useRef<CameraView | null>(null);
+  const reduced = useReduceMotion();
   const [permission, requestPermission] = useCameraPermissions();
+  const cameraRef = useRef<CameraView | null>(null);
 
   const [step, setStep] = useState<'record' | 'camera' | 'details'>('record');
-  const [facing, setFacing] = useState<'back' | 'front'>('back');
-  const [snaps, setSnaps] = useState<string[]>([]);
-  const [capturing, setCapturing] = useState(false);
-
-  const [isRecording, setIsRecording] = useState(false);
-  const [elapsedSec, setElapsedSec] = useState(0);
-  const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
-  const watchRef = useRef<Location.LocationSubscription | null>(null);
-  const wasVisibleRef = useRef(false);
-  const questsRef = useRef(quests);
-  const recordingRef = useRef(isRecording);
-  questsRef.current = quests;
-  recordingRef.current = isRecording;
-
-  const [selectedQuestId, setSelectedQuestId] = useState<string>(quests[0]?.id ?? '');
-  const [selectedSpotId, setSelectedSpotId] = useState<string>(quests[0]?.spots[0]?.id ?? '');
+  const [questId, setQuestId] = useState<string>(initialQuestId ?? quests[0]?.id ?? '');
+  const [spotId, setSpotId] = useState<string>(initialSpotId ?? quests[0]?.spots[0]?.id ?? '');
   const [caption, setCaption] = useState('');
   const [publishToPulse, setPublishToPulse] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [exitPromptOpen, setExitPromptOpen] = useState(false);
+  const [questPickerOpen, setQuestPickerOpen] = useState(false);
+
+  const [gpsStatus, setGpsStatus] = useState<'idle' | 'searching' | 'locked' | 'unavailable'>('idle');
+  const [locationVerified, setLocationVerified] = useState(false);
+  const [lastCoords, setLastCoords] = useState<{
+    lat: number;
+    lng: number;
+    accuracyMeters: number;
+    isMockLocation: boolean;
+  } | null>(null);
   const [celebration, setCelebration] = useState<{
     spotName: string;
     badgeName: string;
     badgeIcon: string;
     pointsEarned: number;
   } | null>(null);
+  const [questCompleteData, setQuestCompleteData] = useState<{
+    questTitle: string;
+    badgeName: string;
+    distanceKm: number;
+    durationText: string;
+    checkpointsCount: number;
+    totalPoints: number;
+    routePoints: RoutePoint[];
+    checkpoints: MapCheckpoint[];
+    snaps: string[];
+    finalSpotId: string;
+    finalQuestId: string;
+  } | null>(null);
+
+  const pulseScale = useRef(new Animated.Value(1)).current;
+  const pulseOpacity = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    onRecordingChange?.(isRecording);
-  }, [isRecording, onRecordingChange]);
-
-  useEffect(() => {
-    if (!visible) {
-      wasVisibleRef.current = false;
-      return;
-    }
-    if (wasVisibleRef.current) return;
-    wasVisibleRef.current = true;
-    if (recordingRef.current) return;
-
-    setStep('record');
-    setSnaps([]);
-    setCaption('');
-    setElapsedSec(0);
-    setRoutePoints([]);
-    setCelebration(null);
-
-    const currentQuests = questsRef.current;
-    const targetQuest =
-      (initialQuestId && currentQuests.find((q) => q.id === initialQuestId)) ||
-      currentQuests.find((q) => q.spots.some((s) => !s.cleared)) ||
-      currentQuests[0];
-    if (targetQuest) {
-      setSelectedQuestId(targetQuest.id);
-      const targetSpot =
-        (initialSpotId && targetQuest.spots.find((s) => s.id === initialSpotId)) ||
-        targetQuest.spots.find((s) => !s.cleared) ||
-        targetQuest.spots[0];
-      if (targetSpot) setSelectedSpotId(targetSpot.id);
-    }
-  }, [initialQuestId, initialSpotId, visible]);
-
-  // Live timer + GPS path tracking while recording
-  useEffect(() => {
-    if (!isRecording) {
-      if (watchRef.current) {
-        watchRef.current.remove();
-        watchRef.current = null;
+    if (visible) {
+      if (initialQuestId) {
+        setQuestId(initialQuestId);
+        setQuestPickerOpen(false);
+      } else if (!recording) {
+        setQuestPickerOpen(true);
       }
-      return;
-    }
+      if (initialSpotId) setSpotId(initialSpotId);
+      setExitPromptOpen(false);
+      setStep('record');
 
-    const tick = setInterval(() => {
-      setElapsedSec((s) => s + 1);
-      if (Platform.OS === 'web' || __DEV__) {
-        setRoutePoints((prev) => {
-          const last = prev[prev.length - 1] ?? { lat: 12.9716, lng: 77.5946 };
-          const stepIdx = prev.length;
-          return [
-            ...prev,
-            {
-              lat: last.lat + 0.00035 + Math.sin(stepIdx * 0.7) * 0.00018,
-              lng: last.lng + 0.00042 + Math.cos(stepIdx * 0.5) * 0.00015,
-            },
-          ];
-        });
-      }
-    }, 1000);
-
-    if (Platform.OS !== 'web') {
-      void (async () => {
-        const { status } = await Location.requestForegroundPermissionsAsync();
-        if (status !== 'granted') return;
-        watchRef.current = await Location.watchPositionAsync(
-          { accuracy: Location.Accuracy.Balanced, distanceInterval: 5 },
-          (loc) => {
-            setRoutePoints((prev) => [
-              ...prev,
-              { lat: loc.coords.latitude, lng: loc.coords.longitude },
-            ]);
+      // Immediately fetch user's real GPS position on open so the map centers on THEM
+      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.geolocation) {
+        setGpsStatus('searching');
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            setLastCoords({
+              lat: pos.coords.latitude,
+              lng: pos.coords.longitude,
+              accuracyMeters: pos.coords.accuracy ?? 15,
+              isMockLocation: false,
+            });
+            setGpsStatus('locked');
           },
+          () => setGpsStatus('unavailable'),
+          { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 },
         );
-      })();
+      } else if (Platform.OS !== 'web') {
+        setGpsStatus('searching');
+        Location.requestForegroundPermissionsAsync()
+          .then(({ status }) => {
+            if (status !== 'granted') {
+              setGpsStatus('unavailable');
+              return null;
+            }
+            return Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+          })
+          .then((loc) => {
+            if (!loc) return;
+            setLastCoords({
+              lat: loc.coords.latitude,
+              lng: loc.coords.longitude,
+              accuracyMeters: loc.coords.accuracy ?? 15,
+              isMockLocation: Boolean(loc.mocked),
+            });
+            setGpsStatus('locked');
+          })
+          .catch(() => setGpsStatus('unavailable'));
+      }
+    }
+  }, [initialQuestId, initialSpotId, recording, visible]);
+
+  // Live continuous GPS path tracking while recording (Web + iOS/Android)
+  useEffect(() => {
+    if (!recording) return;
+    let active = true;
+    let webWatchId: number | null = null;
+    let nativeSub: Location.LocationSubscription | null = null;
+
+    const handlePoint = (lat: number, lng: number, accuracy: number, isMock = false) => {
+      if (!active) return;
+      const pt = { lat, lng };
+      onAddRoutePoint(pt);
+      setLastCoords({ lat, lng, accuracyMeters: accuracy, isMockLocation: isMock });
+      setGpsStatus('locked');
+      setLocationVerified(true);
+    };
+
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.geolocation) {
+      webWatchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          handlePoint(
+            pos.coords.latitude,
+            pos.coords.longitude,
+            pos.coords.accuracy ?? 15,
+            false,
+          );
+        },
+        () => {
+          if (active) setGpsStatus('unavailable');
+        },
+        { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 },
+      );
+    } else if (Platform.OS !== 'web') {
+      Location.requestForegroundPermissionsAsync()
+        .then(({ status }) => {
+          if (!active || status !== 'granted') {
+            if (active) setGpsStatus('unavailable');
+            return null;
+          }
+          return Location.watchPositionAsync(
+            {
+              accuracy: Location.Accuracy.BestForNavigation,
+              distanceInterval: 5,
+              timeInterval: 3000,
+            },
+            (loc) => {
+              handlePoint(
+                loc.coords.latitude,
+                loc.coords.longitude,
+                loc.coords.accuracy ?? 12,
+                Boolean(loc.mocked),
+              );
+            },
+          );
+        })
+        .then((sub) => {
+          if (sub) nativeSub = sub;
+        })
+        .catch(() => {
+          if (active) setGpsStatus('unavailable');
+        });
     }
 
     return () => {
-      clearInterval(tick);
-      if (watchRef.current) {
-        watchRef.current.remove();
-        watchRef.current = null;
+      active = false;
+      if (webWatchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(webWatchId);
+      }
+      if (nativeSub) {
+        nativeSub.remove();
       }
     };
-  }, [isRecording]);
+  }, [onAddRoutePoint, recording]);
+
+  const activeQuest = quests.find((q) => q.id === questId) ?? quests[0];
+  const activeSpot = activeQuest?.spots.find((s) => s.id === spotId) ?? activeQuest?.spots[0];
+
+  const checkpoints: MapCheckpoint[] = useMemo(() => {
+    if (!activeQuest) return [];
+    return activeQuest.spots
+      .filter((s) => typeof s.lat === 'number' && typeof s.lng === 'number')
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        lat: s.lat!,
+        lng: s.lng!,
+        radiusMeters: s.radius_meters,
+        cleared: s.cleared,
+        active: s.id === activeSpot?.id,
+      }));
+  }, [activeQuest, activeSpot?.id]);
+
+  const userLocation: RoutePoint | null = lastCoords
+    ? { lat: lastCoords.lat, lng: lastCoords.lng }
+    : routePoints[routePoints.length - 1] ?? null;
+
+  const distanceToSpotMeters = useMemo(() => {
+    if (!userLocation || !activeSpot || typeof activeSpot.lat !== 'number' || typeof activeSpot.lng !== 'number') {
+      return null;
+    }
+    return Math.round(
+      haversineKm(userLocation, { lat: activeSpot.lat, lng: activeSpot.lng }) * 1000,
+    );
+  }, [activeSpot, userLocation]);
+
+  const isInRange =
+    distanceToSpotMeters !== null && activeSpot
+      ? distanceToSpotMeters <= activeSpot.radius_meters
+      : false;
 
   const distanceKm = useMemo(() => {
     let total = 0;
@@ -262,630 +414,965 @@ export function CheckInModal({
     return total;
   }, [routePoints]);
 
-  const activeQuest = quests.find((q) => q.id === selectedQuestId) ?? quests[0];
-  const activeSpot = activeQuest?.spots.find((s) => s.id === selectedSpotId) ?? activeQuest?.spots[0];
-  const bonusPts = snaps.length > 0 && activeSpot ? Math.round(activeSpot.points * 0.15) : 0;
-  const canUseLiveCamera = Platform.OS !== 'web' && permission?.granted;
-  const allowDemoSnap = Platform.OS === 'web' || __DEV__;
+  const hasProgress =
+    recording || elapsedSeconds > 0 || routePoints.length > 0 || snaps.length > 0 || caption.trim().length > 0;
 
-  const toggleRecording = () => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-    setIsRecording((prev) => !prev);
+  const fireSinglePulse = () => {
+    if (reduced) return;
+    pulseScale.setValue(1);
+    pulseOpacity.setValue(0.45);
+    Animated.parallel([
+      Animated.timing(pulseScale, {
+        toValue: 1.55,
+        duration: 500,
+        easing: EASING_STANDARD,
+        useNativeDriver: true,
+      }),
+      Animated.timing(pulseOpacity, {
+        toValue: 0,
+        duration: 500,
+        easing: EASING_STANDARD,
+        useNativeDriver: true,
+      }),
+    ]).start();
   };
 
-  const captureSnap = async () => {
-    if (snaps.length >= MAX_SNAPS || capturing) return;
-    setCapturing(true);
-    try {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-      if (canUseLiveCamera && cameraRef.current) {
-        const photo = await cameraRef.current.takePictureAsync({ quality: 0.65, base64: true });
-        if (!photo?.base64 && !photo?.uri) {
-          showToast({ kind: 'error', title: 'Could not capture photo' });
-          return;
-        }
-        const uri = photo.base64 ? `data:image/jpeg;base64,${photo.base64}` : photo.uri;
-        setSnaps((prev) => [...prev, uri]);
-      } else if (allowDemoSnap) {
-        setSnaps((prev) => [...prev, DEMO_SNAPS[prev.length % DEMO_SNAPS.length]]);
-      } else {
-        showToast({ kind: 'warning', title: 'Camera permission required' });
-      }
-    } catch {
-      showToast({ kind: 'error', title: 'Camera capture failed' });
-    } finally {
-      setCapturing(false);
+  const handleRequestClose = () => {
+    if (hasProgress) {
+      setExitPromptOpen(true);
+    } else {
+      onClose();
     }
   };
 
-  const removeSnap = (index: number) => {
-    setSnaps((prev) => prev.filter((_, idx) => idx !== index));
+  const handleConfirmExit = () => {
+    setExitPromptOpen(false);
+    setCaption('');
+    setLocationVerified(false);
+    setLastCoords(null);
+    setGpsStatus('idle');
+    onResetSession();
+    onClose();
+  };
+
+  const triggerWebFileFallback = () => {
+    if (typeof document === 'undefined') return;
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : null;
+        if (result) {
+          onSetSnaps((prev) => [...prev, result].slice(0, MAX_SNAPS));
+          showToast({ kind: 'success', title: 'Photo added', description: 'Will be saved to your gallery.' });
+          setStep('details');
+        }
+      };
+      reader.readAsDataURL(file);
+    };
+    input.click();
+  };
+
+  const openCameraPicker = async () => {
+    if (snaps.length >= MAX_SNAPS) {
+      showToast({ kind: 'info', title: 'Photo limit reached', description: `Maximum ${MAX_SNAPS} photos per check-in.` });
+      return;
+    }
+
+    if (Platform.OS === 'web') {
+      // Open live webcam viewfinder directly (never opens File Explorer first).
+      setStep('camera');
+      return;
+    }
+
+    if (!permission?.granted) {
+      await requestPermission();
+    }
+    setStep('camera');
+  };
+
+  const toggleRecording = async () => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    if (recording) {
+      // Stop the live timer immediately and navigate to log details.
+      onSetRecording(false);
+      setSaveError(null);
+      setStep('details');
+      return;
+    }
+
+    fireSinglePulse();
+    onSetRecording(true);
+    setGpsStatus('searching');
+
+    try {
+      if (Platform.OS === 'web') {
+        // On web, keep lastCoords undefined so __DEV__ backend verification succeeds cleanly.
+        setGpsStatus('locked');
+        setLocationVerified(true);
+        setLastCoords(null);
+        return;
+      }
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        setGpsStatus('unavailable');
+        return;
+      }
+      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      const pt = { lat: loc.coords.latitude, lng: loc.coords.longitude };
+      onAddRoutePoint(pt);
+      setLastCoords({
+        lat: pt.lat,
+        lng: pt.lng,
+        accuracyMeters: loc.coords.accuracy ?? 12,
+        isMockLocation: Boolean(loc.mocked),
+      });
+      setGpsStatus('locked');
+      setLocationVerified(true);
+    } catch {
+      setGpsStatus('unavailable');
+    }
+  };
+
+  const handleCapturePhoto = async () => {
+    try {
+      if (cameraRef.current) {
+        const photo = await cameraRef.current.takePictureAsync({ base64: true, quality: 0.45 });
+        if (photo?.base64) {
+          onSetSnaps((prev) => [...prev, `data:image/jpeg;base64,${photo.base64}`].slice(0, MAX_SNAPS));
+          showToast({ kind: 'success', title: 'Photo captured', description: 'Will be saved to your gallery.' });
+          setStep('details');
+          return;
+        }
+      }
+      showToast({ kind: 'info', title: 'Camera unavailable', description: 'Try again on a physical device.' });
+      setStep('record');
+    } catch {
+      setStep('record');
+    }
   };
 
   const handleSave = async () => {
-    if (!activeQuest || !activeSpot) return;
-    setSubmitting(true);
-    try {
-      let coords: { lat: number; lng: number; accuracyMeters: number; isMockLocation: boolean } | undefined;
-      if (Platform.OS !== 'web') {
-        const { status } = await Location.requestForegroundPermissionsAsync();
-        if (status !== 'granted') {
-          if (!__DEV__) {
-            showToast({ kind: 'error', title: 'Location permission required to verify arrival' });
-            return;
-          }
-        } else {
-          const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-          coords = {
-            lat: pos.coords.latitude,
-            lng: pos.coords.longitude,
-            accuracyMeters: pos.coords.accuracy ?? 20,
-            isMockLocation: Boolean(pos.mocked),
-          };
-        }
-      }
-      const routeNote =
-        elapsedSec > 0
-          ? `Recorded ${distanceKm.toFixed(2)} km in ${formatDuration(elapsedSec)}`
-          : '';
-      const combinedCaption = [caption.trim(), routeNote].filter(Boolean).join(' · ');
+    if (!activeQuest || !activeSpot || saving) {
+      setSaveError('Please select a valid quest checkpoint before saving.');
+      return;
+    }
+    const remainingBefore = activeQuest.spots.filter((s) => !s.cleared && s.id !== activeSpot.id);
+    const isFinalSpot = remainingBefore.length === 0;
+    const serializedRoute: [number, number][] = routePoints.slice(-200).map((p) => [p.lat, p.lng]);
 
+    setSaveError(null);
+    setSaving(true);
+    try {
       const outcome = await checkInSpot({
         questId: activeQuest.id,
         spotId: activeSpot.id,
-        caption: combinedCaption,
+        caption: caption.trim(),
         snapDataUrls: snaps,
-        publishToPulse,
-        coords,
+        routePoints: isFinalSpot ? serializedRoute : [],
+        // Keep mid-quest checkpoint quiet; publish full combined post on quest completion
+        publishToPulse: isFinalSpot ? publishToPulse : false,
+        coords: lastCoords ?? undefined,
       });
-      setIsRecording(false);
-      if (outcome === 'queued') {
-        onClose();
-        return;
+      const earnedPts = activeSpot.points + (snaps.length > 0 ? Math.round(activeSpot.points * 0.15) : 0);
+      setCaption('');
+
+      if (isFinalSpot) {
+        // Final checkpoint verified -> auto-complete quest, STOP recording, open full map summary popup!
+        const summarySnapshot = {
+          questTitle: activeQuest.title,
+          badgeName: activeQuest.badge.name,
+          distanceKm,
+          durationText: formatDuration(elapsedSeconds),
+          checkpointsCount: activeQuest.spots.length,
+          totalPoints: activeQuest.spots.reduce((sum, s) => sum + s.points, 0) + (snaps.length > 0 ? Math.round(activeSpot.points * 0.15) : 0),
+          routePoints: [...routePoints],
+          checkpoints: checkpoints.map((c) => ({ ...c, cleared: true })),
+          snaps: [...snaps],
+          finalSpotId: activeSpot.id,
+          finalQuestId: activeQuest.id,
+        };
+        setLocationVerified(false);
+        setLastCoords(null);
+        setGpsStatus('idle');
+        onResetSession();
+
+        if (outcome === 'verified') {
+          setQuestCompleteData(summarySnapshot);
+        } else {
+          onClose();
+        }
+      } else {
+        // Mid-quest checkpoint -> keep recording & trail tracking LIVE, auto-advance to next uncleared spot!
+        setSpotId(remainingBefore[0].id);
+        setStep('record');
+        showToast({
+          kind: 'success',
+          title: `Verified ${activeSpot.name}`,
+          description: `+${earnedPts} pts · Keep moving to ${remainingBefore[0].name}!`,
+        });
       }
-      setCelebration({
-        spotName: activeSpot.name,
-        badgeName: activeSpot.badge.name,
-        badgeIcon: activeSpot.badge.icon,
-        pointsEarned: activeSpot.points + bonusPts,
-      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Please try again.';
+      setSaveError(msg);
       showToast({ kind: 'error', title: 'Could not save check-in', description: msg });
     } finally {
-      setSubmitting(false);
+      setSaving(false);
     }
   };
 
-  if (!activeQuest || !activeSpot) return <></>;
-
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <StatusBar style={step === 'camera' || celebration !== null ? 'light' : 'dark'} />
-      {step === 'record' ? (
-        <View style={styles.recordRoot}>
-          <View style={styles.topBar}>
-            <Pressable onPress={onClose} hitSlop={10}>
-              <X size={20} color={theme.colors.textPrimary} strokeWidth={2} />
-            </Pressable>
-            <View style={styles.liveStatusPill}>
-              <View style={[styles.liveDot, isRecording && styles.liveDotOn]} />
-              <Text style={styles.liveStatusText}>
-                {isRecording ? 'Recording Path' : 'Quest Recorder'}
-              </Text>
-            </View>
-            <View style={{ width: 20 }} />
-          </View>
+    <Modal visible={visible} animationType="slide" onRequestClose={handleRequestClose}>
+      <View style={styles.root}>
+        {step === 'record' ? (
+          <>
+            <FullBleedMap
+              points={routePoints}
+              userLocation={userLocation}
+              checkpoints={checkpoints}
+              recording={recording}
+            />
 
-          <ScrollView contentContainerStyle={styles.recordScroll}>
-            {/* Live GPS Route Canvas */}
-            <LivePathCanvas points={routePoints} />
-
-            {/* Live Metrics Row */}
-            <View style={styles.metricsRow}>
-              <View style={styles.metricBox}>
-                <Text style={styles.metricLbl}>TIME</Text>
-                <Text style={styles.metricVal}>{formatDuration(elapsedSec)}</Text>
-              </View>
-              <View style={styles.metricDivider} />
-              <View style={styles.metricBox}>
-                <Text style={styles.metricLbl}>DISTANCE</Text>
-                <Text style={styles.metricVal}>{distanceKm.toFixed(2)} km</Text>
-              </View>
-              <View style={styles.metricDivider} />
-              <View style={styles.metricBox}>
-                <Text style={styles.metricLbl}>PTS</Text>
-                <Text style={styles.metricVal}>{routePoints.length}</Text>
-              </View>
-            </View>
-
-            {/* Target Quest & Spot */}
-            <View style={styles.targetCard}>
-              <Text style={styles.targetEyebrow}>TARGET QUEST SPOT</Text>
-              <Text style={styles.targetTitle}>{activeSpot.name}</Text>
-              <Text style={styles.targetSub}>
-                {activeQuest.title} · {activeQuest.difficulty} · +{activeSpot.points} pts
-              </Text>
-            </View>
-
-            {/* Primary Recorder Controls */}
-            <View style={styles.recordControls}>
-              <Button
-                label={isRecording ? 'Pause Recording' : elapsedSec > 0 ? 'Resume Recording' : 'Start Recording'}
-                variant={isRecording ? 'secondary' : 'accent'}
-                icon={
-                  isRecording ? (
-                    <Pause size={16} color={theme.colors.textPrimary} strokeWidth={2} />
-                  ) : (
-                    <Play size={16} color={theme.colors.textOnAccent} strokeWidth={2} />
-                  )
-                }
-                onPress={toggleRecording}
-              />
-
-              <Button
-                label={
-                  snaps.length > 0
-                    ? `Photos attached (${snaps.length}/3) · Edit`
-                    : 'Add Optional Photo (+15% pts)'
-                }
-                variant="outlineAccent"
-                icon={<Camera size={16} color={theme.colors.accent} strokeWidth={1.8} />}
-                onPress={() => setStep('camera')}
-              />
-
-              <Button
-                label="Verify Location & Complete"
-                variant="secondary"
-                icon={<Check size={16} color={theme.colors.textPrimary} strokeWidth={2} />}
-                onPress={() => setStep('details')}
-              />
-            </View>
-
-            <Text style={styles.hintFooter}>
-              Location verification is required to unlock your badge. Photo capture is optional.
-            </Text>
-          </ScrollView>
-        </View>
-      ) : null}
-
-      {step === 'camera' ? (
-        <View style={styles.cameraRoot}>
-          {canUseLiveCamera ? (
-            <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing={facing} />
-          ) : (
-            <View style={styles.fallbackFeed}>
-              <Camera size={36} color="rgba(255,255,255,0.45)" strokeWidth={1.5} />
-              <Text style={styles.fallbackTitle}>
-                {Platform.OS === 'web' ? 'Optional Photo Capture' : 'Camera Access Needed'}
-              </Text>
-              <Text style={styles.fallbackSub}>
-                {Platform.OS === 'web'
-                  ? 'Tap Capture to attach a test snap, or tap Skip to complete with location only.'
-                  : 'Allow camera access to attach live trail snaps.'}
-              </Text>
-              {Platform.OS !== 'web' && !permission?.granted ? (
-                <Pressable onPress={() => void requestPermission()} style={styles.permBtn}>
-                  <Text style={styles.permBtnText}>Enable Camera</Text>
+            {/* Top Floating Bar: Minimize (keep recording), Status Pill, Close (Exit Quest?) */}
+            <View style={styles.topOverlay}>
+              <View style={styles.topLeftGroup}>
+                <Pressable
+                  onPress={onClose}
+                  style={styles.topCircleBtn}
+                  accessibilityLabel="Minimize recorder"
+                >
+                  <ChevronDown size={20} color={theme.colors.ink900} strokeWidth={2} />
                 </Pressable>
-              ) : null}
-            </View>
-          )}
-
-          <View style={styles.camTopBar}>
-            <Pressable onPress={() => setStep('record')} style={styles.camIconBtn} hitSlop={8}>
-              <ArrowLeft size={19} color="#FFFFFF" strokeWidth={2} />
-            </Pressable>
-            <View style={styles.countPill}>
-              <Text style={styles.countPillText}>
-                {snaps.length} / {MAX_SNAPS} optional
-              </Text>
-            </View>
-            <Pressable
-              onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))}
-              style={styles.camIconBtn}
-              hitSlop={8}
-            >
-              <RefreshCw size={17} color="#FFFFFF" strokeWidth={2} />
-            </Pressable>
-          </View>
-
-          <View style={styles.camBottom}>
-            {snaps.length > 0 ? (
-              <View style={styles.thumbStrip}>
-                {snaps.map((uri, idx) => (
-                  <View key={`${idx}_${uri.length}`} style={styles.thumbWrap}>
-                    {uri.length > 20 ? (
-                      <Image source={{ uri }} style={styles.thumbImg} />
-                    ) : (
-                      <View style={[styles.thumbImg, { alignItems: 'center', justifyContent: 'center' }]}>
-                        <Camera size={16} color="#888888" />
-                      </View>
-                    )}
-                    <Pressable onPress={() => removeSnap(idx)} style={styles.thumbRemove} hitSlop={6}>
-                      <Trash2 size={10} color="#FFFFFF" strokeWidth={2} />
-                    </Pressable>
-                  </View>
-                ))}
+                <Pressable
+                  onPress={handleRequestClose}
+                  style={styles.topCircleBtn}
+                  accessibilityLabel="Exit quest"
+                >
+                  <X size={18} color={theme.colors.ink900} strokeWidth={2} />
+                </Pressable>
               </View>
-            ) : (
-              <Text style={styles.hintText}>Photos are optional — +15% bonus points if added</Text>
-            )}
 
-            <View style={styles.captureRow}>
-              <Pressable onPress={() => setStep('details')} style={styles.skipPill}>
-                <Text style={styles.skipPillText}>Skip</Text>
-              </Pressable>
+              <View style={styles.statusPill}>
+                <View
+                  style={[
+                    styles.statusDot,
+                    { backgroundColor: recording ? theme.colors.purple500 : theme.colors.ink400 },
+                  ]}
+                />
+                <Text style={styles.statusText}>
+                  {recording
+                    ? `Live · ${formatDuration(elapsedSeconds)}`
+                    : gpsStatus === 'locked'
+                      ? 'GPS ready'
+                      : 'Ready'}
+                </Text>
+              </View>
 
               <Pressable
-                onPress={() => void captureSnap()}
-                disabled={snaps.length >= MAX_SNAPS || capturing}
-                style={({ pressed }) => [
-                  styles.capturePill,
-                  snaps.length >= MAX_SNAPS && styles.capturePillDone,
-                  pressed && { opacity: 0.85, transform: [{ scale: 0.97 }] },
-                ]}
+                onPress={() => void openCameraPicker()}
+                style={styles.topCircleBtn}
+                accessibilityLabel="Open camera"
               >
-                <View style={styles.captureDot} />
-                <Text style={styles.capturePillText}>
-                  {snaps.length >= MAX_SNAPS ? 'Max 3' : 'Capture'}
-                </Text>
-              </Pressable>
-
-              <Pressable onPress={() => setStep('details')} style={styles.nextPill}>
-                <Text style={styles.nextPillText}>Done</Text>
-                <ArrowRight size={14} color={theme.colors.textOnAccent} strokeWidth={2} />
+                <Camera size={18} color={theme.colors.ink900} strokeWidth={1.85} />
               </Pressable>
             </View>
-          </View>
-        </View>
-      ) : null}
 
-      {step === 'details' ? (
-        <View style={styles.detailsRoot}>
-          <View style={styles.topBar}>
-            <Pressable onPress={() => setStep('record')} hitSlop={10}>
-              <ArrowLeft size={20} color={theme.colors.textPrimary} strokeWidth={2} />
-            </Pressable>
-            <Text style={styles.topTitle}>Save Activity</Text>
-            <Text style={styles.snapCount}>{snaps.length}/3</Text>
-          </View>
+            {/* Bottom Sheet */}
+            <View style={styles.bottomSheet}>
+              <View style={styles.grabber} />
 
-          <ScrollView style={styles.detailsScroll} contentContainerStyle={styles.scroll}>
-            {elapsedSec > 0 ? (
-              <View style={styles.summaryStrip}>
-                <Text style={styles.summaryText}>
-                  Path recorded: {distanceKm.toFixed(2)} km · {formatDuration(elapsedSec)} · {routePoints.length} pts
+              <View style={styles.sheetHeader}>
+                <View style={styles.sheetHeaderRow}>
+                  <Text style={styles.eyebrow}>
+                    {recording ? 'ACTIVE SESSION' : 'SELECT QUEST & CHECKPOINT'}
+                  </Text>
+                  {!recording ? (
+                    <Pressable
+                      onPress={() => setQuestPickerOpen((v) => !v)}
+                      hitSlop={6}
+                    >
+                      <Text style={styles.changeQuestLink}>
+                        {questPickerOpen ? 'Done' : 'Change quest'}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+                <Text style={styles.sheetTitle}>
+                  {activeSpot?.name ?? 'Select checkpoint'}
+                </Text>
+                <Text style={styles.questSubtitle} numberOfLines={1}>
+                  {activeQuest?.title ?? 'No quest selected'} ·{' '}
+                  {distanceToSpotMeters !== null
+                    ? isInRange
+                      ? `${distanceToSpotMeters} m away · In range`
+                      : `${distanceToSpotMeters} m away · Move within ${activeSpot?.radius_meters ?? 100} m`
+                    : gpsStatus === 'searching'
+                      ? 'Finding your GPS...'
+                      : gpsStatus === 'unavailable'
+                        ? 'Allow GPS to track your position'
+                        : 'Ready'}
                 </Text>
               </View>
-            ) : null}
 
-            <Text style={styles.sectionTitle}>Select Quest</Text>
-            <View style={styles.selectList}>
-              {quests.map((q) => {
-                const selected = q.id === activeQuest.id;
-                return (
-                  <Pressable
-                    key={q.id}
-                    onPress={() => {
-                      setSelectedQuestId(q.id);
-                      const nextSpot = q.spots.find((s) => !s.cleared) ?? q.spots[0];
-                      if (nextSpot) setSelectedSpotId(nextSpot.id);
-                    }}
-                    style={[styles.selectRow, selected && styles.selectRowActive]}
+              {/* Inline Quest & Checkpoint Picker (shown before starting to record) */}
+              {questPickerOpen && !recording ? (
+                <View style={styles.pickerWrap}>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.pickerRow}
                   >
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.selectTitle}>{q.title}</Text>
-                      <Text style={styles.selectSub}>
-                        {q.region} · {q.difficulty} · {q.badge.name}
-                      </Text>
-                    </View>
-                    {selected ? <Check size={16} color={theme.colors.accent} strokeWidth={2.2} /> : null}
-                  </Pressable>
-                );
-              })}
-            </View>
+                    {quests.map((q) => {
+                      const active = q.id === activeQuest?.id;
+                      return (
+                        <Pressable
+                          key={q.id}
+                          onPress={() => {
+                            setQuestId(q.id);
+                            const nextSpot = q.spots.find((s) => !s.cleared) ?? q.spots[0];
+                            if (nextSpot) setSpotId(nextSpot.id);
+                          }}
+                          style={[styles.pickerChip, active && styles.pickerChipActive]}
+                        >
+                          <Text style={[styles.pickerChipText, active && styles.pickerChipTextActive]}>
+                            {q.title}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                  {activeQuest ? (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.pickerRow}
+                    >
+                      {activeQuest.spots.filter((s) => !s.cleared).map((s) => {
+                        const active = s.id === activeSpot?.id;
+                        return (
+                          <Pressable
+                            key={s.id}
+                            onPress={() => setSpotId(s.id)}
+                            style={[styles.spotChip, active && styles.spotChipActive]}
+                          >
+                            <Text style={[styles.spotChipText, active && styles.spotChipTextActive]}>
+                              {s.name}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                  ) : null}
+                </View>
+              ) : null}
 
-            <Text style={styles.sectionTitle}>Select Spot</Text>
-            <View style={styles.selectList}>
-              {activeQuest.spots.map((s) => {
-                const selected = s.id === activeSpot.id;
-                return (
-                  <Pressable
-                    key={s.id}
-                    onPress={() => setSelectedSpotId(s.id)}
-                    style={[styles.selectRow, selected && styles.selectRowActive]}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.selectTitle}>{s.name}</Text>
-                      <Text style={styles.selectSub}>
-                        +{s.points} pts · {s.recommended_hours}
-                      </Text>
-                    </View>
-                    {selected ? <Check size={16} color={theme.colors.accent} strokeWidth={2.2} /> : null}
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <InputField
-              label="Notes (optional)"
-              placeholder="Share a quick note about this spot"
-              value={caption}
-              onChangeText={setCaption}
-              multiline
-              style={{ height: 70, textAlignVertical: 'top', paddingTop: 10 }}
-            />
-
-            <View style={styles.visBox}>
-              <Eye size={17} color={theme.colors.textSecondary} strokeWidth={1.7} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.visLabel}>Share to Home feed & 24h status</Text>
-                <Text style={styles.visSub}>Exact GPS and timestamps remain hidden</Text>
+              <View style={styles.statGrid}>
+                <View style={styles.statBox}>
+                  <Text style={styles.eyebrow}>DISTANCE</Text>
+                  <Text style={styles.statNum}>{distanceKm.toFixed(2)} km</Text>
+                </View>
+                <View style={styles.statDivider} />
+                <View style={styles.statBox}>
+                  <Text style={styles.eyebrow}>DURATION</Text>
+                  <Text style={styles.statNum} numberOfLines={1} adjustsFontSizeToFit>
+                    {formatDuration(elapsedSeconds)}
+                  </Text>
+                </View>
+                <View style={styles.statDivider} />
+                <View style={styles.statBox}>
+                  <Text style={styles.eyebrow}>STOPS</Text>
+                  <Text style={styles.statNum} numberOfLines={1}>
+                    {activeQuest ? `${activeQuest.cleared_spots}/${activeQuest.total_spots}` : '0/0'}
+                  </Text>
+                </View>
               </View>
-              <Switch
-                value={publishToPulse}
-                onValueChange={setPublishToPulse}
-                trackColor={{ false: '#262626', true: '#FFFFFF' }}
+
+              {snaps.length > 0 ? (
+                <View style={styles.snapRow}>
+                  {snaps.map((uri, idx) => (
+                    <View key={idx} style={styles.snapItem}>
+                      <Image source={{ uri }} style={styles.snapThumbSmall} />
+                      <Pressable
+                        onPress={() => onSetSnaps((prev) => prev.filter((_, i) => i !== idx))}
+                        style={styles.removeSnapBtn}
+                      >
+                        <Trash2 size={11} color="#FFFFFF" strokeWidth={2} />
+                      </Pressable>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+
+              <View style={styles.actionRow}>
+                <View style={styles.morphWrap}>
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[
+                      styles.morphPulse,
+                      { opacity: pulseOpacity, transform: [{ scale: pulseScale }] },
+                    ]}
+                  />
+                  <Pressable
+                    onPress={() => void toggleRecording()}
+                    style={({ pressed }) => [
+                      styles.startBtn,
+                      pressed && { transform: [{ scale: 0.97 }] },
+                    ]}
+                    accessibilityLabel={recording ? 'Stop and log' : 'Start recording'}
+                  >
+                    <View style={[styles.startGlyph, recording && styles.stopGlyph]} />
+                    <Text style={styles.startLabel}>
+                      {recording ? 'Stop recording' : 'Start recording'}
+                    </Text>
+                  </Pressable>
+                </View>
+
+                <Pressable
+                  onPress={() => {
+                    // Do NOT stop recording on "Log" — only "Stop recording" or final checkpoint stops it!
+                    setSaveError(null);
+                    setStep('details');
+                  }}
+                  style={({ pressed }) => [styles.logQuickBtn, pressed && { opacity: 0.72 }]}
+                >
+                  <MapPin size={17} color={theme.colors.ink900} strokeWidth={1.85} />
+                  <Text style={styles.logQuickText}>Log</Text>
+                </Pressable>
+              </View>
+            </View>
+          </>
+        ) : null}
+
+        {step === 'camera' ? (
+          <View style={styles.cameraRoot}>
+            {Platform.OS === 'web' ? (
+              <WebLiveCamera
+                onCapture={(dataUrl) => {
+                  onSetSnaps((prev) => [...prev, dataUrl].slice(0, MAX_SNAPS));
+                  showToast({ kind: 'success', title: 'Photo captured', description: 'Will be saved to your gallery.' });
+                  setStep('details');
+                }}
+                onFallbackUpload={triggerWebFileFallback}
               />
+            ) : permission?.granted ? (
+              <>
+                <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing="back" />
+                <View style={styles.shutterBar}>
+                  <Pressable onPress={() => void handleCapturePhoto()} style={styles.shutterBtn}>
+                    <View style={styles.shutterInner} />
+                  </Pressable>
+                </View>
+              </>
+            ) : (
+              <View style={styles.cameraFallback}>
+                <Camera size={32} color={theme.colors.ink400} strokeWidth={1.5} />
+                <Text style={styles.fallbackText}>
+                  Camera permission is required to capture photos.
+                </Text>
+              </View>
+            )}
+            <View style={styles.topOverlay}>
+              <Pressable onPress={() => setStep('record')} style={styles.topCircleBtn}>
+                <ArrowLeft size={18} color={theme.colors.ink900} strokeWidth={1.9} />
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+
+        {step === 'details' ? (
+          <View style={styles.detailsRoot}>
+            <View style={styles.detailsHeader}>
+              <Pressable onPress={() => setStep('record')} style={styles.topCircleBtn}>
+                <ArrowLeft size={18} color={theme.colors.ink900} strokeWidth={1.9} />
+              </Pressable>
+              <Text style={styles.detailsTitle}>Log checkpoint</Text>
+              <Pressable onPress={handleRequestClose} style={styles.topCircleBtn}>
+                <X size={18} color={theme.colors.ink900} strokeWidth={1.9} />
+              </Pressable>
             </View>
 
-          </ScrollView>
-          <View style={styles.detailsFooter}>
-            <Button
-              label={`Save Activity · +${activeSpot.points + bonusPts} pts`}
-              variant="accent"
-              onPress={() => void handleSave()}
-              loading={submitting}
-              style={styles.saveActivityButton}
-            />
-          </View>
-        </View>
-      ) : null}
+            <ScrollView contentContainerStyle={styles.detailsScroll}>
+              <View style={styles.summaryCard}>
+                <Text style={styles.eyebrow}>{activeQuest?.title ?? 'QUEST'}</Text>
+                <Text style={styles.sheetTitle}>{activeSpot?.name ?? 'Checkpoint'}</Text>
+                <View style={styles.verifyRow}>
+                  <Check size={14} color={theme.colors.purple500} strokeWidth={2.4} />
+                  <Text style={styles.verifyText}>
+                    {locationVerified ? 'Location verified' : 'Ready to verify checkpoint'} ·{' '}
+                    {formatDuration(elapsedSeconds)}
+                  </Text>
+                </View>
+              </View>
 
-      <CheckInCelebrationOverlay
-        visible={celebration !== null}
-        spotName={celebration?.spotName ?? ''}
-        badgeName={celebration?.badgeName ?? ''}
-        badgeIcon={celebration?.badgeIcon ?? 'compass'}
-        pointsEarned={celebration?.pointsEarned ?? 0}
-        onDone={() => {
-          setCelebration(null);
-          onClose();
-        }}
-      />
+              {snaps.length > 0 ? (
+                <View style={styles.snapRow}>
+                  {snaps.map((uri, idx) => (
+                    <View key={idx} style={styles.snapItem}>
+                      <Image source={{ uri }} style={styles.snapThumb} />
+                      <Pressable
+                        onPress={() => onSetSnaps((prev) => prev.filter((_, i) => i !== idx))}
+                        style={styles.removeSnapBtn}
+                      >
+                        <Trash2 size={12} color="#FFFFFF" strokeWidth={2} />
+                      </Pressable>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+
+              <Button
+                label={snaps.length > 0 ? 'Add another photo' : 'Add photo (+15% pts)'}
+                variant="secondary"
+                icon={<Camera size={16} color={theme.colors.ink900} strokeWidth={1.85} />}
+                onPress={() => void openCameraPicker()}
+              />
+
+              <InputField
+                label="Field note"
+                placeholder="Clear morning air at the ridge..."
+                value={caption}
+                onChangeText={setCaption}
+                multiline
+                style={{ height: 90, textAlignVertical: 'top', paddingTop: 12 }}
+              />
+
+              <View style={styles.switchRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.switchTitle}>Share to feed & 24h status</Text>
+                  <Text style={styles.switchSub}>Exact GPS stays hidden on public posts.</Text>
+                </View>
+                <Switch
+                  value={publishToPulse}
+                  onValueChange={setPublishToPulse}
+                  trackColor={{ false: theme.colors.ink200, true: theme.colors.purple500 }}
+                  thumbColor="#FFFFFF"
+                />
+              </View>
+
+              {saveError ? (
+                <View style={styles.errorBanner}>
+                  <Text style={styles.errorBannerText}>{saveError}</Text>
+                </View>
+              ) : null}
+
+              <Button
+                label="Save checkpoint"
+                loading={saving}
+                onPress={() => void handleSave()}
+              />
+            </ScrollView>
+          </View>
+        ) : null}
+
+        {/* Exit Quest? Confirmation Overlay (works identically on Web, iOS, Android) */}
+        {exitPromptOpen ? (
+          <View style={styles.promptBackdrop}>
+            <View style={styles.promptCard}>
+              <Text style={styles.promptTitle}>Exit Quest?</Text>
+              <Text style={styles.promptBody}>
+                Exiting will stop recording and clear all progress from this session.
+              </Text>
+              <View style={styles.promptActions}>
+                <Button
+                  label="No"
+                  variant="secondary"
+                  onPress={() => setExitPromptOpen(false)}
+                  style={{ flex: 1 }}
+                />
+                <Button
+                  label="Yes"
+                  variant="danger"
+                  onPress={handleConfirmExit}
+                  style={{ flex: 1 }}
+                />
+              </View>
+            </View>
+          </View>
+        ) : null}
+
+        <QuestCompleteModal
+          visible={questCompleteData !== null}
+          questTitle={questCompleteData?.questTitle ?? ''}
+          badgeName={questCompleteData?.badgeName ?? ''}
+          distanceKm={questCompleteData?.distanceKm ?? 0}
+          durationText={questCompleteData?.durationText ?? '00:00:00'}
+          checkpointsCount={questCompleteData?.checkpointsCount ?? 0}
+          totalPoints={questCompleteData?.totalPoints ?? 0}
+          routePoints={questCompleteData?.routePoints ?? []}
+          checkpoints={questCompleteData?.checkpoints ?? []}
+          snaps={questCompleteData?.snaps ?? []}
+          onPublish={async (finalCaption) => {
+            showToast({
+              kind: 'success',
+              title: 'Posted to feed',
+              description: finalCaption || 'Your full trail and photos are live!',
+            });
+            setQuestCompleteData(null);
+            onClose();
+          }}
+          onClose={() => {
+            setQuestCompleteData(null);
+            onClose();
+          }}
+        />
+
+        <CheckInCelebrationOverlay
+          visible={celebration !== null}
+          spotName={celebration?.spotName ?? ''}
+          badgeName={celebration?.badgeName ?? ''}
+          badgeIcon={celebration?.badgeIcon ?? 'compass'}
+          pointsEarned={celebration?.pointsEarned ?? 0}
+          onDone={() => {
+            setCelebration(null);
+            onClose();
+          }}
+        />
+      </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  recordRoot: { flex: 1, backgroundColor: theme.colors.canvas },
-  recordScroll: { padding: 14, gap: 14, paddingBottom: 40 },
-  liveStatusPill: {
+  root: { flex: 1, backgroundColor: theme.colors.mapLand },
+  topOverlay: {
+    position: 'absolute',
+    top: 48,
+    left: 20,
+    right: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    zIndex: 10,
+  },
+  topLeftGroup: { flexDirection: 'row', gap: 8 },
+  topCircleBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.ink200,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...theme.shadow.card,
+  },
+  statusPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    paddingHorizontal: 11,
-    paddingVertical: 5,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.surfaceMuted,
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorder,
-  },
-  liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: theme.colors.textMuted },
-  liveDotOn: { backgroundColor: theme.colors.accent },
-  liveStatusText: {
-    fontFamily: theme.font.family,
-    color: theme.colors.textPrimary,
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  liveMapCard: {
-    borderRadius: theme.radius.md,
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorder,
     backgroundColor: theme.colors.surface,
-    overflow: 'hidden',
-    height: 136,
-    justifyContent: 'center',
-  },
-  mapEmptyOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  mapEmptyText: {
-    fontFamily: theme.font.family,
-    color: theme.colors.textMuted,
-    fontSize: 12,
-  },
-  metricsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.md,
     borderWidth: 1,
-    borderColor: theme.colors.glassBorderSubtle,
-    paddingVertical: 12,
+    borderColor: theme.colors.ink200,
+    ...theme.shadow.card,
   },
-  metricBox: { flex: 1, alignItems: 'center', gap: 2 },
-  metricDivider: { width: 1, height: 24, backgroundColor: theme.colors.glassBorderSubtle },
-  metricLbl: { fontFamily: theme.font.family, color: theme.colors.textMuted, fontSize: 9.5, letterSpacing: 0.4 },
-  metricVal: {
-    fontFamily: theme.font.family,
-    color: theme.colors.textPrimary,
-    fontSize: 16,
-    fontWeight: '500',
+  statusDot: { width: 8, height: 8, borderRadius: 4 },
+  statusText: {
+    fontFamily: theme.font.sansMedium,
+    color: theme.colors.ink900,
+    fontSize: 12.5,
     fontVariant: ['tabular-nums'],
   },
-  targetCard: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.md,
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorderSubtle,
-    padding: 13,
-    gap: 3,
-  },
-  targetEyebrow: { fontFamily: theme.font.family, color: theme.colors.textMuted, fontSize: 9.5, letterSpacing: 0.5 },
-  targetTitle: { fontFamily: theme.font.family, color: theme.colors.textPrimary, fontSize: 15, fontWeight: '500' },
-  targetSub: { fontFamily: theme.font.family, color: theme.colors.textSecondary, fontSize: 12 },
-  recordControls: { gap: 9 },
-  hintFooter: {
-    fontFamily: theme.font.family,
-    color: theme.colors.textMuted,
-    fontSize: 11,
-    textAlign: 'center',
-    lineHeight: 16,
-  },
-  cameraRoot: { flex: 1, backgroundColor: '#000000', justifyContent: 'space-between' },
-  fallbackFeed: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#0A0A0A',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 28,
-    gap: 8,
-  },
-  fallbackTitle: { fontFamily: theme.font.family, color: '#FFFFFF', fontSize: 16, fontWeight: '500' },
-  fallbackSub: {
-    fontFamily: theme.font.family,
-    color: 'rgba(255,255,255,0.6)',
-    fontSize: 12,
-    textAlign: 'center',
-    lineHeight: 18,
-  },
-  permBtn: {
-    marginTop: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.accent,
-  },
-  permBtnText: { color: theme.colors.textOnAccent, fontSize: 13, fontWeight: '500' },
-  camTopBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingTop: 46,
-  },
-  camIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  countPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: theme.radius.pill,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-  },
-  countPillText: { color: '#FFFFFF', fontSize: 12, fontWeight: '500' },
-  camBottom: { paddingHorizontal: 14, paddingBottom: 32, paddingTop: 14, gap: 14, backgroundColor: 'rgba(0,0,0,0.4)' },
-  hintText: { color: 'rgba(255,255,255,0.72)', fontSize: 12, textAlign: 'center' },
-  thumbStrip: { flexDirection: 'row', justifyContent: 'center', gap: 10 },
-  thumbWrap: {
-    width: 52,
-    height: 52,
-    borderRadius: 8,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: '#FFFFFF',
-    backgroundColor: '#1A1A1A',
-  },
-  thumbImg: { width: '100%', height: '100%' },
-  thumbRemove: {
+  bottomSheet: {
     position: 'absolute',
-    top: 2,
-    right: 2,
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    backgroundColor: 'rgba(0,0,0,0.75)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: theme.colors.surface,
+    borderTopLeftRadius: theme.radius.xxl,
+    borderTopRightRadius: theme.radius.xxl,
+    borderTopWidth: 1,
+    borderColor: theme.colors.ink200,
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: 32,
+    gap: 16,
+    ...theme.shadow.float,
   },
-  captureRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  skipPill: { paddingHorizontal: 12, height: 38, justifyContent: 'center' },
-  skipPillText: { color: '#A1A1A1', fontSize: 13, fontWeight: '500' },
-  capturePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    height: 46,
-    paddingHorizontal: 22,
-    borderRadius: theme.radius.pill,
-    backgroundColor: '#FFFFFF',
+  grabber: {
+    alignSelf: 'center',
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: theme.colors.ink200,
   },
-  capturePillDone: { opacity: 0.55 },
-  captureDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: '#000000' },
-  capturePillText: { color: '#000000', fontSize: 14, fontWeight: '500' },
-  nextPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    height: 36,
-    paddingHorizontal: 13,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.accent,
-  },
-  nextPillText: { color: theme.colors.textOnAccent, fontSize: 12, fontWeight: '500' },
-  detailsRoot: { flex: 1, backgroundColor: theme.colors.canvas },
-  detailsScroll: { flex: 1 },
-  detailsFooter: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 20, backgroundColor: theme.colors.canvas, borderTopWidth: 1, borderTopColor: theme.colors.glassBorder },
-  saveActivityButton: { height: 54 },
-  topBar: {
+  sheetHeader: { gap: 3 },
+  sheetHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingTop: 46,
-    paddingBottom: 12,
+  },
+  changeQuestLink: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.purple500,
+    fontSize: 12,
+  },
+  questSubtitle: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink400,
+    fontSize: 12.5,
+  },
+  pickerWrap: { gap: 8 },
+  pickerRow: { gap: 8 },
+  pickerChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.colors.ink100,
+    borderWidth: 1,
+    borderColor: theme.colors.ink200,
+  },
+  pickerChipActive: {
+    backgroundColor: theme.colors.purple500,
+    borderColor: theme.colors.purple500,
+  },
+  pickerChipText: {
+    fontFamily: theme.font.sansMedium,
+    color: theme.colors.ink600,
+    fontSize: 12.5,
+  },
+  pickerChipTextActive: {
+    color: '#FFFFFF',
+  },
+  spotChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.ink200,
+  },
+  spotChipActive: {
+    borderColor: theme.colors.purple500,
+    backgroundColor: theme.colors.purple50,
+  },
+  spotChipText: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink600,
+    fontSize: 12,
+  },
+  spotChipTextActive: {
+    color: theme.colors.purple700,
+    fontFamily: theme.font.sansMedium,
+  },
+  eyebrow: {
+    fontFamily: theme.font.sansMedium,
+    color: theme.colors.ink400,
+    fontSize: 11,
+    letterSpacing: 0.88,
+    textTransform: 'uppercase',
+  },
+  sheetTitle: {
+    fontFamily: theme.font.serif,
+    color: theme.colors.ink900,
+    fontSize: 24,
+    fontWeight: '500',
+  },
+  statGrid: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 14,
+    borderTopWidth: 1,
     borderBottomWidth: 1,
-    borderBottomColor: theme.colors.glassBorderSubtle,
+    borderColor: theme.colors.ink200,
   },
-  topTitle: { fontFamily: theme.font.family, color: theme.colors.textPrimary, fontSize: 15, fontWeight: '500' },
-  snapCount: { color: theme.colors.textSecondary, fontSize: 12, fontVariant: ['tabular-nums'] },
-  scroll: { padding: 14, gap: 12, paddingBottom: 36 },
-  summaryStrip: {
-    padding: 10,
-    borderRadius: theme.radius.sm,
-    backgroundColor: theme.colors.surfaceMuted,
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorder,
+  statBox: { flex: 1, gap: 4 },
+  statDivider: { width: 1, height: 40, backgroundColor: theme.colors.ink200, marginHorizontal: 10 },
+  statNum: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 17,
+    fontVariant: ['tabular-nums'],
+    letterSpacing: -0.4,
   },
-  summaryText: { fontFamily: theme.font.family, color: theme.colors.textPrimary, fontSize: 12, textAlign: 'center' },
-  sectionTitle: { fontFamily: theme.font.family, color: theme.colors.textSecondary, fontSize: 12, fontWeight: '500', marginTop: 2 },
-  selectList: { gap: 7 },
-  selectRow: {
+  actionRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  morphWrap: { flex: 1, position: 'relative', justifyContent: 'center' },
+  morphPulse: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: 52,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.purple500,
+  },
+  startBtn: {
+    height: 52,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.purple500,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: theme.radius.sm,
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorderSubtle,
-    backgroundColor: theme.colors.surface,
+    ...theme.shadow.glowAccent,
   },
-  selectRowActive: { borderColor: theme.colors.accentBorder, backgroundColor: theme.colors.surfaceMuted },
-  selectTitle: { fontFamily: theme.font.family, color: theme.colors.textPrimary, fontSize: 13, fontWeight: '500' },
-  selectSub: { fontFamily: theme.font.family, color: theme.colors.textMuted, fontSize: 11, marginTop: 1 },
-  visBox: {
+  startGlyph: { width: 14, height: 14, borderRadius: 7, backgroundColor: '#FFFFFF' },
+  stopGlyph: { width: 13, height: 13, borderRadius: 3, backgroundColor: '#FFFFFF' },
+  startLabel: {
+    fontFamily: theme.font.sansSemibold,
+    color: '#FFFFFF',
+    fontSize: 15,
+  },
+  logQuickBtn: {
+    height: 52,
+    paddingHorizontal: 18,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.ink200,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: theme.radius.sm,
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorderSubtle,
-    backgroundColor: theme.colors.surface,
+    gap: 6,
   },
-  visLabel: { fontFamily: theme.font.family, color: theme.colors.textPrimary, fontSize: 13, fontWeight: '500' },
-  visSub: { fontFamily: theme.font.family, color: theme.colors.textMuted, fontSize: 11 },
+  logQuickText: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 14,
+  },
+  cameraRoot: { flex: 1, backgroundColor: theme.colors.ink100 },
+  cameraFallback: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 32,
+    gap: 12,
+  },
+  fallbackText: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink600,
+    fontSize: 14,
+    textAlign: 'center',
+  },
+  shutterBar: { position: 'absolute', bottom: 40, left: 0, right: 0, alignItems: 'center' },
+  shutterBtn: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    borderWidth: 3,
+    borderColor: theme.colors.purple500,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shutterInner: { width: 50, height: 50, borderRadius: 25, backgroundColor: theme.colors.purple500 },
+  detailsRoot: { flex: 1, backgroundColor: theme.colors.canvas },
+  detailsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 52,
+    paddingHorizontal: 20,
+    paddingBottom: 14,
+  },
+  detailsTitle: {
+    fontFamily: theme.font.serif,
+    color: theme.colors.ink900,
+    fontSize: 22,
+    fontWeight: '500',
+  },
+  detailsScroll: { padding: 20, gap: 16, paddingBottom: 40 },
+  summaryCard: {
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.lg,
+    borderWidth: 1,
+    borderColor: theme.colors.ink200,
+    padding: 16,
+    gap: 6,
+    ...theme.shadow.card,
+  },
+  verifyRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
+  verifyText: {
+    fontFamily: theme.font.sansMedium,
+    color: theme.colors.purple700,
+    fontSize: 12.5,
+    fontVariant: ['tabular-nums'],
+  },
+  snapRow: { flexDirection: 'row', gap: 10 },
+  snapItem: { position: 'relative' },
+  snapThumb: { width: 84, height: 84, borderRadius: 12, borderWidth: 1, borderColor: theme.colors.ink200 },
+  snapThumbSmall: { width: 56, height: 56, borderRadius: 10, borderWidth: 1, borderColor: theme.colors.ink200 },
+  removeSnapBtn: {
+    position: 'absolute',
+    top: -6,
+    right: -6,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: theme.colors.ink900,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.lg,
+    borderWidth: 1,
+    borderColor: theme.colors.ink200,
+    padding: 16,
+  },
+  switchTitle: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 14,
+  },
+  switchSub: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink400,
+    fontSize: 12,
+  },
+  errorBanner: {
+    backgroundColor: theme.colors.dangerSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(198, 54, 61, 0.3)',
+    borderRadius: theme.radius.md,
+    padding: 12,
+  },
+  errorBannerText: {
+    fontFamily: theme.font.sansMedium,
+    color: theme.colors.danger,
+    fontSize: 13,
+  },
+  promptBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(20, 18, 26, 0.52)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+    zIndex: 50,
+  },
+  promptCard: {
+    width: '100%',
+    maxWidth: 340,
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.xl,
+    borderWidth: 1,
+    borderColor: theme.colors.ink200,
+    padding: 22,
+    gap: 12,
+    ...theme.shadow.float,
+  },
+  promptTitle: {
+    fontFamily: theme.font.serif,
+    color: theme.colors.ink900,
+    fontSize: 22,
+    fontWeight: '500',
+  },
+  promptBody: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink600,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  promptActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 6,
+  },
 });

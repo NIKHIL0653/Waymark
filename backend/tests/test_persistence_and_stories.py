@@ -69,7 +69,7 @@ def test_cross_user_feed_and_24h_story_expiry() -> None:
     intent = client.post(
         "/v1/check-ins/intent",
         headers={"Authorization": f"Bearer {token_a}"},
-        json={"quest_id": "q_himachal_ridge", "spot_id": "sp_gallu_gate"},
+        json={"quest_id": "q_neighbourhood", "spot_id": "sp_sanjay_kirana"},
     )
     assert intent.status_code == 200
     done = client.post(
@@ -77,8 +77,8 @@ def test_cross_user_feed_and_24h_story_expiry() -> None:
         headers={"Authorization": f"Bearer {token_a}"},
         json={
             "nonce": intent.json()["data"]["nonce"],
-            "quest_id": "q_himachal_ridge",
-            "spot_id": "sp_gallu_gate",
+            "quest_id": "q_neighbourhood",
+            "spot_id": "sp_sanjay_kirana",
             "simulate_at_spot": True,
             "caption": "Fresh morning check-in",
             "publish_to_pulse": True,

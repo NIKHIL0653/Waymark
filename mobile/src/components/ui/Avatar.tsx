@@ -3,11 +3,11 @@ import { Image, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { theme } from '@/theme/tokens';
 
 const AVATAR_PALETTES = [
-  [theme.colors.accentSoft, theme.colors.accent],
-  [theme.colors.surfaceMuted, theme.colors.textPrimary],
-  [theme.colors.deep, theme.colors.surface],
-  [theme.colors.surface, theme.colors.textSecondary],
-  [theme.colors.canvas, theme.colors.accent],
+  ['#F2F1F5', '#14121A'],
+  ['#ECEAE3', '#14121A'],
+  ['#E4E2EA', '#4B4758'],
+  ['#F5F3FF', '#4A3CB8'],
+  ['#EFEFF3', '#14121A'],
 ] as const;
 
 function pickPalette(seed: string): readonly [string, string] {

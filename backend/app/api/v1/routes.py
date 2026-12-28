@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
 from app.api.v1.schemas import (
     ApiEnvelope,
@@ -312,6 +312,7 @@ def complete_check_in(
         simulate_at_spot=body.simulate_at_spot,
         snap_base64=body.snap_base64,
         snap_base64_list=body.snap_base64_list,
+        route_points=body.route_points,
         caption=body.caption,
         publish_to_pulse=body.publish_to_pulse,
         request_id=request.state.request_id,
@@ -322,10 +323,18 @@ def complete_check_in(
 @router.get("/pulse", response_model=ApiEnvelope)
 def list_pulse(
     request: Request,
+    response: Response,
     scope: str = Query(default="global"),
+    limit: int = Query(default=20, ge=1, le=50),
+    cursor: str | None = Query(default=None, max_length=64),
     user_id: str | None = Depends(optional_user_id),
 ) -> ApiEnvelope:
-    return _ok(request, _pulse_service(request).list_feed(user_id=user_id, scope=scope))
+    items = _pulse_service(request).list_feed(
+        user_id=user_id, scope=scope, limit=limit, cursor=cursor
+    )
+    if len(items) == limit and items:
+        response.headers["X-Next-Cursor"] = str(items[-1]["id"])
+    return _ok(request, items)
 
 
 @router.get("/pulse/stories", response_model=ApiEnvelope)
@@ -364,6 +373,14 @@ def reset_password(body: PasswordResetRequest, request: Request) -> ApiEnvelope:
         request_id=request.state.request_id,
     )
     return _ok(request, {"password_reset": True})
+
+
+@router.get("/users/me/following", response_model=ApiEnvelope)
+def list_my_following(
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _social_service(request).list_following_handles(user_id))
 
 
 @router.get("/users/search", response_model=ApiEnvelope)

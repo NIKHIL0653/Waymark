@@ -1,32 +1,40 @@
-import React, { useMemo, useState } from 'react';
-import { Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Image,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BlurView } from 'expo-blur';
 import {
   Bell,
-  Bookmark,
-  Heart,
   MessageSquare,
+  MoreHorizontal,
   Plus,
   Search,
-  Share2,
+  Share as ShareIcon,
+  ThumbsUp,
 } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { apiRequest } from '@/services/api';
-import { BadgeIcon } from '@/components/BadgeIcon';
-import { BrandSplashMark } from '@/screens/SplashScreen';
 import { Avatar } from '@/components/ui/Avatar';
+import { BadgeIcon } from '@/components/BadgeIcon';
 import { RouteSketch } from '@/components/ui/MagicUI';
+import { LiveMapView } from '@/components/ui/LiveMapView';
+import { SkeletonShimmer } from '@/components/ui/MotionPrimitives';
 import { CommentsSheet } from '@/screens/CommentsSheet';
 import { NotificationsScreen } from '@/screens/NotificationsScreen';
 import { StoryViewerModal } from '@/screens/StoryViewerModal';
 import { UserSearchModal } from '@/screens/UserSearchModal';
 import { PulsePostModel } from '@/types/domain';
 import { theme } from '@/theme/tokens';
-
-function WaymarkMark({ size = 20 }: { size?: number }): React.ReactElement {
-  return <BrandSplashMark size={size} />;
-}
 
 function isRealPhoto(url: string | null): url is string {
   return typeof url === 'string' && url.trim().length > 260;
@@ -39,16 +47,24 @@ export function PulseScreen({
   onPressProfile?: () => void;
 }): React.ReactElement {
   const insets = useSafeAreaInsets();
-  const { profile, pulse, stories, token, demoMode, toggleKudos, toggleBookmark, refreshFeed } =
-    useApp();
+  const { profile, pulse, stories, token, demoMode, toggleKudos, refreshFeed } = useApp();
   const { showToast } = useToast();
   const [refreshing, setRefreshing] = useState(false);
   const [storyViewerOpen, setStoryViewerOpen] = useState(false);
   const [storyIndex, setStoryIndex] = useState(0);
   const [followedHandles, setFollowedHandles] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!token || demoMode) return;
+    apiRequest<string[]>('/v1/users/me/following', { token })
+      .then((handles) => setFollowedHandles(handles))
+      .catch(() => {});
+  }, [demoMode, token]);
   const [commentPost, setCommentPost] = useState<PulsePostModel | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+
+  const topBarHeight = Math.max(12, insets.top + 6) + 52;
 
   const toggleFollow = async (handle: string) => {
     const alreadyFollowing = followedHandles.includes(handle);
@@ -70,16 +86,25 @@ export function PulseScreen({
     }
   };
 
-  // Prefer backend 24h stories list; in demo mode fall back to latest unique post per author
-  const statusStories = useMemo(() => {
+  // Full flat list of 24h status stories (all recent quest activity)
+  const allRecentStories = useMemo(() => {
     if (stories.length > 0) return stories;
-    const seen = new Set<string>();
-    return pulse.filter((p) => {
-      if (seen.has(p.author_handle)) return false;
-      seen.add(p.author_handle);
-      return true;
-    });
+    return pulse;
   }, [pulse, stories]);
+
+  // One ring per user on the status bar
+  const storyUsers = useMemo(() => {
+    const seen = new Map<string, { first: PulsePostModel; count: number }>();
+    for (const item of allRecentStories) {
+      const existing = seen.get(item.author_handle);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        seen.set(item.author_handle, { first: item, count: 1 });
+      }
+    }
+    return Array.from(seen.values());
+  }, [allRecentStories]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -90,58 +115,32 @@ export function PulseScreen({
     }
   };
 
-  const openStory = (idx: number) => {
-    setStoryIndex(idx);
-    setStoryViewerOpen(true);
+  const handleSharePost = async (post: PulsePostModel) => {
+    try {
+      await Share.share({
+        message: `${post.author_name} completed ${post.spot_name} (${post.elevation_label}, +${post.points_awarded} pts) on Waymark.`,
+      });
+    } catch {
+      // cancelled
+    }
   };
 
   return (
     <View style={styles.root}>
-      {/* Minimal Header — no top-right profile avatar button */}
-      <View style={[styles.topBar, { paddingTop: Math.max(12, insets.top + 6) }]}>
-        <View style={styles.brandGroup}>
-          <View style={styles.markWrap}>
-            <WaymarkMark size={17} />
-          </View>
-          <Text style={styles.brandTitle}>Waymark</Text>
-        </View>
-
-        <View style={styles.headerIcons}>
-          <Pressable
-            onPress={() => setSearchOpen(true)}
-            style={({ pressed }) => [styles.iconBtn, pressed && { opacity: 0.72 }]}
-            hitSlop={8}
-            accessibilityLabel="Search explorers"
-          >
-            <Search size={16} color={theme.colors.textPrimary} strokeWidth={1.7} />
-          </Pressable>
-          <Pressable
-            onPress={() => setNotificationsOpen(true)}
-            style={({ pressed }) => [styles.iconBtn, pressed && { opacity: 0.72 }]}
-            hitSlop={8}
-            accessibilityLabel="Notifications"
-          >
-            <Bell size={17} color={theme.colors.textPrimary} strokeWidth={1.7} />
-          </Pressable>
-        </View>
-      </View>
-
+      {/* Scrollable Flat Feed (scrolls behind blurred floating top bar) */}
       <ScrollView
-        contentContainerStyle={styles.scroll}
+        contentContainerStyle={[styles.scroll, { paddingTop: topBarHeight + 6 }]}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => void handleRefresh()}
-            tintColor={theme.colors.accent}
+            tintColor={theme.colors.purple500}
+            progressViewOffset={topBarHeight}
           />
         }
       >
-        <View style={styles.statusHeading}>
-          <Text style={styles.statusTitle}>Today&apos;s stories</Text>
-          <Text style={styles.statusMeta}>24 hours</Text>
-        </View>
-
+        {/* 24h Status Bar (one ring per active user) */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -149,225 +148,272 @@ export function PulseScreen({
         >
           <Pressable
             onPress={onPressCheckIn}
-            style={({ pressed }) => [styles.storyItem, pressed && { opacity: 0.8 }]}
+            style={({ pressed }) => [styles.storyItem, pressed && { opacity: 0.72 }]}
           >
             <View style={styles.addTile}>
-              <Plus size={18} color={theme.colors.accent} strokeWidth={2} />
+              <Plus size={20} color={theme.colors.purple500} strokeWidth={2} />
             </View>
             <Text style={styles.storyLabel} numberOfLines={1}>
-              Your status
+              You
             </Text>
           </Pressable>
 
-          {statusStories.map((item, idx) => (
+          {storyUsers.map(({ first: item, count }, idx) => (
             <Pressable
-              key={item.id}
-              onPress={() => openStory(idx)}
-              style={({ pressed }) => [styles.storyItem, pressed && { opacity: 0.8 }]}
+              key={item.author_handle}
+              onPress={() => {
+                setStoryIndex(idx);
+                setStoryViewerOpen(true);
+              }}
+              style={({ pressed }) => [styles.storyItem, pressed && { opacity: 0.72 }]}
             >
-              <Avatar name={item.author_name} size={44} ring ringColor={theme.colors.accent} />
+              <View style={{ position: 'relative' }}>
+                <Avatar name={item.author_name} size={48} ring ringColor={theme.colors.purple500} />
+                {count > 1 ? (
+                  <View style={styles.storyCountBadge}>
+                    <Text style={styles.storyCountText}>{count}</Text>
+                  </View>
+                ) : null}
+              </View>
               <Text style={styles.storyLabel} numberOfLines={1}>
-                {item.author_handle === profile?.handle ? 'You' : item.author_name.split(' ')[0]}
+                {item.author_handle === profile?.handle ? 'Your status' : item.author_name.split(' ')[0]}
               </Text>
             </Pressable>
           ))}
         </ScrollView>
 
-        {/* Empty State */}
-        {pulse.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <View style={styles.emptyIconWrap}>
-              <WaymarkMark size={22} />
+        <View style={styles.sectionDivider} />
+
+        {/* Loading skeleton */}
+        {refreshing && pulse.length === 0 ? (
+          <View style={styles.flatPost}>
+            <View style={styles.padX}>
+              <SkeletonShimmer height={18} width="55%" />
+              <SkeletonShimmer height={28} width="80%" style={{ marginTop: 10 }} />
             </View>
-            <Text style={styles.emptyTitle}>No check-ins yet</Text>
+            <SkeletonShimmer height={220} borderRadius={0} />
+          </View>
+        ) : null}
+
+        {/* Empty State */}
+        {!refreshing && pulse.length === 0 ? (
+          <View style={styles.emptyWrap}>
+            <Text style={styles.emptyTitle}>No activity yet</Text>
             <Text style={styles.emptySub}>
-              Drop your first check-in to appear on the feed and 24h status bar.
+              Tap + above or the Record button below to log your first quest checkpoint.
             </Text>
           </View>
         ) : null}
 
-        {/* Unified Global Feed (All users, newest first — no filter pills) */}
-        <View style={styles.feedStack}>
-          {pulse.map((post) => {
-            const photoUrl = isRealPhoto(post.image_url) ? post.image_url : null;
-            const photoSource = photoUrl
-              ? { uri: photoUrl }
-              : post.id === 'pp_maya_triund'
-                ? require('../../assets/triund-trail.png')
-                : null;
-            return (
-              <View key={post.id} style={styles.card}>
-                <View style={styles.cardHeader}>
-                  <Avatar name={post.author_name} size={34} />
-                  <View style={{ flex: 1 }}>
+        {/* Flat, Card-Free Posts (Strava Style) */}
+        {pulse.map((post, idx) => {
+          const photoUrl = isRealPhoto(post.image_url) ? post.image_url : null;
+          const cleanProgress = post.quest_progress.replace(' cleared', '');
+          const isMine = post.author_handle === profile?.handle;
+          const isFollowing = followedHandles.includes(post.author_handle);
+
+          return (
+            <View key={post.id}>
+              <View style={styles.flatPost}>
+                {/* Header */}
+                <View style={[styles.postHeader, styles.padX]}>
+                  <Avatar name={post.author_name} size={42} />
+                  <View style={{ flex: 1, gap: 2 }}>
                     <View style={styles.authorLine}>
                       <Text style={styles.authorName}>{post.author_name}</Text>
-                      {post.author_handle !== profile?.handle ? (
-                        <>
-                          <Text style={styles.dotSep}>·</Text>
-                          <Pressable onPress={() => toggleFollow(post.author_handle)} hitSlop={6}>
-                            <Text
-                              style={[
-                                styles.followLink,
-                                followedHandles.includes(post.author_handle) && {
-                                  color: theme.colors.textMuted,
-                                },
-                              ]}
-                            >
-                              {followedHandles.includes(post.author_handle) ? 'Following' : 'Follow'}
-                            </Text>
-                          </Pressable>
-                        </>
+                      <View style={styles.badgeTag}>
+                        <Text style={styles.badgeTagText}>{post.badge_name.split(' ')[0].toUpperCase()}</Text>
+                      </View>
+                      {!isMine ? (
+                        <Pressable onPress={() => void toggleFollow(post.author_handle)} hitSlop={6}>
+                          <Text
+                            style={[
+                              styles.followText,
+                              isFollowing && { color: theme.colors.ink400 },
+                            ]}
+                          >
+                            {isFollowing ? 'Following' : 'Follow'}
+                          </Text>
+                        </Pressable>
                       ) : null}
                     </View>
-                    <Text style={styles.authorMeta}>
-                      {post.posted_bucket} · {post.region}
-                    </Text>
+                    <View style={styles.metaLine}>
+                      <BadgeIcon name={post.badge_icon} size={12} color={theme.colors.ink400} />
+                      <Text style={styles.authorMeta} numberOfLines={1}>
+                        {post.posted_bucket} · {post.region}
+                      </Text>
+                    </View>
                   </View>
 
-                  <View style={styles.badgePill}>
-                    <BadgeIcon name={post.badge_icon} size={11} color={theme.colors.accent} />
-                    <Text style={styles.badgePillText} numberOfLines={1}>
-                      {post.badge_name}
-                    </Text>
-                  </View>
+                  <Pressable
+                    onPress={() =>
+                      showToast({
+                        kind: 'info',
+                        title: post.quest_title,
+                        description: `${post.badge_name} · +${post.points_awarded} pts`,
+                      })
+                    }
+                    hitSlop={10}
+                    accessibilityLabel="More options"
+                  >
+                    <MoreHorizontal size={20} color={theme.colors.ink400} strokeWidth={1.8} />
+                  </Pressable>
                 </View>
 
-                <View style={styles.bodyCopy}>
-                  <Text style={styles.spotTitle}>{post.spot_name}</Text>
+                {/* Title & Caption */}
+                <View style={[styles.titleBlock, styles.padX]}>
+                  <Text style={styles.postTitle}>{post.spot_name}</Text>
                   {post.caption ? (
-                    <Text style={styles.caption} numberOfLines={2}>
+                    <Text style={styles.caption} numberOfLines={3}>
                       {post.caption}
                     </Text>
                   ) : null}
                 </View>
 
-                <View style={styles.statsStrip}>
-                  <View style={styles.statCell}>
-                    <Text style={styles.statLabel}>ELEVATION</Text>
+                {/* Flat Left-Aligned 3-Column Stats (exact Strava layout) */}
+                <View style={[styles.statsRow, styles.padX]}>
+                  <View style={styles.statCol}>
+                    <Text style={styles.statLabel}>Elevation</Text>
                     <Text style={styles.statVal}>{post.elevation_label}</Text>
                   </View>
-                  <View style={styles.statDivider} />
-                  <View style={styles.statCell}>
-                    <Text style={styles.statLabel}>POINTS</Text>
-                    <Text style={[styles.statVal, { color: theme.colors.accent }]}>
-                      +{post.points_awarded}
-                    </Text>
+                  <View style={styles.statCol}>
+                    <Text style={styles.statLabel}>Points</Text>
+                    <Text style={styles.statVal}>+{post.points_awarded} pts</Text>
                   </View>
-                  <View style={styles.statDivider} />
-                  <View style={styles.statCell}>
-                    <Text style={styles.statLabel}>PROGRESS</Text>
-                    <Text style={styles.statVal}>
-                      {post.quest_progress.replace(' cleared', '')}
-                    </Text>
+                  <View style={styles.statCol}>
+                    <Text style={styles.statLabel}>Progress</Text>
+                    <Text style={styles.statVal}>{cleanProgress}</Text>
                   </View>
                 </View>
 
-                <View style={styles.mediaWrap}>
-                  {photoSource ? (
-                    <Image
-                      source={photoSource}
-                      style={styles.mediaImage}
-                      resizeMode="cover"
-                      accessibilityLabel={`Quest photo from ${post.spot_name}`}
+                {/* Full-Bleed Edge-to-Edge Media (real photo, real tracked map, or route sketch) */}
+                <View style={styles.mediaFull}>
+                  {photoUrl ? (
+                    <Image source={{ uri: photoUrl }} style={styles.mediaImg} resizeMode="cover" />
+                  ) : post.route_points && post.route_points.length >= 2 ? (
+                    <LiveMapView
+                      points={post.route_points.map(([lat, lng]) => ({ lat, lng }))}
+                      interactive={false}
+                      showFinishPin
+                      strokeColor={theme.colors.purple500}
+                      height={240}
                     />
                   ) : (
-                    <RouteSketch seed={post.id} height={140} />
+                    <RouteSketch seed={post.id} height={240} />
                   )}
-                  <View style={styles.mediaTag}>
-                    <Text style={styles.mediaTagText}>{post.quest_title}</Text>
-                  </View>
                 </View>
 
-                <View style={styles.footer}>
-                  <View style={styles.actionGroup}>
-                    <Pressable
-                      onPress={() => void toggleKudos(post.id)}
-                      style={({ pressed }) => [styles.actionBtn, pressed && { opacity: 0.7 }]}
-                      hitSlop={8}
-                    >
-                      <Heart
-                        size={17}
-                        color={post.liked_by_me ? theme.colors.accent : theme.colors.textSecondary}
-                        fill={post.liked_by_me ? theme.colors.accent : 'transparent'}
-                        strokeWidth={1.7}
-                      />
-                      <Text
-                        style={[
-                          styles.actionCount,
-                          post.liked_by_me && { color: theme.colors.accent },
-                        ]}
-                      >
-                        {post.kudos_count}
-                      </Text>
-                    </Pressable>
-
-                    <Pressable
-                      onPress={() => setCommentPost(post)}
-                      style={({ pressed }) => [styles.actionBtn, pressed && { opacity: 0.7 }]}
-                      hitSlop={8}
-                    >
-                      <MessageSquare size={16} color={theme.colors.textSecondary} strokeWidth={1.7} />
-                    </Pressable>
-
-                    <Pressable
-                      onPress={() => void toggleBookmark(post.quest_id)}
-                      style={({ pressed }) => [styles.actionBtn, pressed && { opacity: 0.7 }]}
-                      hitSlop={8}
-                    >
-                      <Bookmark
-                        size={16}
-                        color={
-                          post.bookmarked_by_me ? theme.colors.accent : theme.colors.textSecondary
-                        }
-                        fill={post.bookmarked_by_me ? theme.colors.accent : 'transparent'}
-                        strokeWidth={1.7}
-                      />
-                    </Pressable>
-
-                    <Pressable
-                      onPress={() =>
-                        showToast({
-                          kind: 'info',
-                          title: 'Route link ready',
-                          description: 'Exact GPS stays stripped on shared links.',
-                        })
-                      }
-                      style={({ pressed }) => [styles.actionBtn, pressed && { opacity: 0.7 }]}
-                      hitSlop={8}
-                    >
-                      <Share2 size={15} color={theme.colors.textSecondary} strokeWidth={1.7} />
-                    </Pressable>
+                {/* Kudos Social Proof Row */}
+                <View style={[styles.kudosRow, styles.padX]}>
+                  <View style={styles.kudosDots}>
+                    <View style={[styles.kudosDot, { backgroundColor: '#DDD6FE' }]} />
+                    <View style={[styles.kudosDot, { backgroundColor: '#E4E2EA', marginLeft: -6 }]} />
+                    <View style={[styles.kudosDot, { backgroundColor: '#C4B5FD', marginLeft: -6 }]} />
                   </View>
-
-                  <Text style={styles.actionCount}>
-                    {post.kudos_count === 0 ? 'Be first to cheer' : `${post.kudos_count} kudos`}
+                  <Text style={styles.kudosText}>
+                    {post.kudos_count === 0
+                      ? 'Be first to give kudos'
+                      : `${post.kudos_count} gave kudos`}
                   </Text>
                 </View>
+
+                {/* 3 Equal-Width Flat Action Icons */}
+                <View style={styles.actionsBar}>
+                  <Pressable
+                    onPress={() => void toggleKudos(post.id)}
+                    style={({ pressed }) => [styles.actionSlot, pressed && { opacity: 0.6 }]}
+                    accessibilityLabel="Give kudos"
+                  >
+                    <ThumbsUp
+                      size={21}
+                      color={post.liked_by_me ? theme.colors.purple500 : theme.colors.ink900}
+                      fill={post.liked_by_me ? theme.colors.purple500 : 'transparent'}
+                      strokeWidth={1.75}
+                    />
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => setCommentPost(post)}
+                    style={({ pressed }) => [styles.actionSlot, pressed && { opacity: 0.6 }]}
+                    accessibilityLabel="Comments"
+                  >
+                    <MessageSquare size={21} color={theme.colors.ink900} strokeWidth={1.75} />
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => void handleSharePost(post)}
+                    style={({ pressed }) => [styles.actionSlot, pressed && { opacity: 0.6 }]}
+                    accessibilityLabel="Share"
+                  >
+                    <ShareIcon size={20} color={theme.colors.ink900} strokeWidth={1.75} />
+                  </Pressable>
+                </View>
               </View>
-            );
-          })}
-        </View>
+
+              {idx < pulse.length - 1 ? <View style={styles.sectionDivider} /> : null}
+            </View>
+          );
+        })}
       </ScrollView>
+
+      {/* Blurred Floating Top Bar (translucent over scrolling feed) */}
+      <View
+        style={[
+          styles.topBarOverlay,
+          { paddingTop: Math.max(12, insets.top + 6) },
+        ]}
+        pointerEvents="box-none"
+      >
+        {Platform.OS === 'web' ? (
+          <View style={styles.topBlurWeb} pointerEvents="none" />
+        ) : (
+          <BlurView intensity={48} tint="light" style={StyleSheet.absoluteFill} pointerEvents="none" />
+        )}
+        <View style={styles.topBarInner}>
+          <View style={styles.iconGroup}>
+            <Pressable
+              onPress={onPressCheckIn}
+              style={({ pressed }) => [styles.circleBtn, pressed && { opacity: 0.7 }]}
+              accessibilityLabel="Record activity"
+            >
+              <Plus size={20} color={theme.colors.ink900} strokeWidth={1.9} />
+            </Pressable>
+            <Pressable
+              onPress={() => setSearchOpen(true)}
+              style={({ pressed }) => [styles.circleBtn, pressed && { opacity: 0.7 }]}
+              accessibilityLabel="Search explorers"
+            >
+              <Search size={18} color={theme.colors.ink900} strokeWidth={1.9} />
+            </Pressable>
+          </View>
+
+          <View style={styles.iconGroup}>
+            <Pressable
+              onPress={() => setNotificationsOpen(true)}
+              style={({ pressed }) => [styles.circleBtn, pressed && { opacity: 0.7 }]}
+              accessibilityLabel="Notifications"
+            >
+              <Bell size={18} color={theme.colors.ink900} strokeWidth={1.85} />
+            </Pressable>
+          </View>
+        </View>
+      </View>
 
       <StoryViewerModal
         visible={storyViewerOpen}
-        stories={statusStories}
+        stories={allRecentStories}
         initialIndex={storyIndex}
         onClose={() => setStoryViewerOpen(false)}
       />
-
       <CommentsSheet
         visible={commentPost !== null}
         post={commentPost}
         onClose={() => setCommentPost(null)}
       />
-
       <NotificationsScreen
         visible={notificationsOpen}
         onClose={() => setNotificationsOpen(false)}
       />
-
       <UserSearchModal
         visible={searchOpen}
         followedHandles={followedHandles}
@@ -379,227 +425,254 @@ export function PulseScreen({
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: theme.colors.canvas },
-  topBar: {
+  root: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+  },
+  topBarOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 30,
+    paddingBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(20, 18, 26, 0.06)',
+  },
+  topBlurWeb: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(255, 255, 255, 0.72)',
+    // @ts-expect-error web backdrop filter
+    backdropFilter: 'blur(20px) saturate(160%)',
+    WebkitBackdropFilter: 'blur(20px) saturate(160%)',
+  },
+  topBarInner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingBottom: 9,
-    backgroundColor: theme.colors.canvas,
+    paddingHorizontal: 16,
   },
-  brandGroup: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  markWrap: {
-    width: 29,
-    height: 29,
-    borderRadius: 9,
-    backgroundColor: theme.colors.accentSoft,
+  iconGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  circleBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.85)',
     borderWidth: 1,
-    borderColor: theme.colors.accentBorder,
+    borderColor: 'rgba(20, 18, 26, 0.1)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  brandTitle: {
-    fontFamily: theme.font.display,
-    color: theme.colors.textPrimary,
-    fontSize: 17,
-    fontWeight: '500',
-    letterSpacing: -0.35,
+  scroll: {
+    paddingBottom: 112,
   },
-  headerIcons: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  iconBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorder,
+  storiesRow: {
+    paddingHorizontal: 16,
+    paddingTop: 6,
+    paddingBottom: 14,
+    gap: 14,
+  },
+  storyItem: {
+    width: 58,
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 5,
   },
-  scroll: { paddingBottom: 100, gap: 11 },
-  statusHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 8 },
-  statusTitle: { fontFamily: theme.font.display, color: theme.colors.textPrimary, fontSize: 17 },
-  statusMeta: { fontFamily: theme.font.family, color: theme.colors.textMuted, fontSize: 11 },
-  storiesRow: { paddingHorizontal: 14, paddingVertical: 4, gap: 11 },
-  storyItem: { width: 54, alignItems: 'center', gap: 4 },
   addTile: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: '#FBFAF8',
+    borderWidth: 1.5,
     borderStyle: 'dashed',
-    borderColor: theme.colors.accentBorder,
+    borderColor: theme.colors.purple300,
     alignItems: 'center',
     justifyContent: 'center',
   },
   storyLabel: {
-    fontFamily: theme.font.family,
-    color: theme.colors.textSecondary,
-    fontSize: 10,
-    fontWeight: '400',
+    fontFamily: theme.font.sansMedium,
+    color: theme.colors.ink600,
+    fontSize: 11,
   },
-  emptyCard: {
-    marginHorizontal: 14,
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.md,
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorderSubtle,
-    padding: 26,
-    alignItems: 'center',
-    gap: 6,
-  },
-  emptyIconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: theme.colors.accentSoft,
+  storyCountBadge: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    backgroundColor: theme.colors.purple500,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 2,
+  },
+  storyCountText: {
+    fontFamily: theme.font.sansSemibold,
+    color: '#FFFFFF',
+    fontSize: 9.5,
+    fontVariant: ['tabular-nums'],
+  },
+  sectionDivider: {
+    height: 8,
+    backgroundColor: theme.colors.ink100,
+  },
+  padX: {
+    paddingHorizontal: 16,
+  },
+  flatPost: {
+    backgroundColor: '#FFFFFF',
+    paddingTop: 18,
+    paddingBottom: 8,
+    gap: 12,
+  },
+  postHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 11,
+  },
+  authorLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    flexWrap: 'wrap',
+  },
+  authorName: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 14.5,
+  },
+  badgeTag: {
+    backgroundColor: theme.colors.ink900,
+    paddingHorizontal: 5,
+    paddingVertical: 1.5,
+    borderRadius: 3,
+  },
+  badgeTagText: {
+    fontFamily: theme.font.sansSemibold,
+    color: '#FFFFFF',
+    fontSize: 9,
+    letterSpacing: 0.4,
+  },
+  followText: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.purple500,
+    fontSize: 12.5,
+  },
+  metaLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  authorMeta: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink400,
+    fontSize: 12,
+  },
+  titleBlock: {
+    gap: 4,
+  },
+  postTitle: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 21,
+    lineHeight: 26,
+    letterSpacing: -0.35,
+  },
+  caption: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink600,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  statsRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 28,
+    marginTop: 2,
+  },
+  statCol: {
+    gap: 2,
+  },
+  statLabel: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink400,
+    fontSize: 12,
+  },
+  statVal: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 18,
+    fontVariant: ['tabular-nums'],
+    letterSpacing: -0.3,
+  },
+  mediaFull: {
+    width: '100%',
+    backgroundColor: theme.colors.mapLand,
+    overflow: 'hidden',
+  },
+  mediaImg: {
+    width: '100%',
+    height: 260,
+  },
+  kudosRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingTop: 2,
+  },
+  kudosDots: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  kudosDot: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+  },
+  kudosText: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink600,
+    fontSize: 12.5,
+    fontVariant: ['tabular-nums'],
+  },
+  actionsBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: theme.colors.ink200,
+    marginTop: 2,
+  },
+  actionSlot: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 4,
+  },
+  emptyWrap: {
+    paddingHorizontal: 28,
+    paddingVertical: 56,
+    alignItems: 'center',
+    gap: 8,
   },
   emptyTitle: {
-    fontFamily: theme.font.family,
-    color: theme.colors.textPrimary,
-    fontSize: 14,
+    fontFamily: theme.font.serif,
+    color: theme.colors.ink900,
+    fontSize: 22,
     fontWeight: '500',
   },
   emptySub: {
-    fontFamily: theme.font.family,
-    color: theme.colors.textMuted,
-    fontSize: 12,
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink400,
+    fontSize: 14,
     textAlign: 'center',
-    lineHeight: 17,
-  },
-  feedStack: { paddingHorizontal: 13, gap: 11 },
-  card: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.lg,
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorderSubtle,
-    padding: 13,
-    gap: 11,
-  },
-  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  authorLine: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  authorName: {
-    fontFamily: theme.font.family,
-    color: theme.colors.textPrimary,
-    fontSize: 13,
-    fontWeight: '500',
-  },
-  dotSep: { color: theme.colors.textMuted, fontSize: 12 },
-  followLink: {
-    fontFamily: theme.font.family,
-    color: theme.colors.accent,
-    fontSize: 11,
-    fontWeight: '500',
-  },
-  authorMeta: {
-    fontFamily: theme.font.family,
-    color: theme.colors.textMuted,
-    fontSize: 11,
-    fontWeight: '400',
-  },
-  badgePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.surfaceMuted,
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorder,
-    maxWidth: 112,
-  },
-  badgePillText: {
-    fontFamily: theme.font.family,
-    color: theme.colors.textSecondary,
-    fontSize: 10,
-    fontWeight: '400',
-  },
-  bodyCopy: { gap: 3 },
-  spotTitle: {
-    fontFamily: theme.font.family,
-    color: theme.colors.textPrimary,
-    fontSize: 15,
-    fontWeight: '500',
-    letterSpacing: -0.2,
     lineHeight: 20,
-  },
-  caption: {
-    fontFamily: theme.font.family,
-    color: theme.colors.textSecondary,
-    fontSize: 13,
-    fontWeight: '400',
-    lineHeight: 19,
-  },
-  statsStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: theme.colors.surfaceMuted,
-    borderRadius: theme.radius.sm,
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorderSubtle,
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-  },
-  statCell: { flex: 1, alignItems: 'center', gap: 1 },
-  statDivider: { width: 1, height: 20, backgroundColor: theme.colors.glassBorderSubtle },
-  statLabel: {
-    fontFamily: theme.font.family,
-    color: theme.colors.textMuted,
-    fontSize: 9,
-    fontWeight: '400',
-    letterSpacing: 0.4,
-  },
-  statVal: {
-    fontFamily: theme.font.family,
-    color: theme.colors.textPrimary,
-    fontSize: 13,
-    fontWeight: '500',
-    fontVariant: ['tabular-nums'],
-  },
-  mediaWrap: {
-    borderRadius: theme.radius.md,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorder,
-    backgroundColor: theme.colors.mapLand,
-  },
-  mediaImage: { width: '100%', height: 198 },
-  mediaTag: {
-    position: 'absolute',
-    left: 8,
-    bottom: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: theme.radius.pill,
-    backgroundColor: 'rgba(0, 0, 0, 0.78)',
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorder,
-  },
-  mediaTagText: {
-    fontFamily: theme.font.family,
-    color: theme.colors.surface,
-    fontSize: 10,
-    fontWeight: '400',
-  },
-  footer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 1,
-  },
-  actionGroup: { flexDirection: 'row', alignItems: 'center', gap: 16 },
-  actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 3 },
-  actionCount: {
-    fontFamily: theme.font.family,
-    color: theme.colors.textSecondary,
-    fontSize: 11,
-    fontWeight: '400',
-    fontVariant: ['tabular-nums'],
   },
 });

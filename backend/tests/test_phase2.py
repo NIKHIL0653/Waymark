@@ -192,7 +192,7 @@ def test_check_in_uses_object_store_when_configured() -> None:
     intent = client.post(
         "/v1/check-ins/intent",
         headers=headers,
-        json={"quest_id": "q_himachal_ridge", "spot_id": "sp_gallu_gate"},
+        json={"quest_id": "q_neighbourhood", "spot_id": "sp_sanjay_kirana"},
     )
     nonce = intent.json()["data"]["nonce"]
     res = client.post(
@@ -200,8 +200,8 @@ def test_check_in_uses_object_store_when_configured() -> None:
         headers=headers,
         json={
             "nonce": nonce,
-            "quest_id": "q_himachal_ridge",
-            "spot_id": "sp_gallu_gate",
+            "quest_id": "q_neighbourhood",
+            "spot_id": "sp_sanjay_kirana",
             "simulate_at_spot": True,
             "snap_base64_list": [snap],
         },
@@ -219,8 +219,8 @@ def test_check_in_uses_object_store_when_configured() -> None:
         headers=headers,
         json={
             "nonce": nonce,
-            "quest_id": "q_himachal_ridge",
-            "spot_id": "sp_gallu_gate",
+            "quest_id": "q_neighbourhood",
+            "spot_id": "sp_sanjay_kirana",
             "simulate_at_spot": True,
             "snap_base64_list": [snap],
         },
