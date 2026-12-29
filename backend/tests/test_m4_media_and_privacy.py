@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -17,7 +18,7 @@ from app.domain.media import (
     MediaService,
 )
 from app.domain.privacy import FORBIDDEN_PUBLIC_KEYS, PrivacySanitizer
-from app.infra.persistence import dump_store_snapshot, load_store_snapshot
+from app.infra.persistence import SQLitePersistence, dump_store_snapshot, load_store_snapshot
 from app.infra.store import InMemoryStore
 from app.main import create_app
 
@@ -432,6 +433,77 @@ def test_processor_marks_ready_even_if_raw_delete_fails() -> None:
     assert asset.status == "ready"
     assert asset.exif_stripped_at is not None
     assert set(asset.variants.keys()) == set(VARIANT_DIMENSIONS.keys())
+
+
+def test_processor_persists_ready_status_to_sqlite(tmp_path: Path) -> None:
+    db_path = tmp_path / "waymark_m4_ready.db"
+    cfg = Settings(env="development", sqlite_path=str(db_path))
+    app = create_app(cfg)
+    fake_store = FakeMediaObjectStore()
+    app.state.object_store = fake_store
+    app.state.media_processor._object_store = fake_store
+
+    client = TestClient(app)
+    token = _signup(client, "persist_ready@example.com", "Persist Ready")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    presign = client.post(
+        "/v1/media/presign",
+        json={"content_type": "image/jpeg", "size_bytes": 4096},
+        headers=headers,
+    )
+    assert presign.status_code == 200
+    media_id = presign.json()["data"]["media_id"]
+    raw_key = presign.json()["data"]["object_key"]
+    fake_store.objects[raw_key] = _build_synthetic_jpeg_with_exif_gps()
+
+    finalize = client.post(f"/v1/media/{media_id}/finalize", headers=headers)
+    assert finalize.status_code == 202
+
+    # Simulate server restart / persistence rollback reload into a fresh store.
+    reloaded = InMemoryStore()
+    SQLitePersistence(db_path).load_into(reloaded)
+    assert media_id in reloaded.media_assets
+    persisted = reloaded.media_assets[media_id]
+    assert persisted.status == "ready"
+    assert persisted.exif_stripped_at is not None
+    assert set(persisted.variants.keys()) == set(VARIANT_DIMENSIONS.keys())
+    assert raw_key not in fake_store.objects
+
+
+def test_processor_persists_failed_status_to_sqlite(tmp_path: Path) -> None:
+    db_path = tmp_path / "waymark_m4_failed.db"
+    cfg = Settings(env="development", sqlite_path=str(db_path))
+    app = create_app(cfg)
+    fake_store = FakeMediaObjectStore()
+    app.state.object_store = fake_store
+    app.state.media_processor._object_store = fake_store
+
+    client = TestClient(app)
+    token = _signup(client, "persist_failed@example.com", "Persist Failed")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    presign = client.post(
+        "/v1/media/presign",
+        json={"content_type": "image/jpeg", "size_bytes": 2048},
+        headers=headers,
+    )
+    assert presign.status_code == 200
+    media_id = presign.json()["data"]["media_id"]
+    raw_key = presign.json()["data"]["object_key"]
+    fake_store.objects[raw_key] = b"corrupted-not-an-image"
+
+    finalize = client.post(f"/v1/media/{media_id}/finalize", headers=headers)
+    assert finalize.status_code == 202
+
+    # Simulate server restart / persistence rollback reload into a fresh store.
+    reloaded = InMemoryStore()
+    SQLitePersistence(db_path).load_into(reloaded)
+    assert media_id in reloaded.media_assets
+    persisted = reloaded.media_assets[media_id]
+    assert persisted.status == "failed"
+    assert persisted.error_code is not None
+    assert persisted.exif_stripped_at is None
 
 
 def test_privacy_sanitizer_strips_forbidden_and_media_keys() -> None:

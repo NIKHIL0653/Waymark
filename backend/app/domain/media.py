@@ -6,6 +6,8 @@ import asyncio
 import base64
 import io
 import uuid
+from collections.abc import Callable
+from contextlib import AsyncExitStack, nullcontext
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -293,11 +295,40 @@ class AsyncMediaProcessor:
         store: InMemoryStore,
         media_service: MediaService,
         object_store: MediaObjectStore | None,
+        persist_lock: asyncio.Lock | None = None,
+        persist_fn: Callable[[], None] | None = None,
     ) -> None:
         self._store = store
         self._media = media_service
         self._object_store = object_store
+        self._persist_lock = persist_lock
+        self._persist_fn = persist_fn
         self._logger = get_logger("media_processor")
+
+    async def _commit_status(
+        self,
+        apply_fn: Callable[[], None],
+        *,
+        media_id: str,
+        request_id: str,
+    ) -> None:
+        async with AsyncExitStack() as stack:
+            if self._persist_lock is not None:
+                await stack.enter_async_context(self._persist_lock)
+            else:
+                stack.enter_context(nullcontext())
+            apply_fn()
+            if self._persist_fn is not None:
+                try:
+                    await asyncio.to_thread(self._persist_fn)
+                except Exception as persist_exc:  # noqa: BLE001 - log durability failure explicitly
+                    self._logger.error(
+                        "media_persistence_save_failed",
+                        request_id=request_id,
+                        media_id=media_id,
+                        error_code=persist_exc.__class__.__name__,
+                        detail=str(persist_exc),
+                    )
 
     def _best_effort_delete_raw(self, raw_key: str, media_id: str, request_id: str) -> None:
         if self._object_store is None:
@@ -313,7 +344,7 @@ class AsyncMediaProcessor:
                 object_key=raw_key,
             )
 
-    def _process_sync(self, media_id: str, request_id: str) -> None:
+    def _process_sync(self, media_id: str, request_id: str) -> dict[str, str] | None:
         if self._object_store is None:
             raise DomainError(
                 "Media storage is not configured.",
@@ -323,7 +354,7 @@ class AsyncMediaProcessor:
         with self._store.lock:
             asset = self._store.media_assets.get(media_id)
             if asset is None or asset.status == "ready":
-                return
+                return None
             raw_key = asset.raw_object_key
             owner_id = asset.owner_user_id
 
@@ -370,45 +401,55 @@ class AsyncMediaProcessor:
 
         # Delete raw unstripped file containing original EXIF metadata immediately after variants succeed.
         self._best_effort_delete_raw(raw_key, media_id, request_id)
-
-        now = _utcnow()
-        with self._store.lock:
-            current = self._store.media_assets.get(media_id)
-            if current is None:
-                return
-            self._store.media_assets[media_id] = current.model_copy(
-                update={
-                    "status": "ready",
-                    "variants": uploaded_keys,
-                    "exif_stripped_at": now,
-                    "error_code": None,
-                    "updated_at": now,
-                }
-            )
-        self._logger.info(
-            "media_processed_ready",
-            request_id=request_id,
-            media_id=media_id,
-            variants=sorted(uploaded_keys.keys()),
-            exif_stripped=True,
-        )
+        return uploaded_keys
 
     async def process_media(self, media_id: str, request_id: str = "") -> None:
         try:
-            await asyncio.to_thread(self._process_sync, media_id, request_id)
-        except Exception as exc:  # noqa: BLE001 - must mark failed and log structured JSON
-            error_code = getattr(exc, "code", None) or exc.__class__.__name__
+            uploaded_keys = await asyncio.to_thread(self._process_sync, media_id, request_id)
+            if uploaded_keys is None:
+                return
             now = _utcnow()
-            with self._store.lock:
-                current = self._store.media_assets.get(media_id)
-                if current is not None:
+
+            def _mark_ready() -> None:
+                with self._store.lock:
+                    current = self._store.media_assets.get(media_id)
+                    if current is None:
+                        return
                     self._store.media_assets[media_id] = current.model_copy(
                         update={
-                            "status": "failed",
-                            "error_code": str(error_code),
+                            "status": "ready",
+                            "variants": uploaded_keys,
+                            "exif_stripped_at": now,
+                            "error_code": None,
                             "updated_at": now,
                         }
                     )
+
+            await self._commit_status(_mark_ready, media_id=media_id, request_id=request_id)
+            self._logger.info(
+                "media_processed_ready",
+                request_id=request_id,
+                media_id=media_id,
+                variants=sorted(uploaded_keys.keys()),
+                exif_stripped=True,
+            )
+        except Exception as exc:  # noqa: BLE001 - must mark failed and log structured JSON
+            error_code = getattr(exc, "code", None) or exc.__class__.__name__
+            now = _utcnow()
+
+            def _mark_failed() -> None:
+                with self._store.lock:
+                    current = self._store.media_assets.get(media_id)
+                    if current is not None:
+                        self._store.media_assets[media_id] = current.model_copy(
+                            update={
+                                "status": "failed",
+                                "error_code": str(error_code),
+                                "updated_at": now,
+                            }
+                        )
+
+            await self._commit_status(_mark_failed, media_id=media_id, request_id=request_id)
             self._logger.error(
                 "media_processing_failed",
                 request_id=request_id,

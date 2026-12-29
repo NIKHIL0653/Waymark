@@ -141,11 +141,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "database_url_missing_in_production",
             detail="Set DATABASE_URL so state survives container restarts.",
         )
+    def _persist_store_sync() -> None:
+        if db_store is not None:
+            db_store.save_from(store)
+        elif sqlite_store is not None:
+            sqlite_store.save_from(store)
+
     app.state.object_store = object_store
     app.state.media_processor = AsyncMediaProcessor(
         store=store,
         media_service=media,
         object_store=object_store,
+        persist_lock=persist_lock,
+        persist_fn=_persist_store_sync
+        if (db_store is not None or sqlite_store is not None)
+        else None,
     )
     app.state.profile_service = ProfileService(store, cfg, media, object_store=object_store)
     app.state.quest_service = QuestService(store)
