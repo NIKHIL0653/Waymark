@@ -7,8 +7,34 @@ from datetime import UTC, datetime, timedelta
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
-from app.domain.privacy import FORBIDDEN_PUBLIC_KEYS
+from app.domain.privacy import FORBIDDEN_PUBLIC_KEYS, haversine_meters
 from app.main import create_app
+
+
+def _decode_polyline(encoded: str, precision: int = 5) -> list[tuple[float, float]]:
+    coords: list[tuple[float, float]] = []
+    idx = 0
+    lat = 0
+    lng = 0
+    factor = 10**precision
+    while idx < len(encoded):
+        for is_lng in (False, True):
+            shift = 0
+            result = 0
+            while True:
+                b = ord(encoded[idx]) - 63
+                idx += 1
+                result |= (b & 0x1F) << shift
+                shift += 5
+                if b < 0x20:
+                    break
+            delta = ~(result >> 1) if (result & 1) else (result >> 1)
+            if is_lng:
+                lng += delta
+            else:
+                lat += delta
+        coords.append((lat / factor, lng / factor))
+    return coords
 
 
 def _make_app():
@@ -256,8 +282,8 @@ def test_feed_privacy_and_visibility_rules() -> None:
             json={
                 "client_batch_id": batch_id,
                 "points": [
-                    {"seq": 0, "recorded_at": _ts(0), "lat": 38.7117, "lng": -9.1393},
-                    {"seq": 1, "recorded_at": _ts(60), "lat": 38.7160, "lng": -9.1300},
+                    {"seq": idx, "recorded_at": _ts(idx * 30), "lat": 38.7100 + idx * 0.001, "lng": -9.1393}
+                    for idx in range(8)
                 ],
             },
         )
@@ -299,3 +325,148 @@ def test_feed_privacy_and_visibility_rules() -> None:
     assert client.get(f"/v1/trips/{private_id}", headers=_auth(owner_tok)).status_code == 200
     assert client.get(f"/v1/trips/{private_id}", headers=_auth(follower_tok)).status_code == 403
     assert client.get(f"/v1/trips/{private_id}", headers=_auth(stranger_tok)).status_code == 403
+
+
+def test_polylines_trim_200m_start_end_privacy_buffer() -> None:
+    app = _make_app()
+    client = TestClient(app)
+    token, _ = _signup_and_onboard(client, "buf_m2@example.com", "bufm2")
+
+    origin = (38.7000, -9.1400)
+    points = [
+        {"seq": idx, "recorded_at": _ts(idx * 20), "lat": origin[0] + idx * 0.001, "lng": origin[1]}
+        for idx in range(10)
+    ]
+    dest = (points[-1]["lat"], points[-1]["lng"])
+
+    trip_id = client.post(
+        "/v1/trips",
+        headers=_auth(token),
+        json={"title": "Buffered Trail", "visibility": "public"},
+    ).json()["data"]["id"]
+    client.post(
+        f"/v1/trips/{trip_id}/points/batch",
+        headers=_auth(token),
+        json={"client_batch_id": "buf-batch", "points": points},
+    )
+    comp = client.post(f"/v1/trips/{trip_id}/complete", headers=_auth(token))
+    assert comp.status_code == 200
+    trip = comp.json()["data"]["trip"]
+
+    for key in ("feed_polyline", "detail_polyline"):
+        decoded = _decode_polyline(trip[key])
+        assert len(decoded) >= 2
+        for lat, lng in decoded:
+            assert haversine_meters(lat, lng, origin[0], origin[1]) >= 195.0
+            assert haversine_meters(lat, lng, dest[0], dest[1]) >= 195.0
+
+    # Short trip completely inside 200 m buffer emits empty polylines (never leaks endpoints)
+    short_id = client.post(
+        "/v1/trips",
+        headers=_auth(token),
+        json={"title": "Home Driveway", "visibility": "public"},
+    ).json()["data"]["id"]
+    client.post(
+        f"/v1/trips/{short_id}/points/batch",
+        headers=_auth(token),
+        json={
+            "client_batch_id": "short-buf-batch",
+            "points": [
+                {"seq": 0, "recorded_at": _ts(0), "lat": 38.7000, "lng": -9.1400},
+                {"seq": 1, "recorded_at": _ts(10), "lat": 38.7005, "lng": -9.1400},
+                {"seq": 2, "recorded_at": _ts(20), "lat": 38.7010, "lng": -9.1400},
+            ],
+        },
+    )
+    short_comp = client.post(f"/v1/trips/{short_id}/complete", headers=_auth(token))
+    assert short_comp.status_code == 200
+    assert short_comp.json()["data"]["trip"]["feed_polyline"] == ""
+    assert short_comp.json()["data"]["trip"]["detail_polyline"] == ""
+
+
+def test_batch_upload_rejected_after_trip_published() -> None:
+    app = _make_app()
+    client = TestClient(app)
+    token, _ = _signup_and_onboard(client, "late_m2@example.com", "latem2")
+
+    trip_id = client.post(
+        "/v1/trips",
+        headers=_auth(token),
+        json={"title": "Closed Trip", "visibility": "private"},
+    ).json()["data"]["id"]
+    client.post(
+        f"/v1/trips/{trip_id}/points/batch",
+        headers=_auth(token),
+        json={
+            "client_batch_id": "initial-batch",
+            "points": [
+                {"seq": 0, "recorded_at": _ts(0), "lat": 38.7117, "lng": -9.1393},
+                {"seq": 1, "recorded_at": _ts(60), "lat": 38.7160, "lng": -9.1300},
+            ],
+        },
+    )
+    assert client.post(f"/v1/trips/{trip_id}/complete", headers=_auth(token)).status_code == 200
+
+    late = client.post(
+        f"/v1/trips/{trip_id}/points/batch",
+        headers=_auth(token),
+        json={
+            "client_batch_id": "late-batch",
+            "points": [{"seq": 2, "recorded_at": _ts(120), "lat": 38.7190, "lng": -9.1250}],
+        },
+    )
+    assert late.status_code == 409
+    assert late.json()["error"]["code"] == "trip_not_recording"
+
+
+def test_complete_retries_quest_evaluation_if_previous_attempt_failed() -> None:
+    app = _make_app()
+    client = TestClient(app, raise_server_exceptions=False)
+    token, _ = _signup_and_onboard(client, "retry_m2@example.com", "retrym2")
+
+    quest_res = client.get("/v1/quests/lisbon-golden-hour-loop")
+    assert quest_res.status_code == 200
+    quest = quest_res.json()["data"]
+    spots = sorted(quest["spots"], key=lambda s: s["order_index"])
+
+    trip_id = client.post(
+        "/v1/trips",
+        headers=_auth(token),
+        json={"title": "Retry Quest Run", "visibility": "public"},
+    ).json()["data"]["id"]
+    client.post(
+        f"/v1/trips/{trip_id}/points/batch",
+        headers=_auth(token),
+        json={
+            "client_batch_id": "retry-quest-batch",
+            "points": [
+                {"seq": idx, "recorded_at": _ts(idx * 60), "lat": s["lat"], "lng": s["lng"]}
+                for idx, s in enumerate(spots)
+            ],
+        },
+    )
+
+    real_eval = app.state.quest_evaluation_service.evaluate_linestring
+
+    def _boom(**kwargs):
+        raise RuntimeError("transient db error")
+
+    # Simulate transient failure during quest evaluation after trip is published
+    app.state.quest_evaluation_service.evaluate_linestring = _boom
+    fail_res = client.post(f"/v1/trips/{trip_id}/complete", headers=_auth(token))
+    assert fail_res.status_code == 500
+
+    # Retry succeeds and awards the quest badge once
+    app.state.quest_evaluation_service.evaluate_linestring = real_eval
+    retry_res = client.post(f"/v1/trips/{trip_id}/complete", headers=_auth(token))
+    assert retry_res.status_code == 200
+    retry_body = retry_res.json()["data"]
+    assert retry_body["already_published"] is True
+    assert quest["slug"] in retry_body["newly_completed_quest_ids"]
+    assert len(retry_body["newly_awarded_badges"]) >= 1
+
+    # Subsequent retry is a clean no-op
+    third_res = client.post(f"/v1/trips/{trip_id}/complete", headers=_auth(token))
+    assert third_res.status_code == 200
+    assert third_res.json()["data"]["newly_completed_quest_ids"] == []
+    assert third_res.json()["data"]["newly_awarded_badges"] == []

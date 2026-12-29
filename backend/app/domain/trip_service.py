@@ -11,7 +11,7 @@ from typing import Any, Protocol
 
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationDomainError
 from app.domain.models import Badge, Trip, TripPoint, TripPointBatch, TripVisibility
-from app.domain.privacy import PrivacySanitizer, haversine_meters
+from app.domain.privacy import PrivacySanitizer, haversine_meters, trim_route_privacy_buffer
 from app.domain.quest_evaluation import Coordinate, EvaluationResult, QuestEvaluationService
 from app.infra.store import InMemoryStore
 
@@ -95,6 +95,12 @@ def _encode_signed(value: int) -> str:
     return "".join(chunks)
 
 
+def _trim_coords_for_public_polyline(coords: Sequence[Coordinate]) -> list[Coordinate]:
+    """Strip start/end points within the mandatory 200 m privacy buffer."""
+    trimmed = trim_route_privacy_buffer([[lat, lng] for lat, lng in coords])
+    return [(p[0], p[1]) for p in trimmed]
+
+
 def encode_polyline(coords: Sequence[Coordinate], precision: int = POLYLINE_PRECISION) -> str:
     """Encode (lat, lng) coordinates using Google Encoded Polyline format."""
     if not coords:
@@ -173,6 +179,8 @@ class TripRepository(Protocol):
         completed_at: datetime,
     ) -> CompleteTripData: ...
 
+    def mark_quest_evaluated(self, *, trip_id: str, evaluated_at: datetime) -> None: ...
+
     def list_public_feed(self, *, page: int, page_size: int) -> tuple[list[Trip], int]: ...
 
 
@@ -224,6 +232,11 @@ class InMemoryTripRepository:
                 raise NotFoundError("Trip not found.")
             if trip.user_id != user_id:
                 raise ForbiddenError("You do not have permission to modify this trip.")
+            if trip.status != "recording":
+                raise ConflictError(
+                    "Cannot upload points to a trip that is no longer recording.",
+                    code="trip_not_recording",
+                )
 
             existing_batch = self._store.trip_point_batches.get(client_batch_id)
             trip_pts = self._store.trip_points_by_trip.setdefault(trip_id, {})
@@ -285,7 +298,16 @@ class InMemoryTripRepository:
             if trip.user_id != user_id:
                 raise ForbiddenError("You do not have permission to complete this trip.")
             if trip.status == "published":
-                return CompleteTripData(trip=trip, coordinates=[], already_published=True)
+                if trip.quest_evaluated_at is not None:
+                    return CompleteTripData(trip=trip, coordinates=[], already_published=True)
+                pts_map = self._store.trip_points_by_trip.get(trip_id, {})
+                retry_ordered = [pts_map[k] for k in sorted(pts_map)]
+                retry_coords: list[Coordinate] = [(p.lat, p.lng) for p in retry_ordered]
+                return CompleteTripData(
+                    trip=trip,
+                    coordinates=retry_coords,
+                    already_published=True,
+                )
 
             pts_map = self._store.trip_points_by_trip.get(trip_id, {})
             ordered = [pts_map[k] for k in sorted(pts_map)]
@@ -300,10 +322,19 @@ class InMemoryTripRepository:
             self._store.trips[trip_id] = processing
 
             coords: list[Coordinate] = [(p.lat, p.lng) for p in ordered]
+            trimmed_coords = _trim_coords_for_public_polyline(coords)
             distance_m = compute_track_distance_m(ordered)
             elevation_gain_m = compute_elevation_gain_m(ordered)
-            feed_polyline = encode_polyline(rdp_simplify(coords, FEED_SIMPLIFY_TOLERANCE_DEG))
-            detail_polyline = encode_polyline(rdp_simplify(coords, DETAIL_SIMPLIFY_TOLERANCE_DEG))
+            if len(trimmed_coords) >= 2:
+                feed_polyline = encode_polyline(
+                    rdp_simplify(trimmed_coords, FEED_SIMPLIFY_TOLERANCE_DEG)
+                )
+                detail_polyline = encode_polyline(
+                    rdp_simplify(trimmed_coords, DETAIL_SIMPLIFY_TOLERANCE_DEG)
+                )
+            else:
+                feed_polyline = ""
+                detail_polyline = ""
             ended_at = ordered[-1].recorded_at or completed_at
 
             published = processing.model_copy(
@@ -318,6 +349,14 @@ class InMemoryTripRepository:
             )
             self._store.trips[trip_id] = published
             return CompleteTripData(trip=published, coordinates=coords, already_published=False)
+
+    def mark_quest_evaluated(self, *, trip_id: str, evaluated_at: datetime) -> None:
+        with self._store.lock:
+            trip = self._store.trips.get(trip_id)
+            if trip is not None:
+                self._store.trips[trip_id] = trip.model_copy(
+                    update={"quest_evaluated_at": evaluated_at}
+                )
 
     def list_public_feed(self, *, page: int, page_size: int) -> tuple[list[Trip], int]:
         with self._store.lock:
@@ -407,16 +446,36 @@ class PostGISTripRepository:
             raise NotFoundError("Trip not found.") from exc
 
         with session_scope(self._session_factory) as session:
-            trip = session.execute(select(TripRow).where(TripRow.id == trip_uuid)).scalar_one_or_none()
+            trip = session.execute(
+                select(TripRow).where(TripRow.id == trip_uuid).with_for_update()
+            ).scalar_one_or_none()
             if trip is None:
                 raise NotFoundError("Trip not found.")
             if str(trip.user_id) != user_id:
                 raise ForbiddenError("You do not have permission to modify this trip.")
+            if trip.status != "recording":
+                raise ConflictError(
+                    "Cannot upload points to a trip that is no longer recording.",
+                    code="trip_not_recording",
+                )
 
-            existing_batch = session.execute(
-                select(TripPointBatchRow).where(TripPointBatchRow.client_batch_id == client_batch_id)
-            ).scalar_one_or_none()
-            if existing_batch is not None:
+            batch_stmt = (
+                pg_insert(TripPointBatchRow)
+                .values(
+                    client_batch_id=client_batch_id,
+                    trip_id=trip_uuid,
+                    received_at=received_at,
+                )
+                .on_conflict_do_nothing(index_elements=["client_batch_id"])
+                .returning(TripPointBatchRow.client_batch_id)
+            )
+            inserted_batch = session.execute(batch_stmt).scalar_one_or_none()
+            if inserted_batch is None:
+                existing_batch = session.execute(
+                    select(TripPointBatchRow).where(
+                        TripPointBatchRow.client_batch_id == client_batch_id
+                    )
+                ).scalar_one()
                 if existing_batch.trip_id != trip_uuid:
                     raise ConflictError(
                         "client_batch_id has already been used for a different trip.",
@@ -434,14 +493,6 @@ class PostGISTripRepository:
                     duplicate=True,
                     total_points=total,
                 )
-
-            session.add(
-                TripPointBatchRow(
-                    client_batch_id=client_batch_id,
-                    trip_id=trip_uuid,
-                    received_at=received_at,
-                )
-            )
             inserted = 0
             if points:
                 values = [
@@ -505,7 +556,28 @@ class PostGISTripRepository:
             if str(trip.user_id) != user_id:
                 raise ForbiddenError("You do not have permission to complete this trip.")
             if trip.status == "published":
-                return CompleteTripData(trip=_row_to_trip(trip), coordinates=[], already_published=True)
+                if trip.quest_evaluated_at is not None:
+                    return CompleteTripData(
+                        trip=_row_to_trip(trip), coordinates=[], already_published=True
+                    )
+                retry_rows = session.execute(
+                    select(
+                        func.ST_Y(func.ST_GeomFromWKB(func.ST_AsEWKB(TripPointRow.location))).label(
+                            "lat"
+                        ),
+                        func.ST_X(func.ST_GeomFromWKB(func.ST_AsEWKB(TripPointRow.location))).label(
+                            "lng"
+                        ),
+                    )
+                    .where(TripPointRow.trip_id == trip_uuid)
+                    .order_by(TripPointRow.seq)
+                ).all()
+                retry_coords: list[Coordinate] = [(float(r.lat), float(r.lng)) for r in retry_rows]
+                return CompleteTripData(
+                    trip=_row_to_trip(trip),
+                    coordinates=retry_coords,
+                    already_published=True,
+                )
 
             pts_rows = session.execute(
                 select(
@@ -539,21 +611,11 @@ class PostGISTripRepository:
                     )
                     SELECT
                         ST_AsEWKT(geom::geography) AS route_wkt,
-                        ST_Length(geom::geography) AS distance_m,
-                        ST_AsEncodedPolyline(
-                            ST_Force2D(ST_SimplifyPreserveTopology(geom, :feed_tol)), 5
-                        ) AS feed_polyline,
-                        ST_AsEncodedPolyline(
-                            ST_Force2D(ST_SimplifyPreserveTopology(geom, :detail_tol)), 5
-                        ) AS detail_polyline
+                        ST_Length(geom::geography) AS distance_m
                     FROM line
                     """
                 ),
-                {
-                    "trip_id": trip_uuid,
-                    "feed_tol": FEED_SIMPLIFY_TOLERANCE_DEG,
-                    "detail_tol": DETAIL_SIMPLIFY_TOLERANCE_DEG,
-                },
+                {"trip_id": trip_uuid},
             ).one()
 
             domain_pts = [
@@ -569,16 +631,69 @@ class PostGISTripRepository:
                 for r in pts_rows
             ]
             coords: list[Coordinate] = [(p.lat, p.lng) for p in domain_pts]
+            trimmed_coords = _trim_coords_for_public_polyline(coords)
+            if len(trimmed_coords) >= 2:
+                trimmed_wkt = (
+                    "SRID=4326;LINESTRING("
+                    + ", ".join(f"{lng} {lat}" for lat, lng in trimmed_coords)
+                    + ")"
+                )
+                poly_row = session.execute(
+                    text(
+                        """
+                        SELECT
+                            ST_AsEncodedPolyline(
+                                ST_Force2D(
+                                    ST_SimplifyPreserveTopology(ST_GeomFromEWKT(:trimmed_wkt), :feed_tol)
+                                ),
+                                5
+                            ) AS feed_polyline,
+                            ST_AsEncodedPolyline(
+                                ST_Force2D(
+                                    ST_SimplifyPreserveTopology(ST_GeomFromEWKT(:trimmed_wkt), :detail_tol)
+                                ),
+                                5
+                            ) AS detail_polyline
+                        """
+                    ),
+                    {
+                        "trimmed_wkt": trimmed_wkt,
+                        "feed_tol": FEED_SIMPLIFY_TOLERANCE_DEG,
+                        "detail_tol": DETAIL_SIMPLIFY_TOLERANCE_DEG,
+                    },
+                ).one()
+                feed_polyline = str(poly_row.feed_polyline or "")
+                detail_polyline = str(poly_row.detail_polyline or "")
+            else:
+                feed_polyline = ""
+                detail_polyline = ""
 
             trip.route_geom = stats_row.route_wkt
             trip.distance_m = round(float(stats_row.distance_m or 0.0), 2)
             trip.elevation_gain_m = compute_elevation_gain_m(domain_pts)
-            trip.feed_polyline = str(stats_row.feed_polyline or "")
-            trip.detail_polyline = str(stats_row.detail_polyline or "")
+            trip.feed_polyline = feed_polyline
+            trip.detail_polyline = detail_polyline
             trip.ended_at = domain_pts[-1].recorded_at or completed_at
             trip.status = "published"
             session.flush()
             return CompleteTripData(trip=_row_to_trip(trip), coordinates=coords, already_published=False)
+
+    def mark_quest_evaluated(self, *, trip_id: str, evaluated_at: datetime) -> None:
+        from sqlalchemy import update
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import TripRow
+
+        try:
+            trip_uuid = uuid.UUID(trip_id)
+        except ValueError:
+            return
+        with session_scope(self._session_factory) as session:
+            session.execute(
+                update(TripRow)
+                .where(TripRow.id == trip_uuid, TripRow.quest_evaluated_at.is_(None))
+                .values(quest_evaluated_at=evaluated_at)
+            )
 
     def list_public_feed(self, *, page: int, page_size: int) -> tuple[list[Trip], int]:
         from sqlalchemy import func, select
@@ -620,6 +735,7 @@ def _row_to_trip(row: Any) -> Trip:
         elevation_gain_m=float(row.elevation_gain_m or 0.0),
         started_at=row.started_at,
         ended_at=row.ended_at,
+        quest_evaluated_at=row.quest_evaluated_at,
         like_count=int(row.like_count or 0),
         comment_count=int(row.comment_count or 0),
     )
@@ -685,14 +801,16 @@ class TripService:
             completed_at=_utcnow(),
         )
         eval_result = EvaluationResult(user_id=user_id, trip_id=trip_id)
-        if not finalized.already_published and finalized.coordinates:
+        if finalized.coordinates:
+            evaluated_at = finalized.trip.ended_at or _utcnow()
             eval_result = self._quest_eval.evaluate_linestring(
                 user_id=user_id,
                 coordinates=finalized.coordinates,
                 trip_id=trip_id,
                 verification_method="gps_track",
-                now=finalized.trip.ended_at or _utcnow(),
+                now=evaluated_at,
             )
+            self._repo.mark_quest_evaluated(trip_id=trip_id, evaluated_at=evaluated_at)
         newly_awarded_badges = self._resolve_badges(eval_result.newly_awarded_badge_ids)
         return {
             "trip": self._serialize_detail(finalized.trip, viewer_id=user_id),

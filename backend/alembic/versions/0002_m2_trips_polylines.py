@@ -46,6 +46,7 @@ def upgrade() -> None:
         sa.Column("elevation_gain_m", sa.Float(), nullable=False, server_default="0"),
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("ended_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("quest_evaluated_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("like_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("comment_count", sa.Integer(), nullable=False, server_default="0"),
         sa.CheckConstraint(

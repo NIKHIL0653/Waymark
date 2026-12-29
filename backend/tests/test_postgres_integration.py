@@ -174,3 +174,126 @@ def test_alembic_m1_migration_roundtrip() -> None:
     # P1 downgrade must normalize lowercase M1 difficulties and handle NULL spot_id rows cleanly
     command.downgrade(alembic_cfg, "base")
     command.upgrade(alembic_cfg, "head")
+
+
+def test_postgis_trip_repository_roundtrip() -> None:
+    """Exercise PostGISTripRepository SQL paths: atomic batch idempotency, lock, privacy trim, feed."""
+    import uuid
+    from datetime import UTC, datetime, timedelta
+    from pathlib import Path
+
+    import psycopg
+    from alembic.config import Config
+
+    from alembic import command
+    from app.core.errors import ConflictError
+    from app.domain.trip_service import PostGISTripRepository, TripPointInputData
+    from app.infra.database import create_db_engine, create_session_factory
+
+    backend_dir = Path(__file__).resolve().parents[1]
+    alembic_cfg = Config(str(backend_dir / "alembic.ini"))
+    alembic_cfg.set_main_option("script_location", str(backend_dir / "alembic"))
+    alembic_cfg.set_main_option("sqlalchemy.url", DATABASE_URL)
+    command.upgrade(alembic_cfg, "head")
+
+    owner_id = str(uuid.uuid4())
+    with psycopg.connect(DATABASE_URL, autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO app.users_profile (id, display_name) VALUES (%s, %s)",
+            (owner_id, "PostGIS Trip Test"),
+        )
+
+    engine = create_db_engine(DATABASE_URL)
+    try:
+        repo = PostGISTripRepository(create_session_factory(engine))
+        now = datetime.now(UTC)
+
+        trip = repo.create_trip(
+            user_id=owner_id,
+            title="PostGIS Ridge",
+            description="Integration test trail",
+            visibility="public",
+            started_at=now,
+        )
+        other_trip = repo.create_trip(
+            user_id=owner_id,
+            title="Other Trip",
+            description=None,
+            visibility="private",
+            started_at=now,
+        )
+
+        pts = [
+            TripPointInputData(
+                seq=i,
+                recorded_at=now + timedelta(seconds=i * 20),
+                lat=38.7000 + i * 0.001,
+                lng=-9.1400,
+                elevation_m=10.0 + i * 2.5,
+            )
+            for i in range(10)
+        ]
+        batch_id = f"pg-batch-{uuid.uuid4().hex}"
+        first = repo.insert_points_batch(
+            trip_id=trip.id,
+            user_id=owner_id,
+            client_batch_id=batch_id,
+            points=pts,
+            received_at=now,
+        )
+        assert first.inserted_count == 10
+        assert first.duplicate is False
+
+        dup = repo.insert_points_batch(
+            trip_id=trip.id,
+            user_id=owner_id,
+            client_batch_id=batch_id,
+            points=pts,
+            received_at=now,
+        )
+        assert dup.inserted_count == 0
+        assert dup.duplicate is True
+
+        with pytest.raises(ConflictError) as exc_info:
+            repo.insert_points_batch(
+                trip_id=other_trip.id,
+                user_id=owner_id,
+                client_batch_id=batch_id,
+                points=pts[:2],
+                received_at=now,
+            )
+        assert exc_info.value.code == "batch_id_conflict"
+
+        finalized = repo.finalize_trip(trip_id=trip.id, user_id=owner_id, completed_at=now)
+        assert finalized.already_published is False
+        assert finalized.trip.status == "published"
+        assert finalized.trip.distance_m > 500
+        assert finalized.trip.feed_polyline
+        assert finalized.trip.detail_polyline
+
+        # Non-recording trip rejects further batch uploads
+        with pytest.raises(ConflictError) as exc_info2:
+            repo.insert_points_batch(
+                trip_id=trip.id,
+                user_id=owner_id,
+                client_batch_id=f"pg-late-{uuid.uuid4().hex}",
+                points=pts[:1],
+                received_at=now,
+            )
+        assert exc_info2.value.code == "trip_not_recording"
+
+        # Before mark_quest_evaluated, retry returns coordinates for evaluation
+        retry_pending = repo.finalize_trip(trip_id=trip.id, user_id=owner_id, completed_at=now)
+        assert retry_pending.already_published is True
+        assert len(retry_pending.coordinates) == 10
+
+        repo.mark_quest_evaluated(trip_id=trip.id, evaluated_at=now)
+        retry_done = repo.finalize_trip(trip_id=trip.id, user_id=owner_id, completed_at=now)
+        assert retry_done.already_published is True
+        assert retry_done.coordinates == []
+
+        feed, total = repo.list_public_feed(page=1, page_size=20)
+        assert total >= 1
+        assert any(t.id == trip.id for t in feed)
+    finally:
+        engine.dispose()

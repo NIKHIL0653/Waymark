@@ -356,5 +356,6 @@ class Trip(BaseModel):
     elevation_gain_m: float = 0.0
     started_at: datetime
     ended_at: datetime | None = None
+    quest_evaluated_at: datetime | None = None
     like_count: int = 0
     comment_count: int = 0

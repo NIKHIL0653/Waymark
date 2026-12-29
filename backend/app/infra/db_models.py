@@ -290,6 +290,9 @@ class TripRow(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    quest_evaluated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     like_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)
     comment_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)
 
