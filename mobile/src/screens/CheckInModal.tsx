@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
+import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
 import * as Location from 'expo-location';
 import {
@@ -24,12 +25,30 @@ import {
   X,
 } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
+import { AppButton } from '@/components/ui/AppButton';
+import { AppText } from '@/components/ui/AppText';
+import { ErrorBanner } from '@/components/ui/StateViews';
 import { useToast } from '@/components/ui/ToastProvider';
 import { EASING_STANDARD, useReduceMotion } from '@/components/ui/MotionPrimitives';
 import { Button, InputField } from '@/components/ui/Primitives';
 import { LiveMapView, MapCheckpoint } from '@/components/ui/LiveMapView';
 import { CheckInCelebrationOverlay } from '@/components/ui/StravaMotion';
 import { QuestCompleteModal } from '@/screens/QuestCompleteModal';
+import {
+  createLocalTrip,
+  getLocalTripStats,
+  getRecentTripRoutePoints,
+  LocalTripStats,
+  updateLocalTripStatus,
+} from '@/services/gpsStore';
+import {
+  finishTripAndSync,
+  subscribeTripSyncStatus,
+  SYNC_TRIGGER_POINT_COUNT,
+  syncLocalTrip,
+  TripSyncStatusSnapshot,
+} from '@/services/tripSync';
+import { startTripLocationTracking, stopTripLocationTracking } from '@/tasks/locationTask';
 import { theme } from '@/theme/tokens';
 
 const MAX_SNAPS = 3;
@@ -175,11 +194,14 @@ export function CheckInModal({
   initialQuestId,
   initialSpotId,
   recording,
+  activeLocalTripId = null,
   elapsedSeconds,
   routePoints,
   snaps,
   onSetRecording,
+  onSetActiveLocalTripId,
   onAddRoutePoint,
+  onSetRoutePoints,
   onSetSnaps,
   onResetSession,
   onClose,
@@ -188,16 +210,19 @@ export function CheckInModal({
   initialQuestId: string | null;
   initialSpotId: string | null;
   recording: boolean;
+  activeLocalTripId?: string | null;
   elapsedSeconds: number;
   routePoints: RoutePoint[];
   snaps: string[];
   onSetRecording: (recording: boolean) => void;
+  onSetActiveLocalTripId?: (localTripId: string | null) => void;
   onAddRoutePoint: (pt: RoutePoint) => void;
+  onSetRoutePoints?: (pts: RoutePoint[]) => void;
   onSetSnaps: React.Dispatch<React.SetStateAction<string[]>>;
   onResetSession: () => void;
   onClose: () => void;
 }): React.ReactElement {
-  const { quests, checkInSpot } = useApp();
+  const { quests, checkInSpot, profile } = useApp();
   const { showToast } = useToast();
   const reduced = useReduceMotion();
   const [permission, requestPermission] = useCameraPermissions();
@@ -215,6 +240,15 @@ export function CheckInModal({
 
   const [gpsStatus, setGpsStatus] = useState<'idle' | 'searching' | 'locked' | 'unavailable'>('idle');
   const [locationVerified, setLocationVerified] = useState(false);
+  const [trackingWarning, setTrackingWarning] = useState<string | null>(null);
+  const [tripStats, setTripStats] = useState<LocalTripStats | null>(null);
+  const [finishingTrip, setFinishingTrip] = useState(false);
+  const [syncSnapshot, setSyncSnapshot] = useState<TripSyncStatusSnapshot>({
+    state: 'idle',
+    unsyncedCount: 0,
+    lastError: null,
+    lastSyncedAtMs: null,
+  });
   const [lastCoords, setLastCoords] = useState<{
     lat: number;
     lng: number;
@@ -243,6 +277,44 @@ export function CheckInModal({
 
   const pulseScale = useRef(new Animated.Value(1)).current;
   const pulseOpacity = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const unsub = subscribeTripSyncStatus(setSyncSnapshot);
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    if (!visible || !activeLocalTripId) return;
+    let active = true;
+
+    const refreshStats = async () => {
+      try {
+        const stats = await getLocalTripStats(activeLocalTripId);
+        if (!active || !stats) return;
+        setTripStats(stats);
+        if (stats.totalPoints > 0 && onSetRoutePoints) {
+          const pts = await getRecentTripRoutePoints(activeLocalTripId, 200);
+          if (active && pts.length > 0) {
+            onSetRoutePoints(pts);
+          }
+        }
+        if (recording && stats.unsyncedCount >= SYNC_TRIGGER_POINT_COUNT) {
+          void syncLocalTrip(activeLocalTripId);
+        }
+      } catch {
+        // Ignore transient read errors while closing modal.
+      }
+    };
+
+    void refreshStats();
+    const interval = setInterval(() => {
+      void refreshStats();
+    }, 2000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [activeLocalTripId, onSetRoutePoints, recording, visible]);
 
   useEffect(() => {
     if (visible) {
@@ -415,12 +487,34 @@ export function CheckInModal({
       : false;
 
   const distanceKm = useMemo(() => {
+    if (tripStats && tripStats.totalDistanceM > 0) {
+      return tripStats.totalDistanceM / 1000;
+    }
     let total = 0;
     for (let i = 1; i < routePoints.length; i += 1) {
       total += haversineKm(routePoints[i - 1], routePoints[i]);
     }
     return total;
-  }, [routePoints]);
+  }, [routePoints, tripStats]);
+
+  const bufferedCount = tripStats?.unsyncedCount ?? syncSnapshot.unsyncedCount;
+
+  const syncStatusLabel = useMemo(() => {
+    switch (syncSnapshot.state) {
+      case 'syncing':
+        return 'Syncing…';
+      case 'offline_buffered':
+        return `Offline · ${bufferedCount} buffered`;
+      case 'pending_complete':
+        return 'Pending finish · will sync online';
+      case 'error':
+        return 'Sync error';
+      case 'synced':
+        return bufferedCount > 0 ? `${bufferedCount} buffered` : 'Synced';
+      default:
+        return bufferedCount > 0 ? `${bufferedCount} buffered` : 'Ready';
+    }
+  }, [bufferedCount, syncSnapshot.state]);
 
   const hasProgress =
     recording || elapsedSeconds > 0 || routePoints.length > 0 || snaps.length > 0 || caption.trim().length > 0;
@@ -453,12 +547,21 @@ export function CheckInModal({
     }
   };
 
-  const handleConfirmExit = () => {
+  const handleConfirmExit = async () => {
     setExitPromptOpen(false);
+    await stopTripLocationTracking();
+    if (activeLocalTripId) {
+      await updateLocalTripStatus(activeLocalTripId, 'discarded', {
+        endedAtMs: Date.now(),
+        lastError: null,
+      }).catch(() => {});
+    }
     setCaption('');
     setLocationVerified(false);
     setLastCoords(null);
     setGpsStatus('idle');
+    setTrackingWarning(null);
+    setTripStats(null);
     onResetSession();
     onClose();
   };
@@ -506,7 +609,12 @@ export function CheckInModal({
   const toggleRecording = async () => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     if (recording) {
-      // Stop the live timer immediately and navigate to log details.
+      // Stop background/foreground location updates and pause local SQLite trip.
+      await stopTripLocationTracking();
+      if (activeLocalTripId) {
+        await updateLocalTripStatus(activeLocalTripId, 'paused').catch(() => {});
+        void syncLocalTrip(activeLocalTripId);
+      }
       onSetRecording(false);
       setSaveError(null);
       setStep('details');
@@ -514,35 +622,74 @@ export function CheckInModal({
     }
 
     fireSinglePulse();
-    onSetRecording(true);
-    setGpsStatus('searching');
+    setTrackingWarning(null);
+    setSaveError(null);
 
     try {
-      if (Platform.OS === 'web') {
-        // Keep any real live GPS fix already acquired; watchPosition continues updating it.
-        if (lastCoords) {
-          setGpsStatus('locked');
+      let tripId = activeLocalTripId;
+      if (!tripId && profile?.id) {
+        tripId = Crypto.randomUUID();
+        await createLocalTrip({
+          localId: tripId,
+          ownerUserId: profile.id,
+          title: activeQuest?.title ?? 'Waymark Trip',
+        });
+        onSetActiveLocalTripId?.(tripId);
+      }
+
+      onSetRecording(true);
+      setGpsStatus('searching');
+
+      if (tripId) {
+        const result = await startTripLocationTracking(tripId);
+        if (result.warning) {
+          setTrackingWarning(result.warning);
         }
-        return;
+        if (result.mode === 'unavailable') {
+          setGpsStatus('unavailable');
+        } else {
+          setGpsStatus('locked');
+          setLocationVerified(true);
+        }
       }
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') {
-        setGpsStatus('unavailable');
-        return;
-      }
-      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      const pt = { lat: loc.coords.latitude, lng: loc.coords.longitude };
-      onAddRoutePoint(pt);
-      setLastCoords({
-        lat: pt.lat,
-        lng: pt.lng,
-        accuracyMeters: loc.coords.accuracy ?? 12,
-        isMockLocation: Boolean(loc.mocked),
-      });
-      setGpsStatus('locked');
-      setLocationVerified(true);
-    } catch {
+    } catch (err) {
       setGpsStatus('unavailable');
+      setTrackingWarning(
+        err instanceof Error ? err.message : 'Unable to start GPS tracking on this device.',
+      );
+    }
+  };
+
+  const handleFinishTrip = async () => {
+    if (!activeLocalTripId || finishingTrip) return;
+    setFinishingTrip(true);
+    setSaveError(null);
+    try {
+      await stopTripLocationTracking();
+      onSetRecording(false);
+      const outcome = await finishTripAndSync(activeLocalTripId);
+      if (outcome.status === 'completed') {
+        showToast({
+          kind: 'success',
+          title: 'Trip synced & completed',
+          description: 'Your GPS track has been uploaded and finalized.',
+        });
+        setTrackingWarning(null);
+        setTripStats(null);
+        onResetSession();
+        onClose();
+      } else if (outcome.status === 'pending_complete') {
+        showToast({
+          kind: 'info',
+          title: 'Trip saved offline',
+          description: 'Marked pending finish and will sync automatically when online.',
+        });
+        setTripStats(await getLocalTripStats(activeLocalTripId));
+      } else {
+        setSaveError(outcome.error ?? 'Could not finish trip right now.');
+      }
+    } finally {
+      setFinishingTrip(false);
     }
   };
 
@@ -778,6 +925,44 @@ export function CheckInModal({
                 </View>
               ) : null}
 
+              {trackingWarning ? (
+                <View style={styles.warningBanner} accessibilityRole="alert">
+                  <AppText variant="caption" color="primary" style={styles.warningBannerText}>
+                    {trackingWarning}
+                  </AppText>
+                </View>
+              ) : null}
+
+              {syncSnapshot.state === 'error' && syncSnapshot.lastError ? (
+                <ErrorBanner
+                  message={syncSnapshot.lastError}
+                  onRetry={() => {
+                    if (activeLocalTripId) {
+                      void syncLocalTrip(activeLocalTripId, { force: true });
+                    }
+                  }}
+                />
+              ) : (
+                <View style={styles.syncRow}>
+                  <View
+                    style={[
+                      styles.syncDot,
+                      {
+                        backgroundColor:
+                          syncSnapshot.state === 'synced'
+                            ? theme.colors.success
+                            : syncSnapshot.state === 'syncing'
+                              ? theme.colors.accent
+                              : theme.colors.warning,
+                      },
+                    ]}
+                  />
+                  <AppText variant="caption" color="secondary" style={styles.syncLabel}>
+                    {syncStatusLabel}
+                  </AppText>
+                </View>
+              )}
+
               <View style={styles.statGrid}>
                 <View style={styles.statBox}>
                   <Text style={styles.eyebrow}>DISTANCE</Text>
@@ -788,6 +973,13 @@ export function CheckInModal({
                   <Text style={styles.eyebrow}>DURATION</Text>
                   <Text style={styles.statNum} numberOfLines={1} adjustsFontSizeToFit>
                     {formatDuration(elapsedSeconds)}
+                  </Text>
+                </View>
+                <View style={styles.statDivider} />
+                <View style={styles.statBox}>
+                  <Text style={styles.eyebrow}>BUFFERED</Text>
+                  <Text style={styles.statNum} numberOfLines={1}>
+                    {bufferedCount}
                   </Text>
                 </View>
                 <View style={styles.statDivider} />
@@ -851,6 +1043,16 @@ export function CheckInModal({
                   <Text style={styles.logQuickText}>Log</Text>
                 </Pressable>
               </View>
+
+              {!recording && activeLocalTripId ? (
+                <AppButton
+                  label="Finish & sync trip"
+                  variant="secondary"
+                  loading={finishingTrip}
+                  onPress={() => void handleFinishTrip()}
+                  fullWidth
+                />
+              ) : null}
             </View>
           </>
         ) : null}
@@ -1206,6 +1408,33 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontVariant: ['tabular-nums'],
     letterSpacing: -0.4,
+  },
+  warningBanner: {
+    backgroundColor: theme.colors.warningSoft,
+    borderWidth: 1,
+    borderColor: theme.colors.warning,
+    borderRadius: theme.radius.md,
+    paddingHorizontal: theme.space.md,
+    paddingVertical: theme.space.sm,
+  },
+  warningBannerText: {
+    fontFamily: theme.font.sansMedium,
+    color: theme.colors.textPrimary,
+    fontSize: 12.5,
+    lineHeight: 17,
+  },
+  syncRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.space.sm,
+  },
+  syncDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  syncLabel: {
+    fontVariant: ['tabular-nums'],
   },
   actionRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   morphWrap: { flex: 1, position: 'relative', justifyContent: 'center' },

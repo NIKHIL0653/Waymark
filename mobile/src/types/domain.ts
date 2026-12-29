@@ -199,3 +199,62 @@ export interface NotificationModel {
   read: boolean;
   time_bucket: string;
 }
+
+export type TripVisibility = 'private' | 'public' | 'followers';
+export type TripStatus = 'recording' | 'completed' | 'published';
+
+export interface CreateTripRequestDto {
+  title: string;
+  description?: string | null;
+  visibility?: TripVisibility;
+}
+
+export interface TripPointInputDto {
+  seq: number;
+  recorded_at: string;
+  lat: number;
+  lng: number;
+  elevation_m?: number;
+  accuracy_m?: number | null;
+  speed_mps?: number | null;
+}
+
+export interface TripPointBatchRequestDto {
+  client_batch_id: string;
+  points: TripPointInputDto[];
+}
+
+export interface TripPointBatchResponseDto {
+  trip_id: string;
+  client_batch_id: string;
+  inserted_count: number;
+  duplicate: boolean;
+  total_points: number;
+}
+
+export interface TripDetailDto {
+  id: string;
+  author_handle?: string | null;
+  author_name: string;
+  author_avatar_preset: string;
+  title: string;
+  description?: string | null;
+  visibility: TripVisibility;
+  status: TripStatus;
+  detail_polyline?: string | null;
+  feed_polyline?: string | null;
+  distance_m: number;
+  elevation_gain_m: number;
+  like_count: number;
+  comment_count: number;
+  started_bucket: string;
+  ended_bucket?: string | null;
+}
+
+export interface TripCompleteResponseDto {
+  trip: TripDetailDto;
+  already_published: boolean;
+  newly_completed_quest_ids: string[];
+  newly_awarded_badges: BadgeModel[];
+  xp_earned: number;
+}

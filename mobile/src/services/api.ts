@@ -27,7 +27,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiRequest<T>(
+export async function apiRequestWithStatus<T>(
   path: string,
   options: {
     method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -36,7 +36,7 @@ export async function apiRequest<T>(
     _retried?: boolean;
     _refreshed?: boolean;
   } = {},
-): Promise<T> {
+): Promise<{ data: T; status: number }> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   const method = options.method ?? 'GET';
@@ -63,7 +63,7 @@ export async function apiRequest<T>(
     ) {
       const nextToken = await tokenRefreshHandler();
       if (nextToken) {
-        return apiRequest<T>(path, { ...options, token: nextToken, _refreshed: true });
+        return apiRequestWithStatus<T>(path, { ...options, token: nextToken, _refreshed: true });
       }
     }
 
@@ -73,7 +73,7 @@ export async function apiRequest<T>(
       !options._retried
     ) {
       await new Promise((resolve) => setTimeout(resolve, TRANSIENT_RETRY_DELAY_MS));
-      return apiRequest<T>(path, { ...options, _retried: true });
+      return apiRequestWithStatus<T>(path, { ...options, _retried: true });
     }
 
     let json: ApiEnvelope<T>;
@@ -95,10 +95,24 @@ export async function apiRequest<T>(
         response.status,
       );
     }
-    return json.data;
+    return { data: json.data, status: response.status };
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: {
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+    token?: string | null;
+    body?: Record<string, unknown>;
+    _retried?: boolean;
+    _refreshed?: boolean;
+  } = {},
+): Promise<T> {
+  const { data } = await apiRequestWithStatus<T>(path, options);
+  return data;
 }
 
 /** Raw readiness probe (unwrapped JSON, unlike /v1/* envelope routes). */

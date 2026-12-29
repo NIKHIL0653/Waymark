@@ -1,3 +1,4 @@
+import '@/tasks/locationTask';
 import React, { useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -21,6 +22,8 @@ import { QuestsScreen } from '@/screens/QuestsScreen';
 import { PartiesScreen } from '@/screens/PartiesScreen';
 import { BoardScreen } from '@/screens/BoardScreen';
 import { CheckInModal, formatDuration, RoutePoint } from '@/screens/CheckInModal';
+import { getActiveLocalTrip, getRecentTripRoutePoints, initGpsStore } from '@/services/gpsStore';
+import { configureTripSyncAuth, flushAllPendingTrips, startTripSyncLoop } from '@/services/tripSync';
 import { theme } from '@/theme/tokens';
 import { TabKey } from '@/types/domain';
 
@@ -28,6 +31,7 @@ function Shell(): React.ReactElement {
   const {
     hydrating,
     profile,
+    token,
     onboardingCompleted,
     pendingWelcome,
     dismissWelcome,
@@ -42,6 +46,7 @@ function Shell(): React.ReactElement {
 
   // Persistent quest recording state (keeps ticking across the whole app!)
   const [isRecording, setIsRecording] = useState(false);
+  const [activeLocalTripId, setActiveLocalTripId] = useState<string | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
   const [snaps, setSnaps] = useState<string[]>([]);
@@ -49,6 +54,47 @@ function Shell(): React.ReactElement {
     questId: null,
     spotId: null,
   });
+
+  useEffect(() => {
+    configureTripSyncAuth({
+      token: demoMode ? null : token,
+      ownerUserId: profile?.id ?? null,
+    });
+    if (profile?.id && token && !demoMode) {
+      void flushAllPendingTrips();
+    }
+  }, [demoMode, profile?.id, token]);
+
+  useEffect(() => {
+    const stopLoop = startTripSyncLoop();
+    return () => stopLoop();
+  }, []);
+
+  useEffect(() => {
+    if (!profile?.id) return;
+    let active = true;
+    (async () => {
+      try {
+        await initGpsStore();
+        const recovered = await getActiveLocalTrip(profile.id);
+        if (!active || !recovered) return;
+        setActiveLocalTripId(recovered.local_id);
+        setElapsedSeconds(Math.max(0, Math.floor((Date.now() - recovered.started_at_ms) / 1000)));
+        if (recovered.status === 'recording') {
+          setIsRecording(true);
+        }
+        const savedRoute = await getRecentTripRoutePoints(recovered.local_id, 200);
+        if (active && savedRoute.length > 0) {
+          setRoutePoints(savedRoute);
+        }
+      } catch {
+        // Non-blocking SQLite recovery guard; errors surface in recorder UI.
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [profile?.id]);
 
   useEffect(() => {
     if (!isRecording) return;
@@ -97,6 +143,7 @@ function Shell(): React.ReactElement {
 
   const resetSession = () => {
     setIsRecording(false);
+    setActiveLocalTripId(null);
     setElapsedSeconds(0);
     setRoutePoints([]);
     setSnaps([]);
@@ -154,11 +201,14 @@ function Shell(): React.ReactElement {
         initialQuestId={selectedSpot.questId}
         initialSpotId={selectedSpot.spotId}
         recording={isRecording}
+        activeLocalTripId={activeLocalTripId}
         elapsedSeconds={elapsedSeconds}
         routePoints={routePoints}
         snaps={snaps}
         onSetRecording={setIsRecording}
+        onSetActiveLocalTripId={setActiveLocalTripId}
         onAddRoutePoint={(pt) => setRoutePoints((prev) => [...prev, pt])}
+        onSetRoutePoints={setRoutePoints}
         onSetSnaps={setSnaps}
         onResetSession={resetSession}
         onClose={() => setCheckInOpen(false)}
