@@ -46,6 +46,7 @@ const listeners = new Set<SyncListener>();
 let activeAuthToken: string | null = null;
 let activeOwnerUserId: string | null = null;
 let isSyncing = false;
+let pendingFlushRequested = false;
 let isOnline = true;
 let syncTimer: ReturnType<typeof setInterval> | null = null;
 let netInfoUnsub: (() => void) | null = null;
@@ -225,6 +226,14 @@ export async function syncLocalTrip(
   }
 
   if (isSyncing) {
+    pendingFlushRequested = true;
+    if (options?.completeAfterSync || trip.status === 'pending_complete') {
+      emitStatus({
+        state: 'pending_complete',
+        unsyncedCount: currentUnsynced,
+        lastError: null,
+      });
+    }
     return { completed: false, unsyncedCount: currentUnsynced, deferredInFlight: true };
   }
 
@@ -294,6 +303,12 @@ export async function syncLocalTrip(
     return { completed: false, unsyncedCount: remaining };
   } finally {
     isSyncing = false;
+    if (pendingFlushRequested) {
+      pendingFlushRequested = false;
+      if (activeOwnerUserId && activeAuthToken && isOnline) {
+        void flushAllPendingTrips();
+      }
+    }
   }
 }
 

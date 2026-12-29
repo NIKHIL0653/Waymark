@@ -1,5 +1,5 @@
 import '@/tasks/locationTask';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
@@ -56,12 +56,21 @@ function Shell(): React.ReactElement {
     spotId: null,
   });
 
+  const resetSession = useCallback(() => {
+    setIsRecording(false);
+    setActiveLocalTripId(null);
+    setElapsedSeconds(0);
+    setRoutePoints([]);
+    setSnaps([]);
+  }, []);
+
   const prevOwnerIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     const currentOwnerId = profile?.id ?? null;
     if (prevOwnerIdRef.current !== null && prevOwnerIdRef.current !== currentOwnerId) {
       void stopTripLocationTracking();
+      resetSession();
     }
     prevOwnerIdRef.current = currentOwnerId;
     configureTripSyncAuth({
@@ -71,7 +80,7 @@ function Shell(): React.ReactElement {
     if (currentOwnerId && token && !demoMode) {
       void flushAllPendingTrips();
     }
-  }, [demoMode, profile?.id, token]);
+  }, [demoMode, profile?.id, resetSession, token]);
 
   useEffect(() => {
     const stopLoop = startTripSyncLoop();
@@ -147,14 +156,6 @@ function Shell(): React.ReactElement {
       setSelectedSpot({ questId, spotId });
     }
     setCheckInOpen(true);
-  };
-
-  const resetSession = () => {
-    setIsRecording(false);
-    setActiveLocalTripId(null);
-    setElapsedSeconds(0);
-    setRoutePoints([]);
-    setSnaps([]);
   };
 
   const activeQuest = quests.find((q) => q.id === selectedSpot.questId) ?? quests[0];

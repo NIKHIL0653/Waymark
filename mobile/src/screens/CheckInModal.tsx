@@ -385,9 +385,12 @@ export function CheckInModal({
       }));
   }, [activeQuest, activeSpot?.id]);
 
-  const userLocation: RoutePoint | null = lastCoords
-    ? { lat: lastCoords.lat, lng: lastCoords.lng }
-    : routePoints[routePoints.length - 1] ?? null;
+  const userLocation: RoutePoint | null =
+    recording && routePoints.length > 0
+      ? routePoints[routePoints.length - 1]
+      : lastCoords
+        ? { lat: lastCoords.lat, lng: lastCoords.lng }
+        : routePoints[routePoints.length - 1] ?? null;
 
   const distanceToSpotMeters = useMemo(() => {
     if (!userLocation || !activeSpot || typeof activeSpot.lat !== 'number' || typeof activeSpot.lng !== 'number') {

@@ -47,7 +47,7 @@ test('P1 #3: syncLocalTrip marks in-flight sync as deferredInFlight and finishTr
   assert.match(tripSyncSrc, /deferredInFlight\?:\s*boolean/);
   assert.match(
     tripSyncSrc,
-    /if\s*\(isSyncing\)\s*\{\s*return\s*\{\s*completed:\s*false,\s*unsyncedCount:\s*currentUnsynced,\s*deferredInFlight:\s*true\s*\};\s*\}/,
+    /if\s*\(isSyncing\)\s*\{[\s\S]*?return\s*\{\s*completed:\s*false,\s*unsyncedCount:\s*currentUnsynced,\s*deferredInFlight:\s*true\s*\};\s*\}/,
   );
   assert.match(
     tripSyncSrc,
@@ -90,4 +90,41 @@ test('P1 #5: domain.ts re-exports trip request DTOs from ApiSchemas', () => {
   assert.match(domainSrc, /export type CreateTripRequestDto = ApiSchemas\['CreateTripRequest'\];/);
   assert.match(domainSrc, /export type TripPointInputDto = ApiSchemas\['TripPointInput'\];/);
   assert.match(domainSrc, /export type TripPointBatchRequestDto = ApiSchemas\['TripPointBatchRequest'\];/);
+});
+
+// P1 #6: userLocation tracks live SQLite routePoints during recording
+test('P1 #6: CheckInModal prefers routePoints over initial lastCoords while recording', () => {
+  const modalSrc = readMobileFile('src/screens/CheckInModal.tsx');
+
+  assert.match(
+    modalSrc,
+    /const userLocation:\s*RoutePoint \| null =\s*recording && routePoints\.length > 0\s*\?\s*routePoints\[routePoints\.length - 1\]\s*:\s*lastCoords/,
+  );
+});
+
+// P1 #7: App.tsx clears recording UI state on logout / account switch
+test('P1 #7: App.tsx calls resetSession when active user changes or logs out', () => {
+  const appSrc = readMobileFile('App.tsx');
+
+  assert.match(appSrc, /const resetSession = useCallback\(/);
+  assert.match(
+    appSrc,
+    /if \(prevOwnerIdRef\.current !== null && prevOwnerIdRef\.current !== currentOwnerId\) \{\s*void stopTripLocationTracking\(\);\s*resetSession\(\);\s*\}/,
+  );
+});
+
+// P1 #8: deferredInFlight emits pending_complete and schedules immediate follow-up flush
+test('P1 #8: tripSync emits pending_complete and flushes pending trips after in-flight sync', () => {
+  const tripSyncSrc = readMobileFile('src/services/tripSync.ts');
+
+  assert.match(tripSyncSrc, /let pendingFlushRequested = false;/);
+  assert.match(tripSyncSrc, /if \(isSyncing\) \{\s*pendingFlushRequested = true;/);
+  assert.match(
+    tripSyncSrc,
+    /if \(options\?\.completeAfterSync \|\| trip\.status === 'pending_complete'\) \{\s*emitStatus\(\{\s*state: 'pending_complete'/,
+  );
+  assert.match(
+    tripSyncSrc,
+    /finally \{\s*isSyncing = false;\s*if \(pendingFlushRequested\) \{\s*pendingFlushRequested = false;\s*if \(activeOwnerUserId && activeAuthToken && isOnline\) \{\s*void flushAllPendingTrips\(\);\s*\}\s*\}\s*\}/,
+  );
 });
