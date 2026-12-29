@@ -213,3 +213,20 @@ test('M5.5 P1 #4: ShareStudioModal renders ShareCardTemplate with animated={fals
   const studioSrc = readMobileFile('src/components/share/ShareStudioModal.tsx');
   assert.match(studioSrc, /<ShareCardTemplate[\s\S]*?animated=\{false\}/);
 });
+
+// M6 P1 #1: updateProfile must never silently fall back to local mock when !state.token
+test('M6 P1 #1: AppContext.updateProfile gates local fallback on state.demoMode only', () => {
+  const ctxSrc = readMobileFile('src/context/AppContext.tsx');
+  assert.doesNotMatch(ctxSrc, /if \(state\.demoMode \|\| !state\.token\)/);
+  assert.match(ctxSrc, /if \(!state\.token\) \{\s*throw new Error\(/);
+});
+
+// M6 P1 #4: BoardScreen preserves the More profile sub-tab and account controls
+test('M6 P1 #4: BoardScreen preserves More sub-tab with Export my data, Sign out, and Delete account', () => {
+  const boardSrc = readMobileFile('src/screens/BoardScreen.tsx');
+  assert.match(boardSrc, /\['more',\s*'More',\s*Menu\]/);
+  assert.match(boardSrc, /subTab === 'more'/);
+  assert.match(boardSrc, /Export my data/);
+  assert.match(boardSrc, /Sign out/);
+  assert.match(boardSrc, /Delete account/);
+});

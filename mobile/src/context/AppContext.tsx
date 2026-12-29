@@ -978,7 +978,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const updateProfile = useCallback(
     async (payload: UpdateProfileRequestDto) => {
-      if (state.demoMode || !state.token) {
+      if (state.demoMode) {
         setState((prev) => {
           if (!prev.profile) return prev;
           const nextProfile: ProfilePublic = {
@@ -997,6 +997,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         });
         showToast({ kind: 'success', title: 'Profile updated' });
         return;
+      }
+      if (!state.token) {
+        throw new Error('You must be signed in to update your profile.');
       }
       const res = await apiRequest<{ profile: ProfilePublic }>('/v1/users/me', {
         method: 'PATCH',

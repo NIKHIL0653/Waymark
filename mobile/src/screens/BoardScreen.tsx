@@ -1,21 +1,25 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { apiRequest } from '@/services/api';
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import {
   Activity,
-  Award,
   BarChart3,
+  ChevronRight,
   Flame,
   Grid3x3,
+  Menu,
   Settings,
   Share2,
   Sparkles,
 } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
+import { useToast } from '@/components/ui/ToastProvider';
 import { BadgeGrid, BadgeProps, resolveBadgeEmblem, resolveBadgeTier } from '@/components/Badge';
 import { Avatar } from '@/components/ui/Avatar';
+import { AppButton } from '@/components/ui/AppButton';
+import { AppText } from '@/components/ui/AppText';
 import { ErrorBanner } from '@/components/ui/StateViews';
 import { RoutePolyline } from '@/components/ui/RoutePolyline';
 import { ProgressBar } from '@/components/ui/Primitives';
@@ -30,7 +34,7 @@ import { triggerLightHaptic } from '@/services/shareStudio';
 import { theme } from '@/theme/tokens';
 import type { TripFeedItemDto, TripFeedResponseDto, UserProfileDetailDto } from '@/types/domain';
 
-type ProfileTab = 'progress' | 'activities' | 'gallery' | 'trophies';
+type ProfileTab = 'progress' | 'activities' | 'gallery' | 'more';
 
 const WEEK_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'] as const;
 
@@ -106,13 +110,19 @@ export function BoardScreen(): React.ReactElement {
     badges,
     gallery,
     activity,
+    exportMyData,
+    signOut,
+    deleteAccount,
   } = useApp();
+  const { showToast } = useToast();
   const [subTab, setSubTab] = useState<ProfileTab>('progress');
   const [mysteryOpen, setMysteryOpen] = useState(false);
   const [recapOpen, setRecapOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [editProfileOpen, setEditProfileOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [followersCount, setFollowersCount] = useState<number>(0);
   const [followingCount, setFollowingCount] = useState<number>(0);
   const [followingError, setFollowingError] = useState<string | null>(null);
@@ -283,7 +293,7 @@ export function BoardScreen(): React.ReactElement {
             ['progress', 'Progress', BarChart3],
             ['activities', 'Activities', Activity],
             ['gallery', 'Gallery', Grid3x3],
-            ['trophies', 'Trophies', Award],
+            ['more', 'More', Menu],
           ] as const).map(([key, label, Icon]) => {
             const active = subTab === key;
             return (
@@ -479,8 +489,8 @@ export function BoardScreen(): React.ReactElement {
           )
         ) : null}
 
-        {/* Tab 4: Trophies (2-Layer Badge Showcase + Active Quest) */}
-        {subTab === 'trophies' ? (
+        {/* Tab 4: More (Trophy Case + Active Quest + Flat Plain-Text Account Rows) */}
+        {subTab === 'more' ? (
           <View style={styles.flatBody}>
             {activeQuest ? (
               <>
@@ -521,6 +531,45 @@ export function BoardScreen(): React.ReactElement {
                 <BadgeGrid badges={earnedBadges} size={96} />
               )}
             </View>
+
+            <View style={styles.thickDivider} />
+
+            {/* Flat Plain-Text Account Options (no cards, no buttons, hairline dividers) */}
+            <View style={styles.plainList}>
+              <Pressable
+                onPress={() => {
+                  exportMyData();
+                  showToast({
+                    kind: 'success',
+                    title: 'Export ready',
+                    description: 'Data summary generated.',
+                  });
+                }}
+                style={({ pressed }) => [styles.plainRow, pressed && { opacity: 0.55 }]}
+              >
+                <Text style={styles.plainRowText}>Export my data</Text>
+                <ChevronRight size={17} color={theme.colors.ink400} strokeWidth={1.7} />
+              </Pressable>
+
+              <View style={styles.hairline} />
+
+              <Pressable
+                onPress={() => void signOut()}
+                style={({ pressed }) => [styles.plainRow, pressed && { opacity: 0.55 }]}
+              >
+                <Text style={styles.plainRowText}>Sign out</Text>
+                <ChevronRight size={17} color={theme.colors.ink400} strokeWidth={1.7} />
+              </Pressable>
+
+              <View style={styles.hairline} />
+
+              <Pressable
+                onPress={() => setConfirmDeleteOpen(true)}
+                style={({ pressed }) => [styles.plainRow, pressed && { opacity: 0.55 }]}
+              >
+                <Text style={styles.plainRowDanger}>Delete account</Text>
+              </Pressable>
+            </View>
           </View>
         ) : null}
       </ScrollView>
@@ -528,6 +577,52 @@ export function BoardScreen(): React.ReactElement {
       <MysteryModal visible={mysteryOpen} onClose={() => setMysteryOpen(false)} />
       <EditProfileModal visible={editProfileOpen} onClose={() => setEditProfileOpen(false)} />
       <SettingsModal visible={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <Modal
+        visible={confirmDeleteOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setConfirmDeleteOpen(false)}
+      >
+        <View style={styles.confirmBackdrop}>
+          <View style={styles.confirmCard}>
+            <AppText variant="h2" color="primary">
+              Delete account?
+            </AppText>
+            <AppText variant="body" color="secondary">
+              This permanently removes your profile, badges, snaps, and check-ins. This action cannot be undone.
+            </AppText>
+            <View style={styles.confirmActions}>
+              <AppButton
+                label="Cancel"
+                variant="secondary"
+                size="sm"
+                disabled={deleting}
+                onPress={() => setConfirmDeleteOpen(false)}
+              />
+              <AppButton
+                label="Delete account"
+                variant="danger"
+                size="sm"
+                loading={deleting}
+                onPress={() => {
+                  setDeleting(true);
+                  void deleteAccount()
+                    .then(() => setConfirmDeleteOpen(false))
+                    .catch((err) => {
+                      showToast({
+                        kind: 'error',
+                        title: 'Could not delete account',
+                        description: err instanceof Error ? err.message : 'Please try again.',
+                      });
+                    })
+                    .finally(() => setDeleting(false));
+                }}
+                style={styles.confirmDangerBtn}
+              />
+            </View>
+          </View>
+        </View>
+      </Modal>
       <RecapStoryModal
         visible={recapOpen}
         displayName={profile.display_name}

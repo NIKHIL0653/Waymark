@@ -264,6 +264,17 @@ class TripRepository(Protocol):
         self, *, comment_id: str, actor_id: str, deleted_at: datetime
     ) -> str: ...
 
+    def list_user_trips(
+        self,
+        *,
+        owner_id: str,
+        include_private: bool,
+        include_followers: bool,
+        limit: int = 20,
+    ) -> list[Trip]: ...
+
+    def delete_user_account_data(self, *, user_id: str, deleted_at: datetime) -> None: ...
+
 
 class InMemoryTripRepository:
     """Thread-safe in-memory trip repository mirroring PostGIS semantics for dev/test."""
@@ -627,6 +638,37 @@ class InMemoryTripRepository:
                 update={"comment_count": max(0, trip.comment_count - 1)}
             )
             return trip_id
+
+    def list_user_trips(
+        self,
+        *,
+        owner_id: str,
+        include_private: bool,
+        include_followers: bool,
+        limit: int = 20,
+    ) -> list[Trip]:
+        with self._store.lock:
+            visible = [
+                t
+                for t in self._store.trips.values()
+                if t.user_id == owner_id
+                and (
+                    include_private
+                    or (
+                        t.status == "published"
+                        and (
+                            t.visibility == "public"
+                            or (t.visibility == "followers" and include_followers)
+                        )
+                    )
+                )
+            ]
+        visible.sort(key=lambda t: (t.started_at, t.id), reverse=True)
+        return visible[: max(1, min(limit, 50))]
+
+    def delete_user_account_data(self, *, user_id: str, deleted_at: datetime) -> None:
+        # In-memory store cleanup is handled atomically inside ProfileService.delete_account.
+        del user_id, deleted_at
 
 
 class PostGISTripRepository:
@@ -1280,6 +1322,129 @@ class PostGISTripRepository:
             trip.comment_count = max(0, int(trip.comment_count or 0) - 1)
             session.flush()
             return str(trip.id)
+
+    def list_user_trips(
+        self,
+        *,
+        owner_id: str,
+        include_private: bool,
+        include_followers: bool,
+        limit: int = 20,
+    ) -> list[Trip]:
+        from sqlalchemy import or_, select
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import TripRow
+
+        try:
+            owner_uuid = uuid.UUID(owner_id)
+        except ValueError:
+            return []
+        effective_limit = max(1, min(limit, 50))
+        with session_scope(self._session_factory) as session:
+            filters: list[Any] = [TripRow.user_id == owner_uuid]
+            if not include_private:
+                filters.append(TripRow.status == "published")
+                if include_followers:
+                    filters.append(
+                        or_(TripRow.visibility == "public", TripRow.visibility == "followers")
+                    )
+                else:
+                    filters.append(TripRow.visibility == "public")
+            rows = (
+                session.execute(
+                    select(TripRow)
+                    .where(*filters)
+                    .order_by(TripRow.started_at.desc(), TripRow.id.desc())
+                    .limit(effective_limit)
+                )
+                .scalars()
+                .all()
+            )
+            return [_row_to_trip(r) for r in rows]
+
+    def delete_user_account_data(self, *, user_id: str, deleted_at: datetime) -> None:
+        from sqlalchemy import delete, func, or_, select
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import (
+            ContentReportRow,
+            LikeRow,
+            TripCommentRow,
+            TripRow,
+            UserBlockRow,
+            UsersProfileRow,
+        )
+
+        del deleted_at
+        try:
+            user_uuid = uuid.UUID(user_id)
+        except ValueError:
+            return
+        with session_scope(self._session_factory) as session:
+            # Capture other users' trips affected by this user's likes/comments before deleting.
+            liked_trip_ids = list(
+                session.execute(
+                    select(LikeRow.trip_id).where(LikeRow.user_id == user_uuid)
+                )
+                .scalars()
+                .all()
+            )
+            commented_trip_ids = list(
+                session.execute(
+                    select(TripCommentRow.trip_id)
+                    .where(
+                        TripCommentRow.user_id == user_uuid,
+                        TripCommentRow.deleted_at.is_(None),
+                    )
+                    .distinct()
+                )
+                .scalars()
+                .all()
+            )
+
+            session.execute(delete(LikeRow).where(LikeRow.user_id == user_uuid))
+            session.execute(delete(TripCommentRow).where(TripCommentRow.user_id == user_uuid))
+            session.execute(delete(TripRow).where(TripRow.user_id == user_uuid))
+            session.execute(
+                delete(UserBlockRow).where(
+                    or_(UserBlockRow.blocker_id == user_uuid, UserBlockRow.blocked_id == user_uuid)
+                )
+            )
+            session.execute(
+                delete(ContentReportRow).where(ContentReportRow.reporter_id == user_uuid)
+            )
+
+            # Recompute counts on surviving trips that were liked or commented on by this user.
+            for affected_trip_id in set(liked_trip_ids):
+                trip = session.get(TripRow, affected_trip_id)
+                if trip is not None:
+                    like_total = int(
+                        session.execute(
+                            select(func.count())
+                            .select_from(LikeRow)
+                            .where(LikeRow.trip_id == affected_trip_id)
+                        ).scalar_one()
+                    )
+                    trip.like_count = like_total
+
+            for affected_trip_id in set(commented_trip_ids):
+                trip = session.get(TripRow, affected_trip_id)
+                if trip is not None:
+                    comment_total = int(
+                        session.execute(
+                            select(func.count())
+                            .select_from(TripCommentRow)
+                            .where(
+                                TripCommentRow.trip_id == affected_trip_id,
+                                TripCommentRow.deleted_at.is_(None),
+                            )
+                        ).scalar_one()
+                    )
+                    trip.comment_count = comment_total
+
+            # Remove the user profile row so any remaining FK ON DELETE CASCADE tables clean up atomically.
+            session.execute(delete(UsersProfileRow).where(UsersProfileRow.id == user_uuid))
 
 
 def _row_to_trip(row: Any) -> Trip:

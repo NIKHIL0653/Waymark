@@ -192,20 +192,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             service_role_key=cfg.supabase_service_role_key,
         )
     app.state.supabase_admin = supabase_admin
-    app.state.profile_service = ProfileService(
-        store,
-        cfg,
-        media,
-        object_store=object_store,
-        supabase_admin=supabase_admin,
-    )
-    app.state.quest_service = QuestService(store)
-    logger.info(
-        "quest_catalog_initialized",
-        source="disk_catalog",
-        quests_loaded=len(store.quests),
-        badges_loaded=len(store.badges),
-    )
     quest_eval_repo: QuestEvaluationRepository
     trip_repo: TripRepository
     if db_session_factory is not None:
@@ -216,6 +202,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         quest_eval_repo = InMemoryQuestEvaluationRepository(store)
         trip_repo = InMemoryTripRepository(store)
         logger.info("trip_repositories_wired", backend="in_memory")
+    app.state.profile_service = ProfileService(
+        store,
+        cfg,
+        media,
+        object_store=object_store,
+        supabase_admin=supabase_admin,
+        trip_repo=trip_repo,
+    )
+    app.state.quest_service = QuestService(store)
+    logger.info(
+        "quest_catalog_initialized",
+        source="disk_catalog",
+        quests_loaded=len(store.quests),
+        badges_loaded=len(store.badges),
+    )
     app.state.quest_evaluation_service = QuestEvaluationService(quest_eval_repo)
     app.state.trip_service = TripService(
         trip_repo,

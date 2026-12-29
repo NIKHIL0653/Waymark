@@ -97,11 +97,17 @@ def downgrade() -> None:
     op.execute("DROP POLICY IF EXISTS blocks_actor_rw ON app.blocks")
     op.execute("DROP INDEX IF EXISTS app.idx_reports_status_created")
     op.execute("DROP INDEX IF EXISTS app.idx_blocks_blocked_id")
+    # Remove 'trip' reports before restoring the narrower pre-M6 check constraint so downgrade
+    # never fails with a CheckViolation.
+    op.execute("DELETE FROM app.reports WHERE target_kind = 'trip'")
     op.execute(
         """
         ALTER TABLE app.reports DROP CONSTRAINT IF EXISTS ck_reports_target_kind;
+        ALTER TABLE app.reports DROP CONSTRAINT IF EXISTS reports_target_kind_check;
         ALTER TABLE app.reports
             ADD CONSTRAINT reports_target_kind_check
             CHECK (target_kind IN ('post', 'comment', 'user'));
         """
     )
+    # Note: app.blocks and app.reports are shared with legacy SQL migration 003_social_prod.sql,
+    # so downgrade intentionally drops only the objects/constraint changes owned by 0005.

@@ -47,6 +47,7 @@ from app.domain.models import (
     QuestTrack,
     RefreshTokenRecord,
     TerrainPref,
+    Trip,
     UserBadge,
     UserProfile,
 )
@@ -594,12 +595,14 @@ class ProfileService:
         media: MediaService,
         object_store: Any | None = None,
         supabase_admin: Any | None = None,
+        trip_repo: Any | None = None,
     ) -> None:
         self._store = store
         self._settings = settings
         self._media = media
         self._object_store = object_store
         self._supabase_admin = supabase_admin
+        self._trip_repo = trip_repo
 
     def validate_handle(self, raw_handle: str) -> str:
         handle = raw_handle.strip().lower().lstrip("@")
@@ -876,9 +879,9 @@ class ProfileService:
                 for b in self._store.user_badges
                 if b.user_id == owner_id and not is_blocked
             ]
-            trips: list[dict[str, Any]] = []
-            if not is_blocked:
-                visible_trips = [
+            fallback_trips: list[Trip] = []
+            if not is_blocked and self._trip_repo is None:
+                fallback_trips = [
                     t
                     for t in self._store.trips.values()
                     if t.user_id == owner_id
@@ -893,28 +896,40 @@ class ProfileService:
                         )
                     )
                 ]
-                visible_trips.sort(key=lambda t: t.started_at, reverse=True)
-                trips = [
-                    PrivacySanitizer.sanitize_trip_feed_item(
-                        t,
-                        author_handle=profile.handle,
-                        author_name=profile.display_name,
-                        author_avatar_preset=profile.avatar_preset_id,
-                    )
-                    for t in visible_trips[:20]
-                ]
-            return {
-                "profile": PrivacySanitizer.sanitize_profile_public(profile),
-                "level_progress": compute_level_progress(profile.total_points),
-                "followers_count": followers_count,
-                "following_count": following_count,
-                "is_following": is_following,
-                "is_blocked": is_blocked,
-                "is_self": is_self,
-                "badges": badges,
-                "trips": trips,
-                "gallery": snaps,
-            }
+                fallback_trips.sort(key=lambda t: t.started_at, reverse=True)
+                fallback_trips = fallback_trips[:20]
+
+        if not is_blocked and self._trip_repo is not None:
+            visible_trips = self._trip_repo.list_user_trips(
+                owner_id=owner_id,
+                include_private=is_self,
+                include_followers=is_following,
+                limit=20,
+            )
+        else:
+            visible_trips = fallback_trips
+
+        trips = [
+            PrivacySanitizer.sanitize_trip_feed_item(
+                t,
+                author_handle=profile.handle,
+                author_name=profile.display_name,
+                author_avatar_preset=profile.avatar_preset_id,
+            )
+            for t in visible_trips
+        ]
+        return {
+            "profile": PrivacySanitizer.sanitize_profile_public(profile),
+            "level_progress": compute_level_progress(profile.total_points),
+            "followers_count": followers_count,
+            "following_count": following_count,
+            "is_following": is_following,
+            "is_blocked": is_blocked,
+            "is_self": is_self,
+            "badges": badges,
+            "trips": trips,
+            "gallery": snaps,
+        }
 
     def export_my_data(self, user_id: str) -> dict[str, Any]:
         with self._store.lock:
@@ -928,11 +943,22 @@ class ProfileService:
             }
 
     def delete_account(self, user_id: str, request_id: str) -> None:
-        # Delete the remote Supabase Auth user first when configured so failures never leave half-deleted state.
+        # Validate local account state first so stale/duplicate calls never trigger remote deletes.
+        with self._store.lock:
+            profile = self._store.profiles_by_id.get(user_id)
+            if profile is None or profile.deleted_at is not None:
+                raise NotFoundError("Account not found.")
+
+        # Delete the remote Supabase Auth user before mutating durable domain state so failures
+        # never leave half-deleted accounts.
         if self._supabase_admin is not None:
             self._supabase_admin.delete_auth_user(user_id, request_id=request_id)
 
         now = _utcnow()
+        # Clean up PostgreSQL/PostGIS domain rows outside the in-memory store lock.
+        if self._trip_repo is not None:
+            self._trip_repo.delete_user_account_data(user_id=user_id, deleted_at=now)
+
         keys_to_delete: list[str] = []
         with self._store.lock:
             profile = self._store.profiles_by_id.get(user_id)
@@ -1205,12 +1231,14 @@ class CheckInService:
         media: MediaService,
         object_store: Any | None = None,
         supabase_admin: Any | None = None,
+        trip_repo: Any | None = None,
     ) -> None:
         self._store = store
         self._settings = settings
         self._media = media
         self._object_store = object_store
         self._supabase_admin = supabase_admin
+        self._trip_repo = trip_repo
 
     def create_intent(self, user_id: str, quest_id: str, spot_id: str) -> CheckInNonce:
         now = _utcnow()

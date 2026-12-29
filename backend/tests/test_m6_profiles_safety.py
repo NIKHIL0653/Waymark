@@ -258,3 +258,88 @@ def test_delete_account_cleans_up_and_calls_mocked_supabase_admin() -> None:
     assert "del_a@example.com" not in app.state.store.accounts_by_email
     assert app.state.store.profiles_by_id[uid_a].deleted_at is not None
     assert app.state.store.profiles_by_id[uid_a].display_name == "Deleted Explorer"
+
+
+def test_profile_detail_and_delete_account_use_trip_repo() -> None:
+    client, app = _make_client()
+    tok_a, uid_a = _create_user(client, "repo_a@example.com", "repo_alice", "Repo Alice")
+    ha = {"Authorization": f"Bearer {tok_a}"}
+    now = datetime.now(UTC)
+
+    pg_only_trip = Trip(
+        id="33333333-3333-4333-8333-333333333333",
+        user_id=uid_a,
+        title="PostGIS Only Ridge",
+        description="Stored only in trip_repo",
+        visibility="public",
+        status="published",
+        feed_polyline="_p~iF~ps|U_ulLnnqC",
+        detail_polyline="_p~iF~ps|U_ulLnnqC",
+        distance_m=4200.0,
+        elevation_gain_m=150.0,
+        started_at=now - timedelta(hours=2),
+        ended_at=now,
+    )
+    mock_repo = MagicMock()
+    mock_repo.list_user_trips.return_value = [pg_only_trip]
+    app.state.profile_service._trip_repo = mock_repo
+
+    prof_res = client.get(f"/v1/users/{uid_a}/profile", headers=ha)
+    assert prof_res.status_code == 200, prof_res.text
+    trips = prof_res.json()["data"]["trips"]
+    assert [t["id"] for t in trips] == [pg_only_trip.id]
+    mock_repo.list_user_trips.assert_called_once_with(
+        owner_id=uid_a,
+        include_private=True,
+        include_followers=False,
+        limit=20,
+    )
+
+    del_res = client.delete("/v1/users/me", headers=ha)
+    assert del_res.status_code == 200, del_res.text
+    mock_repo.delete_user_account_data.assert_called_once()
+    assert mock_repo.delete_user_account_data.call_args.kwargs["user_id"] == uid_a
+
+
+def test_delete_account_validates_local_profile_before_supabase_admin() -> None:
+    import pytest
+
+    from app.core.errors import NotFoundError
+
+    client, app = _make_client()
+    tok_a, uid_a = _create_user(client, "val_a@example.com", "val_alice", "Val Alice")
+    ha = {"Authorization": f"Bearer {tok_a}"}
+
+    mock_admin = MagicMock()
+    mock_admin.delete_auth_user.return_value = True
+    app.state.profile_service._supabase_admin = mock_admin
+
+    with pytest.raises(NotFoundError):
+        app.state.profile_service.delete_account("nonexistent-user-id", request_id="req-missing")
+    mock_admin.delete_auth_user.assert_not_called()
+
+    first_del = client.delete("/v1/users/me", headers=ha)
+    assert first_del.status_code == 200
+    assert mock_admin.delete_auth_user.call_count == 1
+
+    with pytest.raises(NotFoundError):
+        app.state.profile_service.delete_account(uid_a, request_id="req-repeat")
+    assert mock_admin.delete_auth_user.call_count == 1
+
+
+def test_alembic_0005_downgrade_handles_trip_reports() -> None:
+    from pathlib import Path
+
+    migration_path = (
+        Path(__file__).resolve().parents[1]
+        / "alembic"
+        / "versions"
+        / "0005_m6_profiles_safety.py"
+    )
+    src = migration_path.read_text(encoding="utf-8")
+    downgrade_src = src.split("def downgrade() -> None:", maxsplit=1)[1]
+    delete_idx = downgrade_src.find("DELETE FROM app.reports WHERE target_kind = 'trip'")
+    constraint_idx = downgrade_src.find("ADD CONSTRAINT reports_target_kind_check")
+    assert delete_idx != -1, "downgrade() must remove target_kind='trip' rows before narrowing CHECK"
+    assert constraint_idx != -1, "downgrade() must restore reports_target_kind_check"
+    assert delete_idx < constraint_idx
