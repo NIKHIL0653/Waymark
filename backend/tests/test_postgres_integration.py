@@ -426,14 +426,16 @@ def test_m6_profiles_safety_postgres_and_downgrade() -> None:
         repo.add_trip_comment(
             trip_id=pub_trip.id,
             user_id=actor_id,
-            comment_id=str(uuid.uuid4()),
+            author_handle="m6_actor",
+            author_name="M6 Actor",
             body="Actor comment",
             created_at=now,
         )
         repo.add_trip_comment(
             trip_id=pub_trip.id,
             user_id=other_id,
-            comment_id=str(uuid.uuid4()),
+            author_handle="m6_other",
+            author_name="M6 Other",
             body="Other comment",
             created_at=now,
         )
