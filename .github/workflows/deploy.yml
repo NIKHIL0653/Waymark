@@ -26,6 +26,7 @@ jobs:
         with:
           enable-cache: true
       - run: uv run --extra dev ruff check .
+      - run: uv run --extra dev mypy app
       - run: uv run --extra dev pytest -v
 
   verify-mobile:

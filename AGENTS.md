@@ -41,7 +41,7 @@ Enforceable rules for all coding agents working in this repository.
 - Keep diffs minimal and scoped strictly to the task.
 - Before finishing, run and paste the output of:
   ```bash
-  cd backend && uv run ruff check . && uv run pytest -v
+  cd backend && uv run ruff check . && uv run --extra dev mypy app && uv run pytest -v
   cd mobile && npx tsc --noEmit
   ```
 - Update `CHANGELOG.md` under `[Unreleased]` for user-facing changes.

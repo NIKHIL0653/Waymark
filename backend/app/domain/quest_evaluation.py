@@ -13,7 +13,8 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Protocol
+from typing import Any, Protocol, SupportsFloat
+from typing import cast as typing_cast
 
 from app.domain.privacy import haversine_meters
 
@@ -128,7 +129,10 @@ class PostGISQuestEvaluationRepository:
 
             # Group matched waypoints by quest, preserving trajectory position for ordered checks
             by_quest: dict[str, tuple[QuestRow, list[QuestWaypointRow], dict[uuid.UUID, float]]] = {}
-            for wp, quest, track_pos in matched_rows:
+            for raw_wp, raw_quest, raw_track_pos in matched_rows:
+                wp = typing_cast(QuestWaypointRow, raw_wp)
+                quest = typing_cast(QuestRow, raw_quest)
+                track_pos = typing_cast(SupportsFloat | None, raw_track_pos)
                 if quest.id not in by_quest:
                     by_quest[quest.id] = (quest, [], {})
                 by_quest[quest.id][1].append(wp)
