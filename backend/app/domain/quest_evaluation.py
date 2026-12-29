@@ -69,9 +69,11 @@ class PostGISQuestEvaluationRepository:
         verification_method: str,
         now: datetime,
     ) -> EvaluationResult:
-        from sqlalchemy import func, select
+        from geoalchemy2 import Geometry
+        from sqlalchemy import case, cast, func, literal, select
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+        from app.domain.privacy import bucket_relative_time
         from app.infra.database import session_scope
         from app.infra.db_models import (
             BadgeRow,
@@ -91,9 +93,12 @@ class PostGISQuestEvaluationRepository:
         if len(points) == 1:
             lat, lng = points[0]
             track_wkt = f"SRID=4326;POINT({lng} {lat})"
+            position_expr: Any = literal(0.0)
         else:
             coords_sql = ", ".join(f"{lng} {lat}" for lat, lng in points)
             track_wkt = f"SRID=4326;LINESTRING({coords_sql})"
+            line_geom = func.ST_GeomFromText(f"LINESTRING({coords_sql})", 4326)
+            position_expr = func.ST_LineLocatePoint(line_geom, cast(QuestWaypointRow.location, Geometry))
 
         new_wp_ids: list[str] = []
         new_quest_ids: list[str] = []
@@ -104,7 +109,7 @@ class PostGISQuestEvaluationRepository:
             # 1. Match active waypoints within radius_meters using PostGIS ST_DWithin
             geom_expr = func.ST_GeogFromText(track_wkt)
             active_wp_stmt = (
-                select(QuestWaypointRow, QuestRow)
+                select(QuestWaypointRow, QuestRow, position_expr.label("track_pos"))
                 .join(QuestRow, QuestWaypointRow.quest_id == QuestRow.id)
                 .where(
                     QuestRow.is_active.is_(True),
@@ -118,14 +123,42 @@ class PostGISQuestEvaluationRepository:
             if not matched_rows:
                 return EvaluationResult(user_id=user_id, trip_id=trip_id)
 
-            # Group matched waypoints by quest
-            by_quest: dict[uuid.UUID, tuple[QuestRow, list[QuestWaypointRow]]] = {}
-            for wp, quest in matched_rows:
+            # Group matched waypoints by quest, preserving trajectory position for ordered checks
+            by_quest: dict[str, tuple[QuestRow, list[QuestWaypointRow], dict[uuid.UUID, float]]] = {}
+            for wp, quest, track_pos in matched_rows:
                 if quest.id not in by_quest:
-                    by_quest[quest.id] = (quest, [])
+                    by_quest[quest.id] = (quest, [], {})
                 by_quest[quest.id][1].append(wp)
+                pos_val = float(track_pos) if track_pos is not None else 0.0
+                prev_pos = by_quest[quest.id][2].get(wp.id)
+                if prev_pos is None or pos_val < prev_pos:
+                    by_quest[quest.id][2][wp.id] = pos_val
 
-            for quest_id, (quest, matched_wps) in by_quest.items():
+            for quest_id, (quest, matched_wps, wp_positions) in by_quest.items():
+                # Ensure a progress row exists and lock it FOR UPDATE to serialize concurrent
+                # completion transitions for this (user_id, quest_id).
+                session.execute(
+                    pg_insert(UserQuestProgressRow)
+                    .values(
+                        id=uuid.uuid4(),
+                        user_id=user_uuid,
+                        quest_id=quest_id,
+                        status="in_progress",
+                        completed_waypoints_count=0,
+                        started_at=now,
+                        completed_at=None,
+                    )
+                    .on_conflict_do_nothing(index_elements=["user_id", "quest_id"])
+                )
+                locked_prog = session.execute(
+                    select(UserQuestProgressRow)
+                    .where(
+                        UserQuestProgressRow.user_id == user_uuid,
+                        UserQuestProgressRow.quest_id == quest_id,
+                    )
+                    .with_for_update()
+                ).scalar_one()
+
                 # Fetch all waypoints for this quest + already completed by user
                 all_wps = (
                     session.execute(
@@ -147,19 +180,23 @@ class PostGISQuestEvaluationRepository:
                     .all()
                 )
 
-                # Enforce sequential order_index when is_ordered=True
+                # Enforce sequential order_index AND non-decreasing trajectory position when is_ordered=True
                 eligible_wps: list[QuestWaypointRow] = []
                 if quest.is_ordered:
-                    matched_ids = {w.id for w in matched_wps}
+                    last_hit_pos: float | None = None
                     for wp in all_wps:
                         if wp.id in existing_wp_ids:
                             continue
-                        if wp.id in matched_ids:
-                            eligible_wps.append(wp)
-                            existing_wp_ids.add(wp.id)
-                        else:
+                        pos = wp_positions.get(wp.id)
+                        if pos is None:
                             # Stop at first uncompleted waypoint not matched by this track
                             break
+                        if last_hit_pos is not None and pos < last_hit_pos:
+                            # Track reached this waypoint earlier than the prior required waypoint
+                            break
+                        eligible_wps.append(wp)
+                        existing_wp_ids.add(wp.id)
+                        last_hit_pos = pos
                 else:
                     eligible_wps = [w for w in matched_wps if w.id not in existing_wp_ids]
 
@@ -185,39 +222,38 @@ class PostGISQuestEvaluationRepository:
 
                 completed_count = len(existing_wp_ids)
                 is_completed = completed_count >= quest.min_waypoints_required
+                was_completed = locked_prog.status == "completed"
 
-                # 3. Upsert user_quest_progress
-                existing_prog = session.execute(
-                    select(UserQuestProgressRow).where(
-                        UserQuestProgressRow.user_id == user_uuid,
-                        UserQuestProgressRow.quest_id == quest_id,
-                    )
-                ).scalar_one_or_none()
+                # 3. Atomic monotonic upsert on user_quest_progress
+                prog_stmt = pg_insert(UserQuestProgressRow).values(
+                    id=uuid.uuid4(),
+                    user_id=user_uuid,
+                    quest_id=quest_id,
+                    status="completed" if is_completed else "in_progress",
+                    completed_waypoints_count=completed_count,
+                    started_at=now,
+                    completed_at=now if is_completed else None,
+                )
+                prog_upsert = prog_stmt.on_conflict_do_update(
+                    index_elements=["user_id", "quest_id"],
+                    set_={
+                        "completed_waypoints_count": func.greatest(
+                            UserQuestProgressRow.completed_waypoints_count,
+                            prog_stmt.excluded.completed_waypoints_count,
+                        ),
+                        "status": case(
+                            (UserQuestProgressRow.status == "completed", "completed"),
+                            else_=prog_stmt.excluded.status,
+                        ),
+                        "completed_at": func.coalesce(
+                            UserQuestProgressRow.completed_at,
+                            prog_stmt.excluded.completed_at,
+                        ),
+                    },
+                )
+                session.execute(prog_upsert)
 
-                was_completed = existing_prog is not None and existing_prog.status == "completed"
-                new_status = "completed" if (was_completed or is_completed) else "in_progress"
-                if existing_prog is None:
-                    prog_ins = (
-                        pg_insert(UserQuestProgressRow)
-                        .values(
-                            id=uuid.uuid4(),
-                            user_id=user_uuid,
-                            quest_id=quest_id,
-                            status=new_status,
-                            completed_waypoints_count=completed_count,
-                            started_at=now,
-                            completed_at=now if is_completed else None,
-                        )
-                        .on_conflict_do_nothing(index_elements=["user_id", "quest_id"])
-                    )
-                    session.execute(prog_ins)
-                else:
-                    existing_prog.completed_waypoints_count = completed_count
-                    if not was_completed and is_completed:
-                        existing_prog.status = "completed"
-                        existing_prog.completed_at = now
-
-                # 4. Award quest badge(s) idempotently on first completion
+                # 4. Award quest badge(s) & XP ONLY if THIS transaction won the completion transition
                 if is_completed and not was_completed:
                     new_quest_ids.append(str(quest_id))
                     xp_earned += quest.xp_reward
@@ -226,6 +262,7 @@ class PostGISQuestEvaluationRepository:
                         .scalars()
                         .all()
                     )
+                    spot_ref = all_wps[-1].name[:64] if all_wps else quest_id
                     for badge in quest_badges:
                         ins_badge = (
                             pg_insert(UserBadgeRow)
@@ -233,7 +270,10 @@ class PostGISQuestEvaluationRepository:
                                 id=uuid.uuid4(),
                                 user_id=user_uuid,
                                 badge_id=badge.id,
-                                awarded_at=now,
+                                quest_id=quest_id,
+                                spot_id=spot_ref,
+                                earned_at_bucket=bucket_relative_time(now),
+                                points_awarded=0,
                                 earned_via_trip_id=trip_uuid,
                             )
                             .on_conflict_do_nothing(index_elements=["user_id", "badge_id"])
@@ -296,15 +336,17 @@ class InMemoryQuestEvaluationRepository:
                     continue
 
                 ordered_spots = sorted(quest.spots, key=lambda s: getattr(s, "order_index", 0))
-                matched_ids: set[str] = set()
+                matched_indices: dict[str, list[int]] = {}
                 for spot in ordered_spots:
-                    if any(
-                        haversine_meters(lat, lng, spot.lat, spot.lng) <= spot.radius_meters
-                        for lat, lng in points
-                    ):
-                        matched_ids.add(spot.id)
+                    hits = [
+                        idx
+                        for idx, (lat, lng) in enumerate(points)
+                        if haversine_meters(lat, lng, spot.lat, spot.lng) <= spot.radius_meters
+                    ]
+                    if hits:
+                        matched_indices[spot.id] = hits
 
-                if not matched_ids:
+                if not matched_indices:
                     continue
 
                 completed_for_quest = {s.id for s in ordered_spots if s.id in existing_spot_ids}
@@ -313,17 +355,24 @@ class InMemoryQuestEvaluationRepository:
 
                 eligible_spots = []
                 if getattr(quest, "is_ordered", False):
+                    cursor = 0
                     for spot in ordered_spots:
                         if spot.id in completed_for_quest:
                             continue
-                        if spot.id in matched_ids:
-                            eligible_spots.append(spot)
-                            completed_for_quest.add(spot.id)
-                        else:
+                        next_hit = next(
+                            (idx for idx in matched_indices.get(spot.id, []) if idx >= cursor),
+                            None,
+                        )
+                        if next_hit is None:
                             break
+                        eligible_spots.append(spot)
+                        completed_for_quest.add(spot.id)
+                        cursor = next_hit
                 else:
                     eligible_spots = [
-                        s for s in ordered_spots if s.id in matched_ids and s.id not in completed_for_quest
+                        s
+                        for s in ordered_spots
+                        if s.id in matched_indices and s.id not in completed_for_quest
                     ]
 
                 for spot in eligible_spots:
@@ -447,6 +496,7 @@ class QuestEvaluationService:
             verification_method=verification_method,
             now=now or _utcnow(),
         )
-        for hook in self._hooks:
-            hook.on_quest_evaluated(result)
+        if result.newly_completed_quest_ids:
+            for hook in self._hooks:
+                hook.on_quest_evaluated(result)
         return result

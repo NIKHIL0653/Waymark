@@ -126,17 +126,37 @@ def test_ordered_quest_enforces_sequence() -> None:
     res_skip = service.evaluate_point(user_id="u1", lat=wp2.lat, lng=wp2.lng)
     assert res_skip.newly_completed_waypoint_ids == []
     assert res_skip.newly_awarded_badge_ids == []
+    assert len(hook_results) == 0
 
-    # Visiting wp0 -> wp1 -> wp2 as a LineString completes all 3 and awards badge + XP
+    # Walking the ordered quest backwards (wp2 -> wp1 -> wp0) must NOT complete the quest
+    res_reverse = service.evaluate_linestring(
+        user_id="u1",
+        coordinates=[(wp2.lat, wp2.lng), (wp1.lat, wp1.lng), (wp0.lat, wp0.lng)],
+    )
+    assert res_reverse.newly_completed_waypoint_ids == [wp0.id]
+    assert res_reverse.newly_completed_quest_ids == []
+    assert res_reverse.newly_awarded_badge_ids == []
+    assert len(hook_results) == 0
+
+    # Visiting wp0 -> wp1 -> wp2 as a forward LineString completes remaining waypoints and awards badge + XP
     res_full = service.evaluate_linestring(
         user_id="u1",
         coordinates=[(wp0.lat, wp0.lng), (wp1.lat, wp1.lng), (wp2.lat, wp2.lng)],
     )
-    assert len(res_full.newly_completed_waypoint_ids) == 3
+    assert len(res_full.newly_completed_waypoint_ids) == 2
     assert "triund-ridge-ascent" in res_full.newly_completed_quest_ids
     assert triund.badge_id in res_full.newly_awarded_badge_ids
     assert res_full.xp_earned == 150
-    assert len(hook_results) == 2
+    assert len(hook_results) == 1
+
+    # Duplicate/re-submitted completion must NOT fire the hook a second time or double-award XP
+    res_dup = service.evaluate_linestring(
+        user_id="u1",
+        coordinates=[(wp0.lat, wp0.lng), (wp1.lat, wp1.lng), (wp2.lat, wp2.lng)],
+    )
+    assert res_dup.newly_completed_quest_ids == []
+    assert res_dup.xp_earned == 0
+    assert len(hook_results) == 1
 
 
 def test_unordered_quest_and_idempotent_resubmit() -> None:
@@ -206,3 +226,94 @@ def test_users_me_badges_endpoint_and_server_managed_xp() -> None:
     stored = app.state.store.profiles_by_id[user_id]
     assert stored.xp == 0
     assert stored.level == 1
+
+
+def test_inactive_expired_filtering_and_checkin_rules() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    app = _make_app()
+    client = TestClient(app)
+    token, _ = _signup_and_onboard(client, "m1rules@example.com", "m1_rules_user")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. Inactive quest is hidden from /v1/quests, /v1/quests/nearby, and /v1/quests/{slug}
+    app.state.store.quests["kolkata-heritage-circuit"].is_active = False
+    assert all(q["slug"] != "kolkata-heritage-circuit" for q in client.get("/v1/quests").json()["data"])
+    assert all(
+        q["slug"] != "kolkata-heritage-circuit"
+        for q in client.get("/v1/quests/nearby").json()["data"]["items"]
+    )
+    assert client.get("/v1/quests/kolkata-heritage-circuit").status_code == 404
+
+    # Check-in intent on inactive quest is rejected with 403
+    first_wp = app.state.store.quests["kolkata-heritage-circuit"].spots[0]
+    inactive_intent = client.post(
+        "/v1/check-ins/intent",
+        headers=headers,
+        json={"quest_id": "kolkata-heritage-circuit", "spot_id": first_wp.id},
+    )
+    assert inactive_intent.status_code == 403
+
+    # 2. Expired quest is hidden and rejected
+    app.state.store.quests["lisbon-golden-hour-loop"].valid_until = datetime.now(UTC) - timedelta(hours=1)
+    assert client.get("/v1/quests/lisbon-golden-hour-loop").status_code == 404
+
+    # 3. Out-of-order check-in on ordered quest is rejected with 409
+    triund = app.state.store.quests["triund-ridge-ascent"]
+    wp0, wp1, wp2 = sorted(triund.spots, key=lambda s: s.order_index)
+    ooo_intent = client.post(
+        "/v1/check-ins/intent",
+        headers=headers,
+        json={"quest_id": triund.id, "spot_id": wp2.id},
+    )
+    assert ooo_intent.status_code == 409
+    assert ooo_intent.json()["error"]["code"] == "waypoint_out_of_order"
+
+    # 4. Completing wp0 -> wp1, then attempting wp2 (requires_photo=True) without photo -> 400
+    for wp in (wp0, wp1):
+        intent = client.post(
+            "/v1/check-ins/intent",
+            headers=headers,
+            json={"quest_id": triund.id, "spot_id": wp.id},
+        )
+        assert intent.status_code == 200
+        done = client.post(
+            "/v1/check-ins/complete",
+            headers=headers,
+            json={
+                "nonce": intent.json()["data"]["nonce"],
+                "quest_id": triund.id,
+                "spot_id": wp.id,
+                "lat": wp.lat,
+                "lng": wp.lng,
+                "accuracy_meters": 5.0,
+                "is_mock_location": False,
+                "simulate_at_spot": True,
+                "publish_to_pulse": False,
+            },
+        )
+        assert done.status_code == 200
+
+    wp2_intent = client.post(
+        "/v1/check-ins/intent",
+        headers=headers,
+        json={"quest_id": triund.id, "spot_id": wp2.id},
+    )
+    assert wp2_intent.status_code == 200
+    no_photo = client.post(
+        "/v1/check-ins/complete",
+        headers=headers,
+        json={
+            "nonce": wp2_intent.json()["data"]["nonce"],
+            "quest_id": triund.id,
+            "spot_id": wp2.id,
+            "lat": wp2.lat,
+            "lng": wp2.lng,
+            "accuracy_meters": 5.0,
+            "is_mock_location": False,
+            "simulate_at_spot": True,
+            "publish_to_pulse": False,
+        },
+    )
+    assert no_photo.status_code == 400
+    assert no_photo.json()["error"]["code"] == "photo_required"

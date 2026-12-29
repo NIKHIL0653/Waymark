@@ -52,7 +52,7 @@ class QuestRow(Base):
     __tablename__ = "quests"
     __table_args__ = (
         CheckConstraint(
-            "difficulty IN ('easy', 'moderate', 'hard', 'extreme')",
+            "difficulty IN ('Easy', 'Moderate', 'Challenging', 'easy', 'moderate', 'hard', 'extreme')",
             name="ck_quests_difficulty",
         ),
         CheckConstraint("min_waypoints_required >= 1", name="ck_quests_min_waypoints"),
@@ -60,7 +60,7 @@ class QuestRow(Base):
         {"schema": "app"},
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
     slug: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     title: Mapped[str] = mapped_column(String(120), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, server_default="", default="")
@@ -101,8 +101,8 @@ class QuestWaypointRow(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    quest_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("app.quests.id", ondelete="CASCADE"), nullable=False, index=True
+    quest_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("app.quests.id", ondelete="CASCADE"), nullable=False, index=True
     )
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     location: Mapped[Any] = mapped_column(
@@ -128,10 +128,10 @@ class BadgeRow(Base):
         {"schema": "app"},
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
     slug: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
-    quest_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("app.quests.id", ondelete="SET NULL"), nullable=True, index=True
+    quest_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("app.quests.id", ondelete="SET NULL"), nullable=True, index=True
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, server_default="", default="")
@@ -160,8 +160,8 @@ class UserQuestProgressRow(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("app.users_profile.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    quest_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("app.quests.id", ondelete="CASCADE"), nullable=False, index=True
+    quest_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("app.quests.id", ondelete="CASCADE"), nullable=False, index=True
     )
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="in_progress")
     completed_waypoints_count: Mapped[int] = mapped_column(
@@ -210,10 +210,16 @@ class UserBadgeRow(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("app.users_profile.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    badge_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("app.badges.id", ondelete="CASCADE"), nullable=False, index=True
+    badge_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("app.badges.id"), nullable=False, index=True
     )
-    awarded_at: Mapped[datetime] = mapped_column(
+    quest_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("app.quests.id"), nullable=False
+    )
+    spot_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    earned_at_bucket: Mapped[str] = mapped_column(String(32), nullable=False, default="just now")
+    points_awarded: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     earned_via_trip_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)

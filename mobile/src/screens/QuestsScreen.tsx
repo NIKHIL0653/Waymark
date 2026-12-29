@@ -247,7 +247,8 @@ export function QuestsScreen({
           {filtered.map((quest) => {
             const tier = mapRarityToTier(quest.badge.tier ?? quest.badge.rarity, quest.difficulty);
             const emblem = mapBadgeIconToEmblem(quest.badge.emblem_key ?? quest.badge.icon);
-            const completed = quest.total_spots > 0 && quest.cleared_spots >= quest.total_spots;
+            const required = quest.min_waypoints_required ?? quest.total_spots;
+            const completed = required > 0 && quest.cleared_spots >= required;
             const started = quest.cleared_spots > 0 && !completed;
             const progressRatio = quest.total_spots > 0 ? quest.cleared_spots / quest.total_spots : 0;
 

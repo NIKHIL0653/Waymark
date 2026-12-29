@@ -61,6 +61,17 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def _is_quest_active_now(quest: Any, now: datetime) -> bool:
+    """Return True iff quest is active and within its optional [valid_from, valid_until] window."""
+    if not getattr(quest, "is_active", True):
+        return False
+    valid_from = getattr(quest, "valid_from", None)
+    if valid_from is not None and valid_from > now:
+        return False
+    valid_until = getattr(quest, "valid_until", None)
+    return not (valid_until is not None and valid_until < now)
+
+
 PBKDF2_ITERATIONS = 600_000
 LEGACY_PBKDF2_ITERATIONS = 100_000
 
@@ -851,7 +862,10 @@ class QuestService:
                     origin_lat = profile.home_lat
                     origin_lng = profile.home_lng
             result: list[dict[str, Any]] = []
+            now = _utcnow()
             for quest in self._store.quests.values():
+                if not _is_quest_active_now(quest, now):
+                    continue
                 if track is not None and quest.track != track:
                     continue
                 distance_km: float | None = None
@@ -998,8 +1012,23 @@ class CheckInService:
             quest = self._store.quests.get(quest_id)
             if quest is None:
                 raise NotFoundError("Quest not found.")
-            if not any(s.id == spot_id for s in quest.spots):
+            if not _is_quest_active_now(quest, now):
+                raise ForbiddenError("This quest is not currently active.", code="quest_inactive")
+            spot = next((s for s in quest.spots if s.id == spot_id), None)
+            if spot is None:
                 raise NotFoundError("Spot not found.")
+            if getattr(quest, "is_ordered", False):
+                cleared_spot_ids = {
+                    c.spot_id for c in self._store.check_ins if c.user_id == user_id
+                }
+                if any(
+                    s.order_index < spot.order_index and s.id not in cleared_spot_ids
+                    for s in quest.spots
+                ):
+                    raise ConflictError(
+                        "Complete earlier waypoints before checking in here.",
+                        code="waypoint_out_of_order",
+                    )
 
             nonce = secrets.token_urlsafe(24)
             record = CheckInNonce(
@@ -1073,12 +1102,36 @@ class CheckInService:
             quest = self._store.quests.get(quest_id)
             if quest is None:
                 raise NotFoundError("Quest not found.")
+            if not _is_quest_active_now(quest, now):
+                raise ForbiddenError("This quest is not currently active.", code="quest_inactive")
             spot = next((s for s in quest.spots if s.id == spot_id), None)
             if spot is None:
                 raise NotFoundError("Spot not found.")
 
-            if any(c.user_id == user_id and c.spot_id == spot_id for c in self._store.check_ins):
+            cleared_spot_ids = {
+                c.spot_id for c in self._store.check_ins if c.user_id == user_id
+            }
+            if spot_id in cleared_spot_ids:
                 raise ConflictError("You have already checked in at this spot.", code="spot_already_cleared")
+
+            if getattr(quest, "is_ordered", False) and any(
+                s.order_index < spot.order_index and s.id not in cleared_spot_ids
+                for s in quest.spots
+            ):
+                raise ConflictError(
+                    "Complete earlier waypoints before checking in here.",
+                    code="waypoint_out_of_order",
+                )
+
+            candidate_snaps = [s for s in (snap_base64_list or []) if isinstance(s, str) and s.strip()]
+            if not candidate_snaps and isinstance(snap_base64, str) and snap_base64.strip():
+                candidate_snaps = [snap_base64]
+            if getattr(spot, "requires_photo", False) and not candidate_snaps:
+                raise ValidationDomainError(
+                    "A photo is required to complete this waypoint.",
+                    code="photo_required",
+                    status_code=400,
+                )
 
             if not simulate_at_spot:
                 max_accuracy = 40.0 if spot.radius_meters <= 30 else 80.0
