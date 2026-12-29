@@ -1,13 +1,26 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Award, CheckCircle2, Share2, X } from 'lucide-react-native';
+import { Award, CheckCircle2, Globe, Lock, Share2, Users, X } from 'lucide-react-native';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
-import { RoutePolyline } from '@/components/ui/RoutePolyline';
+import { RouteMapPreview } from '@/components/ui/RouteMapPreview';
+import { ErrorBanner } from '@/components/ui/StateViews';
 import { ShareStudioModal } from '@/components/share/ShareStudioModal';
+import { useToast } from '@/components/ui/ToastProvider';
+import { useApp } from '@/context/AppContext';
+import { apiRequest } from '@/services/api';
 import { triggerLightHaptic } from '@/services/shareStudio';
 import { theme } from '@/theme/tokens';
-import type { TripCompleteResponseDto } from '@/types/domain';
+import type { TripCompleteResponseDto, TripDetailDto, TripVisibility } from '@/types/domain';
+
+const VISIBILITY_CHOICES: ReadonlyArray<{
+  value: TripVisibility;
+  label: string;
+}> = [
+  { value: 'private', label: 'Only me' },
+  { value: 'followers', label: 'Followers' },
+  { value: 'public', label: 'Everyone' },
+];
 
 export interface PostTripSheetProps {
   visible: boolean;
@@ -26,7 +39,20 @@ export function PostTripSheet({
   stopsLabel = '0',
   onClose,
 }: PostTripSheetProps): React.ReactElement | null {
+  const { token } = useApp();
+  const { showToast } = useToast();
   const [shareOpen, setShareOpen] = useState(false);
+  const [visibility, setVisibility] = useState<TripVisibility>(
+    tripResult?.trip.visibility ?? 'private',
+  );
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!visible || !tripResult) return;
+    setVisibility(tripResult.trip.visibility ?? 'private');
+    setSaveError(null);
+  }, [tripResult, visible]);
 
   if (!tripResult) return null;
 
@@ -36,6 +62,34 @@ export function PostTripSheet({
   const elevationLabel = `${Math.round(trip.elevation_gain_m)} m`;
   const primaryBadge = tripResult.newly_awarded_badges[0]?.name ?? null;
   const polyline = trip.detail_polyline ?? trip.feed_polyline ?? null;
+
+  const handleSaveVisibility = async () => {
+    if (saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await apiRequest<TripDetailDto>(`/v1/trips/${encodeURIComponent(trip.id)}`, {
+        method: 'PATCH',
+        token,
+        body: { visibility },
+      });
+      showToast({
+        kind: 'success',
+        title: visibility === 'private' ? 'Saved privately' : 'Posted to Waymark Feed',
+        description:
+          visibility === 'private'
+            ? 'Only you can see this trip.'
+            : visibility === 'followers'
+              ? 'Visible to your followers.'
+              : 'Visible to everyone on Waymark.',
+      });
+      onClose();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Could not update trip visibility.');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -66,7 +120,7 @@ export function PostTripSheet({
 
           <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
             <View style={styles.routeWrap}>
-              <RoutePolyline
+              <RouteMapPreview
                 encodedPolyline={polyline}
                 points={!polyline ? fallbackPoints : undefined}
                 height={200}
@@ -117,20 +171,81 @@ export function PostTripSheet({
                 </AppText>
               </View>
             ) : null}
+
+            <View style={styles.visibilitySection}>
+              <AppText variant="caption" color="muted" style={styles.eyebrow}>
+                WHO CAN SEE THIS TRIP
+              </AppText>
+              <View style={styles.visibilitySegmented}>
+                {VISIBILITY_CHOICES.map((opt) => {
+                  const active = visibility === opt.value;
+                  const Icon =
+                    opt.value === 'private' ? Lock : opt.value === 'followers' ? Users : Globe;
+                  return (
+                    <Pressable
+                      key={opt.value}
+                      onPress={() => {
+                        void triggerLightHaptic();
+                        setVisibility(opt.value);
+                      }}
+                      style={[
+                        styles.visibilityOption,
+                        active && styles.visibilityOptionActive,
+                      ]}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: active }}
+                    >
+                      <Icon
+                        size={14}
+                        color={active ? theme.colors.accentDark : theme.colors.textSecondary}
+                        strokeWidth={2}
+                      />
+                      <AppText
+                        variant="caption"
+                        style={[
+                          styles.visibilityLabel,
+                          active && styles.visibilityLabelActive,
+                        ]}
+                      >
+                        {opt.label}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            {saveError ? (
+              <ErrorBanner message={saveError} onRetry={() => void handleSaveVisibility()} />
+            ) : null}
           </ScrollView>
 
           <View style={styles.actions}>
             <AppButton
-              label="Share card"
+              label={visibility === 'private' ? 'Save Privately' : 'Post to Feed'}
               variant="primary"
               fullWidth
-              icon={<Share2 size={16} color={theme.colors.textOnAccent} strokeWidth={2} />}
-              onPress={() => {
-                void triggerLightHaptic();
-                setShareOpen(true);
-              }}
+              loading={saving}
+              onPress={() => void handleSaveVisibility()}
             />
-            <AppButton label="Done" variant="secondary" fullWidth onPress={onClose} />
+            <View style={styles.secondaryActionsRow}>
+              <AppButton
+                label="Share card"
+                variant="secondary"
+                icon={<Share2 size={15} color={theme.colors.textPrimary} strokeWidth={2} />}
+                onPress={() => {
+                  void triggerLightHaptic();
+                  setShareOpen(true);
+                }}
+                style={styles.secondaryActionBtn}
+              />
+              <AppButton
+                label="Done"
+                variant="ghost"
+                onPress={onClose}
+                style={styles.secondaryActionBtn}
+              />
+            </View>
           </View>
         </View>
       </View>
@@ -249,5 +364,44 @@ const styles = StyleSheet.create({
   },
   actions: {
     gap: theme.spacing[2],
+  },
+  secondaryActionsRow: {
+    flexDirection: 'row',
+    gap: theme.spacing[2],
+  },
+  secondaryActionBtn: {
+    flex: 1,
+  },
+  visibilitySection: {
+    gap: theme.spacing[2],
+  },
+  visibilitySegmented: {
+    flexDirection: 'row',
+    backgroundColor: theme.colors.surfaceMuted,
+    borderRadius: theme.radius.md,
+    padding: 3,
+    gap: 4,
+  },
+  visibilityOption: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: theme.spacing[2],
+    borderRadius: theme.radius.sm,
+  },
+  visibilityOptionActive: {
+    backgroundColor: theme.colors.canvas,
+    ...theme.shadow.card,
+  },
+  visibilityLabel: {
+    fontFamily: theme.font.sansMedium,
+    color: theme.colors.textSecondary,
+    fontSize: 12,
+  },
+  visibilityLabelActive: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.accentDark,
   },
 });

@@ -26,7 +26,7 @@ import { apiRequest } from '@/services/api';
 import { Avatar } from '@/components/ui/Avatar';
 import { Badge, resolveBadgeEmblem, resolveBadgeTier } from '@/components/Badge';
 import { BadgeIcon } from '@/components/BadgeIcon';
-import { RoutePolyline } from '@/components/ui/RoutePolyline';
+import { RouteMapPreview } from '@/components/ui/RouteMapPreview';
 import { ReportBlockMenu } from '@/components/ui/ReportBlockMenu';
 import { AppText } from '@/components/ui/AppText';
 import { ErrorBanner } from '@/components/ui/StateViews';
@@ -275,12 +275,13 @@ export function PulseScreen({
                     accessibilityRole="button"
                     accessibilityLabel={`Open trip ${trip.title}`}
                   >
-                    <RoutePolyline
+                    <RouteMapPreview
                       encodedPolyline={trip.feed_polyline}
                       height={92}
                       strokeColor={theme.colors.accent}
                       strokeWidth={3}
                       showBorder={false}
+                      showAttribution={false}
                       accessibilityLabel={`Route preview for ${trip.title}`}
                     />
                     <View style={styles.tripCardBody}>
@@ -451,7 +452,7 @@ export function PulseScreen({
                       <Image source={{ uri: photoUrl }} style={styles.mediaImg} resizeMode="cover" />
                     ) : null}
                     {post.route_points && post.route_points.length >= 2 ? (
-                      <RoutePolyline
+                      <RouteMapPreview
                         points={post.route_points as Array<[number, number]>}
                         strokeColor={theme.colors.accent}
                         height={photoUrl ? 140 : 210}

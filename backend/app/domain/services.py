@@ -837,12 +837,24 @@ class ProfileService:
             raise NotFoundError("Explorer not found.")
         with self._store.lock:
             profile = self._store.profiles_by_id.get(raw)
-            if profile is None or profile.deleted_at is not None:
-                handle = raw.lower().lstrip("@")
-                owner_id = self._store.handle_to_user_id.get(handle)
-                if owner_id is None:
-                    raise NotFoundError("Explorer not found.")
-                profile = self.get_me(owner_id)
+            if profile is not None and profile.deleted_at is not None:
+                raise NotFoundError("Explorer not found.")
+            if profile is None:
+                if viewer_id is not None and raw == viewer_id:
+                    now = _utcnow()
+                    profile = UserProfile(
+                        id=viewer_id,
+                        display_name="Explorer",
+                        created_at=now,
+                        updated_at=now,
+                    )
+                    self._store.profiles_by_id[viewer_id] = profile
+                else:
+                    handle = raw.lower().lstrip("@")
+                    owner_id = self._store.handle_to_user_id.get(handle)
+                    if owner_id is None:
+                        raise NotFoundError("Explorer not found.")
+                    profile = self.get_me(owner_id)
             owner_id = profile.id
 
             is_self = viewer_id is not None and viewer_id == owner_id

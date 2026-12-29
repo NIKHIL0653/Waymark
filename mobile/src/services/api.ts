@@ -88,9 +88,9 @@ export async function apiRequestWithStatus<T>(
       return apiRequestWithStatus<T>(path, { ...options, _retried: true });
     }
 
-    let json: ApiEnvelope<T>;
+    let json: ApiEnvelope<T> & { detail?: string };
     try {
-      json = (await response.json()) as ApiEnvelope<T>;
+      json = (await response.json()) as ApiEnvelope<T> & { detail?: string };
     } catch {
       throw new ApiError(
         `Unexpected server response (HTTP ${response.status}).`,
@@ -100,9 +100,12 @@ export async function apiRequestWithStatus<T>(
       );
     }
     if (!response.ok || !json.ok || json.data === null) {
+      const serverMessage =
+        json.error?.message ||
+        (typeof json.detail === 'string' && json.detail.trim() ? json.detail.trim() : null);
       throw new ApiError(
-        json.error?.message ?? 'Request failed.',
-        json.error?.code ?? 'network_error',
+        serverMessage ?? `Request failed (HTTP ${response.status}).`,
+        json.error?.code ?? `http_${response.status}`,
         json.request_id || requestId,
         response.status,
       );

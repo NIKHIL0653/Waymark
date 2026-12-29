@@ -35,6 +35,7 @@ from app.api.v1.schemas import (
     TripDetailDto,
     TripPointBatchRequest,
     UpdateProfileRequest,
+    UpdateTripRequest,
     UserProfileDetailDto,
 )
 from app.core.errors import AuthenticationError, DomainError
@@ -924,6 +925,23 @@ def get_trip_detail(
     user_id: str | None = Depends(optional_user_id),
 ) -> ApiEnvelope:
     return _ok(request, _trip_service(request).get_trip_detail(trip_id=trip_id, viewer_id=user_id))
+
+
+@router.patch("/trips/{trip_id}", response_model=ApiEnvelope[TripDetailDto])
+def update_trip_visibility(
+    trip_id: str,
+    body: UpdateTripRequest,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(
+        request,
+        _trip_service(request).update_trip_visibility(
+            trip_id=trip_id,
+            user_id=user_id,
+            visibility=body.visibility,
+        ),
+    )
 
 
 # --- M4 Routes: Direct Presigned Media Pipeline ---

@@ -23,7 +23,7 @@ import {
 import { theme } from '@/theme/tokens';
 
 const TEMPLATE_OPTIONS: ReadonlyArray<{ key: ShareTemplate; label: string }> = [
-  { key: 'square', label: '1:1 Feed' },
+  { key: 'square', label: '1:1 Square' },
   { key: 'story', label: '9:16 Story' },
   { key: 'sticker', label: 'Sticker PNG' },
 ];
@@ -58,6 +58,7 @@ export function ShareStudioModal({
   const cardRef = useRef<View | null>(null);
 
   const [template, setTemplate] = useState<ShareTemplate>('square');
+  const [showMap, setShowMap] = useState(true);
   const [sharing, setSharing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -100,13 +101,20 @@ export function ShareStudioModal({
         badgeLabel,
         encodedPolyline,
         points,
+        showMap: template !== 'sticker' && showMap,
         viewRef: cardRef,
       });
-      if (result.method === 'download') {
+      if (result.mapFallback) {
+        showToast({
+          kind: 'info',
+          title: 'Exported without map tiles',
+          description: 'Map tiles could not be captured; saved the clean vector route card instead.',
+        });
+      } else if (result.method === 'download') {
         showToast({
           kind: 'success',
           title: 'PNG saved',
-          description: 'Share it to Instagram Stories or any app.',
+          description: 'Share it outside Waymark (Instagram Stories, Messages, etc.).',
         });
       }
     } catch (err) {
@@ -178,6 +186,31 @@ export function ShareStudioModal({
             })}
           </View>
 
+          {!isSticker ? (
+            <Pressable
+              onPress={() => {
+                void triggerLightHaptic();
+                setShowMap((prev) => !prev);
+              }}
+              style={styles.mapToggleRow}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: showMap }}
+              accessibilityLabel="Toggle map background"
+            >
+              <AppText variant="caption" color="secondary" style={styles.mapToggleLabel}>
+                Map background
+              </AppText>
+              <View style={[styles.mapTogglePill, showMap && styles.mapTogglePillOn]}>
+                <AppText
+                  variant="caption"
+                  style={[styles.mapToggleText, showMap && styles.mapToggleTextOn]}
+                >
+                  {showMap ? 'On' : 'Off'}
+                </AppText>
+              </View>
+            </Pressable>
+          ) : null}
+
           <ScrollView
             contentContainerStyle={[
               styles.previewStage,
@@ -196,6 +229,7 @@ export function ShareStudioModal({
               badgeLabel={badgeLabel}
               encodedPolyline={encodedPolyline}
               points={points}
+              showMap={showMap}
               animated={false}
             />
           </ScrollView>
@@ -204,11 +238,7 @@ export function ShareStudioModal({
 
           <View style={styles.footer}>
             <AppButton
-              label={
-                Platform.OS === 'web'
-                  ? 'Save / Share PNG'
-                  : 'Share PNG card'
-              }
+              label="Export Image (PNG)"
               variant="primary"
               loading={sharing}
               fullWidth
@@ -223,8 +253,8 @@ export function ShareStudioModal({
             />
             <AppText variant="caption" color="muted" style={styles.hintText}>
               {isSticker
-                ? 'Transparent PNG sticker ready to layer over photos.'
-                : 'Displays your full recorded route.'}
+                ? 'Exports a transparent PNG outside Waymark to layer over photos.'
+                : 'Exports a PNG image outside Waymark (does not post to your Waymark Feed).'}
             </AppText>
           </View>
         </Animated.View>
@@ -321,6 +351,35 @@ const styles = StyleSheet.create({
   },
   hintText: {
     textAlign: 'center',
+  },
+  mapToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: theme.spacing[1],
+  },
+  mapToggleLabel: {
+    fontFamily: theme.font.sansMedium,
+  },
+  mapTogglePill: {
+    paddingHorizontal: theme.spacing[3],
+    paddingVertical: theme.spacing[1],
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  mapTogglePillOn: {
+    backgroundColor: theme.colors.accentSoft,
+    borderColor: theme.colors.accent,
+  },
+  mapToggleText: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.textSecondary,
+    fontSize: 11,
+  },
+  mapToggleTextOn: {
+    color: theme.colors.accentDark,
   },
   pressedScale: {
     transform: [{ scale: 0.97 }],

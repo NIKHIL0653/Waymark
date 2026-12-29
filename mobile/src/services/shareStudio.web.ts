@@ -46,16 +46,19 @@ function resolveCoords(payload: ShareCardExportPayload): Array<[number, number]>
   return [];
 }
 
-function drawRouteOnCanvas(
-  ctx: CanvasRenderingContext2D,
+function projectToBox(
   coords: Array<[number, number]>,
   boxX: number,
   boxY: number,
   boxW: number,
   boxH: number,
-  strokeWidth: number,
-): void {
-  if (coords.length < 2) return;
+  maxZoom = 17,
+): {
+  project: (pt: [number, number]) => [number, number];
+  zoom: number;
+  centerLat: number;
+  centerLng: number;
+} {
   let minLat = Infinity;
   let maxLat = -Infinity;
   let minLng = Infinity;
@@ -66,18 +69,127 @@ function drawRouteOnCanvas(
     if (lng < minLng) minLng = lng;
     if (lng > maxLng) maxLng = lng;
   }
-  const latSpan = Math.max(maxLat - minLat, 0.0001);
-  const lngSpan = Math.max(maxLng - minLng, 0.0001);
-  const pad = Math.min(boxW, boxH) * 0.1;
-  const scale = Math.min((boxW - pad * 2) / lngSpan, (boxH - pad * 2) / latSpan);
-  const offsetX = boxX + (boxW - lngSpan * scale) / 2;
-  const offsetY = boxY + (boxH - latSpan * scale) / 2;
+  const centerLat = (minLat + maxLat) / 2;
+  const centerLng = (minLng + maxLng) / 2;
 
+  const toWorldX = (lng: number, zoom: number) => ((lng + 180) / 360) * 256 * Math.pow(2, zoom);
+  const toWorldY = (lat: number, zoom: number) => {
+    const rad = (lat * Math.PI) / 180;
+    return ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * 256 * Math.pow(2, zoom);
+  };
+
+  const pad = Math.min(boxW, boxH) * 0.14;
+  const availW = Math.max(boxW - pad * 2, 10);
+  const availH = Math.max(boxH - pad * 2, 10);
+  let zoom = maxZoom;
+  for (let z = maxZoom; z >= 2; z -= 1) {
+    const spanX = Math.abs(toWorldX(maxLng, z) - toWorldX(minLng, z));
+    const spanY = Math.abs(toWorldY(maxLat, z) - toWorldY(minLat, z));
+    if (spanX <= availW && spanY <= availH) {
+      zoom = z;
+      break;
+    }
+    zoom = z;
+  }
+
+  const cx = toWorldX(centerLng, zoom);
+  const cy = toWorldY(centerLat, zoom);
   const project = ([lat, lng]: [number, number]): [number, number] => [
-    offsetX + (lng - minLng) * scale,
-    boxY + boxH - (offsetY - boxY + (lat - minLat) * scale),
+    boxX + boxW / 2 + (toWorldX(lng, zoom) - cx),
+    boxY + boxH / 2 + (toWorldY(lat, zoom) - cy),
   ];
 
+  return { project, zoom, centerLat, centerLng };
+}
+
+function loadCorsImage(url: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    const timer = setTimeout(() => resolve(null), 4000);
+    img.onload = () => {
+      clearTimeout(timer);
+      resolve(img);
+    };
+    img.onerror = () => {
+      clearTimeout(timer);
+      resolve(null);
+    };
+    img.src = url;
+  });
+}
+
+async function drawMapTilesOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  centerLat: number,
+  centerLng: number,
+  zoom: number,
+  boxX: number,
+  boxY: number,
+  boxW: number,
+  boxH: number,
+): Promise<boolean> {
+  const scale = Math.pow(2, zoom);
+  const tileSize = 256;
+  const centerWorldX = ((centerLng + 180) / 360) * tileSize * scale;
+  const rad = (centerLat * Math.PI) / 180;
+  const centerWorldY =
+    ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * tileSize * scale;
+
+  const leftWorld = centerWorldX - boxW / 2;
+  const topWorld = centerWorldY - boxH / 2;
+  const minTx = Math.floor(leftWorld / tileSize);
+  const maxTx = Math.floor((leftWorld + boxW) / tileSize);
+  const minTy = Math.floor(topWorld / tileSize);
+  const maxTy = Math.floor((topWorld + boxH) / tileSize);
+
+  const tasks: Array<{ tx: number; ty: number; dx: number; dy: number }> = [];
+  for (let tx = minTx; tx <= maxTx; tx += 1) {
+    for (let ty = minTy; ty <= maxTy; ty += 1) {
+      if (ty < 0 || ty >= scale) continue;
+      tasks.push({
+        tx: ((tx % scale) + scale) % scale,
+        ty,
+        dx: boxX + tx * tileSize - leftWorld,
+        dy: boxY + ty * tileSize - topWorld,
+      });
+    }
+  }
+  if (tasks.length === 0 || tasks.length > 25) return false;
+
+  const imgs = await Promise.all(
+    tasks.map((t) => loadCorsImage(`https://tile.openstreetmap.org/${zoom}/${t.tx}/${t.ty}.png`)),
+  );
+  let loaded = 0;
+  ctx.save();
+  roundRect(ctx, boxX, boxY, boxW, boxH, 32);
+  ctx.clip();
+  imgs.forEach((img, i) => {
+    if (!img) return;
+    ctx.drawImage(img, tasks[i].dx, tasks[i].dy, tileSize, tileSize);
+    loaded += 1;
+  });
+  ctx.restore();
+
+  if (loaded > 0) {
+    ctx.save();
+    ctx.font = '500 18px Inter, -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillStyle = 'rgba(20,18,26,0.68)';
+    ctx.textAlign = 'right';
+    ctx.fillText('© OpenStreetMap', boxX + boxW - 18, boxY + boxH - 16);
+    ctx.restore();
+    return true;
+  }
+  return false;
+}
+
+function drawRouteOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  coords: Array<[number, number]>,
+  project: (pt: [number, number]) => [number, number],
+  strokeWidth: number,
+): void {
+  if (coords.length < 2) return;
   ctx.save();
   ctx.beginPath();
   coords.forEach((pt, idx) => {
@@ -111,7 +223,10 @@ function drawRouteOnCanvas(
   ctx.restore();
 }
 
-async function renderCardToPngBlob(payload: ShareCardExportPayload): Promise<Blob> {
+async function renderCardToPngBlob(
+  payload: ShareCardExportPayload,
+  includeMap: boolean,
+): Promise<{ blob: Blob; mapFallback: boolean }> {
   if (typeof document === 'undefined') {
     throw new Error('Canvas export is unavailable in this environment.');
   }
@@ -160,9 +275,10 @@ async function renderCardToPngBlob(payload: ShareCardExportPayload): Promise<Blo
   // Route stage
   const stageTop = pad + 88;
   const statsHeight = isStory ? 340 : 280;
+  const stageW = width - pad * 2;
   const stageH = height - stageTop - statsHeight - pad;
   if (!isSticker) {
-    roundRect(ctx, pad, stageTop, width - pad * 2, stageH, 32);
+    roundRect(ctx, pad, stageTop, stageW, stageH, 32);
     ctx.fillStyle = theme.colors.surfaceSubtle;
     ctx.fill();
     ctx.strokeStyle = theme.colors.border;
@@ -170,15 +286,34 @@ async function renderCardToPngBlob(payload: ShareCardExportPayload): Promise<Blo
     ctx.stroke();
   }
 
-  drawRouteOnCanvas(
-    ctx,
-    resolveCoords(payload),
-    pad,
-    stageTop,
-    width - pad * 2,
-    stageH,
-    isSticker ? 16 : 12,
-  );
+  const coords = resolveCoords(payload);
+  let mapFallback = false;
+  if (coords.length >= 2) {
+    const { project, zoom, centerLat, centerLng } = projectToBox(
+      coords,
+      pad,
+      stageTop,
+      stageW,
+      stageH,
+      17,
+    );
+    if (!isSticker && includeMap) {
+      const rendered = await drawMapTilesOnCanvas(
+        ctx,
+        centerLat,
+        centerLng,
+        zoom,
+        pad,
+        stageTop,
+        stageW,
+        stageH,
+      );
+      if (!rendered) {
+        mapFallback = true;
+      }
+    }
+    drawRouteOnCanvas(ctx, coords, project, isSticker ? 16 : 12);
+  }
 
   // Sticker footer backing (AllTrails-style high-contrast card so stats stay legible on any photo)
   const titleY = stageTop + stageH + 74;
@@ -235,22 +370,40 @@ async function renderCardToPngBlob(payload: ShareCardExportPayload): Promise<Blo
     ctx.fillText(stat.value, x, statValY);
   });
 
-  return new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (blob) resolve(blob);
-      else reject(new Error('Failed to encode PNG image.'));
-    }, 'image/png');
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    try {
+      canvas.toBlob((out) => {
+        if (out) resolve(out);
+        else reject(new Error('Failed to encode PNG image.'));
+      }, 'image/png');
+    } catch (err) {
+      reject(err instanceof Error ? err : new Error('Failed to encode PNG image.'));
+    }
   });
+  return { blob, mapFallback };
 }
 
 /**
  * Direct Canvas PNG export on Web PWA (avoids html2canvas SVG issues).
+ * Renders CORS-safe OpenStreetMap tiles when enabled; falls back cleanly to vector-only on taint/load error.
  * Uses Web Share API file sharing when supported, falling back to PNG download.
  */
 export async function exportAndShareCard(
   payload: ShareCardExportPayload,
 ): Promise<ShareCaptureResult> {
-  const blob = await renderCardToPngBlob(payload);
+  const wantsMap = Boolean(payload.showMap) && payload.template !== 'sticker';
+  let result: { blob: Blob; mapFallback: boolean };
+  try {
+    result = await renderCardToPngBlob(payload, wantsMap);
+  } catch {
+    if (!wantsMap) {
+      throw new Error('Could not export share card.');
+    }
+    // Canvas was tainted by cross-origin tiles; retry vector-only cleanly.
+    const fallback = await renderCardToPngBlob(payload, false);
+    result = { blob: fallback.blob, mapFallback: true };
+  }
+  const { blob, mapFallback } = result;
   const safeName = payload.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'waymark-trip';
   const fileName = `${safeName}-${payload.template}.png`;
 
@@ -262,10 +415,10 @@ export async function exportAndShareCard(
     if (navWithShare.share && navWithShare.canShare?.({ files: [file] })) {
       try {
         await navWithShare.share({ files: [file], title: payload.title });
-        return { method: 'web_share' };
+        return { method: 'web_share', mapFallback };
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') {
-          return { method: 'web_share' };
+          return { method: 'web_share', mapFallback };
         }
         // Fall through to PNG download.
       }
@@ -280,5 +433,5 @@ export async function exportAndShareCard(
   anchor.click();
   document.body.removeChild(anchor);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return { method: 'download', uri: url };
+  return { method: 'download', uri: url, mapFallback };
 }

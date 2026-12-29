@@ -978,7 +978,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** Update Trip Visibility */
+        patch: operations["update_trip_visibility_v1_trips__trip_id__patch"];
         trace?: never;
     };
     "/v1/media/presign": {
@@ -1623,6 +1624,14 @@ export interface components {
             terrain_pref?: ("expedition" | "city" | "both") | null;
             /** Pulse Visibility */
             pulse_visibility?: ("public_buffered" | "friends_only" | "private") | null;
+        };
+        /** UpdateTripRequest */
+        UpdateTripRequest: {
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "private" | "followers" | "public";
         };
         /** UserProfileDetailDto */
         UserProfileDetailDto: {
@@ -3772,6 +3781,43 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_TripDetailDto_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_trip_visibility_v1_trips__trip_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                trip_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTripRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

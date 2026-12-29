@@ -2,6 +2,7 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Award } from 'lucide-react-native';
 import { AppText } from '@/components/ui/AppText';
+import { RouteMapPreview } from '@/components/ui/RouteMapPreview';
 import { RoutePolyline } from '@/components/ui/RoutePolyline';
 import type { ShareTemplate } from '@/services/shareStudio.types';
 import { theme } from '@/theme/tokens';
@@ -20,6 +21,8 @@ export interface ShareCardTemplateProps {
   badgeLabel?: string | null;
   encodedPolyline?: string | null;
   points?: ReadonlyArray<readonly [number, number]> | null;
+  /** Show map basemap behind square/story cards (ignored on transparent stickers). */
+  showMap?: boolean;
   /** Disabled automatically during capture so screenshots never catch a mid-draw stroke. */
   animated?: boolean;
 }
@@ -36,6 +39,7 @@ export const ShareCardTemplate = React.forwardRef<View, ShareCardTemplateProps>(
       badgeLabel,
       encodedPolyline,
       points,
+      showMap = true,
       animated = false,
     },
     ref,
@@ -87,20 +91,34 @@ export const ShareCardTemplate = React.forwardRef<View, ShareCardTemplateProps>(
             { minHeight: routeHeight },
           ]}
         >
-          <RoutePolyline
-            encodedPolyline={encodedPolyline}
-            points={points}
-            height={routeHeight}
-            strokeColor={theme.colors.accent}
-            strokeWidth={isSticker ? 4.5 : 3.5}
-            backgroundColor={isSticker ? 'transparent' : theme.colors.surfaceSubtle}
-            showBorder={false}
-            animated={animated}
-            padding={isStory ? 28 : 24}
-            viewWidth={isStory ? 280 : 320}
-            viewHeight={isStory ? 340 : 180}
-            accessibilityLabel={`Share card route for ${title}`}
-          />
+          {!isSticker && showMap ? (
+            <RouteMapPreview
+              encodedPolyline={encodedPolyline}
+              points={points}
+              height={routeHeight}
+              strokeColor={theme.colors.accent}
+              strokeWidth={3.5}
+              showBorder={false}
+              showAttribution
+              animated={animated}
+              accessibilityLabel={`Share card route map for ${title}`}
+            />
+          ) : (
+            <RoutePolyline
+              encodedPolyline={encodedPolyline}
+              points={points}
+              height={routeHeight}
+              strokeColor={theme.colors.accent}
+              strokeWidth={isSticker ? 4.5 : 3.5}
+              backgroundColor={isSticker ? 'transparent' : theme.colors.surfaceSubtle}
+              showBorder={false}
+              animated={animated}
+              padding={isStory ? 28 : 24}
+              viewWidth={isStory ? 280 : 320}
+              viewHeight={isStory ? 340 : 180}
+              accessibilityLabel={`Share card route for ${title}`}
+            />
+          )}
         </View>
 
         <View style={[styles.footerBlock, isSticker && styles.stickerFooterCard]}>

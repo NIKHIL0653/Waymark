@@ -261,6 +261,10 @@ class CreateTripRequest(BaseModel):
     visibility: TripVisibility = "private"
 
 
+class UpdateTripRequest(BaseModel):
+    visibility: TripVisibility
+
+
 class TripPointInput(BaseModel):
     seq: int = Field(ge=0)
     recorded_at: datetime

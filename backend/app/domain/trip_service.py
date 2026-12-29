@@ -197,6 +197,14 @@ class TripRepository(Protocol):
 
     def get_trip(self, trip_id: str) -> Trip | None: ...
 
+    def update_trip_visibility(
+        self,
+        *,
+        trip_id: str,
+        user_id: str,
+        visibility: TripVisibility,
+    ) -> Trip: ...
+
     def insert_points_batch(
         self,
         *,
@@ -308,6 +316,23 @@ class InMemoryTripRepository:
     def get_trip(self, trip_id: str) -> Trip | None:
         with self._store.lock:
             return self._store.trips.get(trip_id)
+
+    def update_trip_visibility(
+        self,
+        *,
+        trip_id: str,
+        user_id: str,
+        visibility: TripVisibility,
+    ) -> Trip:
+        with self._store.lock:
+            trip = self._store.trips.get(trip_id)
+            if trip is None:
+                raise NotFoundError("Trip not found.")
+            if trip.user_id != user_id:
+                raise ForbiddenError("You do not have permission to update this trip.")
+            updated = trip.model_copy(update={"visibility": visibility})
+            self._store.trips[trip_id] = updated
+            return updated
 
     def insert_points_batch(
         self,
@@ -725,6 +750,34 @@ class PostGISTripRepository:
         with session_scope(self._session_factory) as session:
             row = session.execute(select(TripRow).where(TripRow.id == trip_uuid)).scalar_one_or_none()
             return _row_to_trip(row) if row is not None else None
+
+    def update_trip_visibility(
+        self,
+        *,
+        trip_id: str,
+        user_id: str,
+        visibility: TripVisibility,
+    ) -> Trip:
+        from sqlalchemy import select
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import TripRow
+
+        try:
+            trip_uuid = uuid.UUID(trip_id)
+        except ValueError as exc:
+            raise NotFoundError("Trip not found.") from exc
+        with session_scope(self._session_factory) as session:
+            row = session.execute(
+                select(TripRow).where(TripRow.id == trip_uuid).with_for_update()
+            ).scalar_one_or_none()
+            if row is None:
+                raise NotFoundError("Trip not found.")
+            if str(row.user_id) != user_id:
+                raise ForbiddenError("You do not have permission to update this trip.")
+            row.visibility = visibility
+            session.flush()
+            return _row_to_trip(row)
 
     def insert_points_batch(
         self,
@@ -1733,6 +1786,20 @@ class TripService:
         if not self._can_view(trip, viewer_id=viewer_id):
             raise ForbiddenError("You do not have permission to view this trip.")
         return self._serialize_detail(trip, viewer_id=viewer_id)
+
+    def update_trip_visibility(
+        self,
+        *,
+        trip_id: str,
+        user_id: str,
+        visibility: TripVisibility,
+    ) -> dict[str, Any]:
+        updated = self._repo.update_trip_visibility(
+            trip_id=trip_id,
+            user_id=user_id,
+            visibility=visibility,
+        )
+        return self._serialize_detail(updated, viewer_id=user_id)
 
     def _can_view(self, trip: Trip, *, viewer_id: str | None) -> bool:
         if viewer_id is not None and trip.user_id == viewer_id:

@@ -34,23 +34,43 @@ class MediaObjectStore(Protocol):
 class GCSMediaStore:
     """Private GCS bucket uploader using Application Default Credentials on Cloud Run."""
 
+    _SIGNING_SCOPES: tuple[str, ...] = ("https://www.googleapis.com/auth/cloud-platform",)
+
     def __init__(self, bucket_name: str, project_id: str | None = None) -> None:
         from google.cloud import storage  # lazy import so local tests stay dependency-light
 
         self._client = storage.Client(project=project_id or None)
         self._bucket = self._client.bucket(bucket_name)
+        self._signing_creds: object | None = None
         self._signed_url_cache: dict[str, tuple[str, float]] = {}
+
+    def _get_signing_credentials(self) -> object | None:
+        if self._signing_creds is None:
+            try:
+                import google.auth
+
+                creds, _ = google.auth.default(scopes=list(self._SIGNING_SCOPES))
+                self._signing_creds = creds
+            except Exception:  # noqa: BLE001 - fall back to existing client credentials if ADC lookup fails
+                self._signing_creds = self._client._credentials
+        return self._signing_creds
 
     def _iam_signing_kwargs(self) -> dict[str, object]:
         kwargs: dict[str, object] = {}
-        creds = self._client._credentials
-        # Cloud Run ADC tokens lack a private key; pass IAM signing params when available.
+        client_creds = self._client._credentials
+        # If the client already holds a local signing key (e.g., service-account JSON), sign directly.
+        if client_creds is not None and hasattr(client_creds, "sign_bytes"):
+            return kwargs
+        creds = self._get_signing_credentials()
+        # Cloud Run ADC tokens lack a private key; request cloud-platform scope and refresh before IAM signing.
         if creds is not None and not hasattr(creds, "sign_bytes"):
             import google.auth.transport.requests
 
-            if not getattr(creds, "valid", False):
-                creds.refresh(google.auth.transport.requests.Request())
-            email = getattr(creds, "service_account_email", None)
+            if not getattr(creds, "valid", False) or not getattr(creds, "token", None):
+                creds.refresh(google.auth.transport.requests.Request())  # type: ignore[attr-defined]
+            email = getattr(creds, "service_account_email", None) or getattr(
+                client_creds, "service_account_email", None
+            )
             token = getattr(creds, "token", None)
             if email and token:
                 kwargs["service_account_email"] = email

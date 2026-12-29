@@ -7,19 +7,26 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
-import { Share2, X } from 'lucide-react-native';
+import { Globe, Lock, Share2, Users, X } from 'lucide-react-native';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
 import { ReportBlockMenu } from '@/components/ui/ReportBlockMenu';
-import { RoutePolyline } from '@/components/ui/RoutePolyline';
+import { RouteMapPreview } from '@/components/ui/RouteMapPreview';
 import { ErrorBanner } from '@/components/ui/StateViews';
 import { ShareStudioModal } from '@/components/share/ShareStudioModal';
 import { ExplorerProfileModal } from '@/screens/ExplorerProfileModal';
+import { useToast } from '@/components/ui/ToastProvider';
 import { useApp } from '@/context/AppContext';
 import { apiRequest } from '@/services/api';
 import { triggerLightHaptic } from '@/services/shareStudio';
 import { theme } from '@/theme/tokens';
-import type { TripDetailDto, TripFeedItemDto } from '@/types/domain';
+import type { TripDetailDto, TripFeedItemDto, TripVisibility } from '@/types/domain';
+
+const VISIBILITY_OPTIONS: ReadonlyArray<{ value: TripVisibility; label: string }> = [
+  { value: 'private', label: 'Only me' },
+  { value: 'followers', label: 'Followers' },
+  { value: 'public', label: 'Everyone' },
+];
 
 function formatDurationSeconds(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
@@ -47,11 +54,54 @@ export function TripDetailModal({
   onClose,
 }: TripDetailModalProps): React.ReactElement {
   const { token, profile } = useApp();
+  const { showToast } = useToast();
   const [trip, setTrip] = useState<TripDetailDto | TripFeedItemDto | null>(initialTrip);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
+  const [updatingVis, setUpdatingVis] = useState(false);
   const [authorProfileHandle, setAuthorProfileHandle] = useState<string | null>(null);
+
+  const isOwner = Boolean(
+    trip &&
+      profile &&
+      (trip.author_handle === profile.handle ||
+        (!trip.author_handle && trip.author_name === profile.display_name)),
+  );
+
+  const handleChangeVisibility = async (nextVisibility: TripVisibility) => {
+    if (!trip || updatingVis || trip.visibility === nextVisibility) return;
+    setUpdatingVis(true);
+    try {
+      const updated = await apiRequest<TripDetailDto>(
+        `/v1/trips/${encodeURIComponent(trip.id)}`,
+        {
+          method: 'PATCH',
+          token,
+          body: { visibility: nextVisibility },
+        },
+      );
+      setTrip(updated);
+      showToast({
+        kind: 'success',
+        title: 'Visibility updated',
+        description:
+          nextVisibility === 'private'
+            ? 'Only you can see this trip.'
+            : nextVisibility === 'followers'
+              ? 'Shared with your followers.'
+              : 'Shared with everyone on Waymark.',
+      });
+    } catch (err) {
+      showToast({
+        kind: 'error',
+        title: 'Could not update visibility',
+        description: err instanceof Error ? err.message : 'Please try again.',
+      });
+    } finally {
+      setUpdatingVis(false);
+    }
+  };
 
   const loadDetail = useCallback(async () => {
     if (!tripId) return;
@@ -130,7 +180,7 @@ export function TripDetailModal({
           {trip ? (
             <>
               <View style={styles.routeCard}>
-                <RoutePolyline
+                <RouteMapPreview
                   encodedPolyline={polyline}
                   height={240}
                   strokeColor={theme.colors.accent}
@@ -185,6 +235,46 @@ export function TripDetailModal({
                   </AppText>
                 ) : null}
               </View>
+
+              {isOwner ? (
+                <View style={styles.visSection}>
+                  <AppText variant="caption" color="muted" style={styles.eyebrow}>
+                    VISIBILITY
+                  </AppText>
+                  <View style={styles.visSegmented}>
+                    {VISIBILITY_OPTIONS.map((opt) => {
+                      const active = trip.visibility === opt.value;
+                      const Icon =
+                        opt.value === 'private' ? Lock : opt.value === 'followers' ? Users : Globe;
+                      return (
+                        <Pressable
+                          key={opt.value}
+                          disabled={updatingVis}
+                          onPress={() => {
+                            void triggerLightHaptic();
+                            void handleChangeVisibility(opt.value);
+                          }}
+                          style={[styles.visBtn, active && styles.visBtnActive]}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected: active }}
+                        >
+                          <Icon
+                            size={14}
+                            color={active ? theme.colors.accentDark : theme.colors.textSecondary}
+                            strokeWidth={2}
+                          />
+                          <AppText
+                            variant="caption"
+                            style={[styles.visLabel, active && styles.visLabelActive]}
+                          >
+                            {opt.label}
+                          </AppText>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : null}
 
               <AppButton
                 label="Share card"
@@ -307,5 +397,37 @@ const styles = StyleSheet.create({
   },
   metaSection: {
     gap: theme.spacing[2],
+  },
+  visSection: {
+    gap: theme.spacing[2],
+  },
+  visSegmented: {
+    flexDirection: 'row',
+    backgroundColor: theme.colors.surfaceMuted,
+    borderRadius: theme.radius.md,
+    padding: 3,
+    gap: 4,
+  },
+  visBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: theme.spacing[2],
+    borderRadius: theme.radius.sm,
+  },
+  visBtnActive: {
+    backgroundColor: theme.colors.canvas,
+    ...theme.shadow.card,
+  },
+  visLabel: {
+    fontFamily: theme.font.sansMedium,
+    color: theme.colors.textSecondary,
+    fontSize: 12,
+  },
+  visLabelActive: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.accentDark,
   },
 });

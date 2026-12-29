@@ -738,6 +738,51 @@ def test_stale_evaluator_cannot_release_or_mark_newer_lease() -> None:
     assert trip_done.quest_eval_claimed_at is None
 
 
+def test_patch_trip_visibility_owner_only() -> None:
+    app = _make_app()
+    client = TestClient(app)
+    owner_token, _ = _signup_and_onboard(client, "vis_owner@example.com", "visowner")
+    other_token, _ = _signup_and_onboard(client, "vis_other@example.com", "visother")
+
+    created = client.post(
+        "/v1/trips",
+        headers=_auth(owner_token),
+        json={"title": "Morning Walk"},
+    )
+    assert created.status_code == 200
+    trip_id = created.json()["data"]["id"]
+    assert created.json()["data"]["visibility"] == "private"
+
+    # Non-owner cannot change visibility
+    forbidden = client.patch(
+        f"/v1/trips/{trip_id}",
+        headers=_auth(other_token),
+        json={"visibility": "public"},
+    )
+    assert forbidden.status_code == 403
+
+    # Owner can publish to everyone, followers, or back to private
+    for next_vis in ("public", "followers", "private"):
+        updated = client.patch(
+            f"/v1/trips/{trip_id}",
+            headers=_auth(owner_token),
+            json={"visibility": next_vis},
+        )
+        assert updated.status_code == 200
+        assert updated.json()["data"]["visibility"] == next_vis
+
+
+def test_owner_profile_detail_auto_provisions_when_missing() -> None:
+    app = _make_app()
+    profile_service = app.state.profile_service
+    missing_owner_id = "21c3e123-33f1-4a5d-b21f-c9ff04b6ffcc"
+    detail = profile_service.get_profile_detail(missing_owner_id, viewer_id=missing_owner_id)
+    assert detail["profile"]["id"] == missing_owner_id
+    assert detail["is_self"] is True
+    assert detail["followers_count"] == 0
+    assert detail["following_count"] == 0
+
+
 def test_feed_scope_mine_returns_only_own_published_trips_beyond_following_limit() -> None:
     app = _make_app()
     client = TestClient(app)

@@ -300,16 +300,22 @@ def test_gcs_media_store_iam_signing_on_cloud_run_adc(monkeypatch) -> None:  # t
     import types
 
     refreshed: list[bool] = []
+    requested_scopes: list[list[str] | None] = []
     sign_kwargs: list[dict[str, object]] = []
 
     class FakeCreds:
         valid = False
         service_account_email = "runner@proj.iam.gserviceaccount.com"
-        token = "ya29.fake-token"
+        token: str | None = None
 
         def refresh(self, req: object) -> None:
             refreshed.append(True)
+            self.token = "ya29.scoped-token"
             self.valid = True
+
+    def fake_default(scopes=None):  # type: ignore[no-untyped-def]
+        requested_scopes.append(list(scopes) if scopes is not None else None)
+        return FakeCreds(), "proj-1"
 
     class FakeBlob:
         def generate_signed_url(self, **kwargs: object) -> str:
@@ -331,7 +337,7 @@ def test_gcs_media_store_iam_signing_on_cloud_run_adc(monkeypatch) -> None:  # t
     fake_cloud = types.SimpleNamespace(storage=fake_storage)
     fake_requests = types.SimpleNamespace(Request=lambda: object())
     fake_transport = types.SimpleNamespace(requests=fake_requests)
-    fake_auth = types.SimpleNamespace(transport=fake_transport)
+    fake_auth = types.SimpleNamespace(default=fake_default, transport=fake_transport)
     fake_google = types.SimpleNamespace(cloud=fake_cloud, auth=fake_auth)
     monkeypatch.setitem(sys.modules, "google", fake_google)
     monkeypatch.setitem(sys.modules, "google.cloud", fake_cloud)
@@ -343,8 +349,15 @@ def test_gcs_media_store_iam_signing_on_cloud_run_adc(monkeypatch) -> None:  # t
     from app.infra.gcs import GCSMediaStore
 
     store = GCSMediaStore("waymark-bucket", "proj-1")
-    url = store.get_signed_read_url("snaps/u1/a.webp")
-    assert url == "https://gcs.example/signed-iam"
+    put_url = store.generate_presigned_put_url("raw/u1/a.jpg", "image/jpeg", max_bytes=1024)
+    get_url = store.get_signed_read_url("snaps/u1/a.webp")
+    assert put_url == "https://gcs.example/signed-iam"
+    assert get_url == "https://gcs.example/signed-iam"
+    assert requested_scopes == [["https://www.googleapis.com/auth/cloud-platform"]]
     assert refreshed == [True]
+    assert sign_kwargs[0]["method"] == "PUT"
     assert sign_kwargs[0]["service_account_email"] == "runner@proj.iam.gserviceaccount.com"
-    assert sign_kwargs[0]["access_token"] == "ya29.fake-token"
+    assert sign_kwargs[0]["access_token"] == "ya29.scoped-token"
+    assert sign_kwargs[1]["method"] == "GET"
+    assert sign_kwargs[1]["service_account_email"] == "runner@proj.iam.gserviceaccount.com"
+    assert sign_kwargs[1]["access_token"] == "ya29.scoped-token"

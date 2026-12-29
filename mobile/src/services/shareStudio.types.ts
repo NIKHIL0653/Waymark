@@ -13,10 +13,13 @@ export interface ShareCardExportPayload {
   badgeLabel?: string | null;
   encodedPolyline?: string | null;
   points?: ReadonlyArray<readonly [number, number]> | null;
+  /** When true (square/story only), draw a CORS-safe map basemap behind the route. */
+  showMap?: boolean;
   viewRef: RefObject<View | null>;
 }
 
 export interface ShareCaptureResult {
   method: 'native_share' | 'web_share' | 'download';
   uri?: string;
+  mapFallback?: boolean;
 }

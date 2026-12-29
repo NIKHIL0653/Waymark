@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { apiRequest } from '@/services/api';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ApiError, apiRequest } from '@/services/api';
 import { Image, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg';
@@ -21,7 +21,7 @@ import { Avatar } from '@/components/ui/Avatar';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
 import { ErrorBanner } from '@/components/ui/StateViews';
-import { RoutePolyline } from '@/components/ui/RoutePolyline';
+import { RouteMapPreview } from '@/components/ui/RouteMapPreview';
 import { ProgressBar } from '@/components/ui/Primitives';
 import { ShareCardModal } from '@/components/ui/ShareCardModal';
 import { RecapStoryModal } from '@/components/ui/StravaMotion';
@@ -130,6 +130,7 @@ export function BoardScreen(): React.ReactElement {
   const [completedTrips, setCompletedTrips] = useState<TripFeedItemDto[]>([]);
   const [tripsError, setTripsError] = useState<string | null>(null);
   const [selectedTrip, setSelectedTrip] = useState<TripFeedItemDto | null>(null);
+  const profile404IdRef = useRef<string | null>(null);
 
   const loadCompletedTrips = () => {
     if (!token || demoMode) return;
@@ -139,25 +140,37 @@ export function BoardScreen(): React.ReactElement {
         setCompletedTrips(feed.items ?? []);
       })
       .catch((err) => {
-        setTripsError(err instanceof Error ? err.message : 'Could not load completed trips.');
+        const statusPart = err instanceof ApiError ? ` (HTTP ${err.status})` : '';
+        const detail = err instanceof Error ? err.message : 'Please try again.';
+        setTripsError(`Could not load completed trips${statusPart}: ${detail}`);
       });
   };
 
-  const loadFollowing = () => {
+  const loadFollowing = (opts?: { force?: boolean }) => {
     if (!token || demoMode || !profile?.id) return;
+    if (!opts?.force && profile404IdRef.current === profile.id) return;
     setFollowingError(null);
     apiRequest<UserProfileDetailDto>(`/v1/users/${encodeURIComponent(profile.id)}/profile`, { token })
       .then((detail) => {
+        profile404IdRef.current = null;
         setFollowersCount(detail.followers_count ?? 0);
         setFollowingCount(detail.following_count ?? 0);
       })
       .catch((err) => {
-        setFollowingError(err instanceof Error ? err.message : 'Could not load follow counts.');
+        if (err instanceof ApiError && err.status === 404) {
+          profile404IdRef.current = profile.id;
+        }
+        const statusPart = err instanceof ApiError ? ` (HTTP ${err.status})` : '';
+        const detail = err instanceof Error ? err.message : 'Please try again.';
+        setFollowingError(`Could not load follow counts${statusPart}: ${detail}`);
       });
   };
 
   useEffect(() => {
     if (hydrating || !token || demoMode) return;
+    if (profile404IdRef.current && profile404IdRef.current !== profile?.id) {
+      profile404IdRef.current = null;
+    }
     loadFollowing();
     loadCompletedTrips();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -260,7 +273,7 @@ export function BoardScreen(): React.ReactElement {
           </View>
 
           {followingError ? (
-            <ErrorBanner message={followingError} onRetry={loadFollowing} />
+            <ErrorBanner message={followingError} onRetry={() => loadFollowing({ force: true })} />
           ) : (
             <View style={styles.followCountsRow}>
               <Text style={styles.followSummary}>
@@ -418,7 +431,7 @@ export function BoardScreen(): React.ReactElement {
                       </View>
                     </View>
                     {trip.feed_polyline ? (
-                      <RoutePolyline
+                      <RouteMapPreview
                         encodedPolyline={trip.feed_polyline}
                         strokeColor={theme.colors.accent}
                         height={180}
@@ -453,7 +466,7 @@ export function BoardScreen(): React.ReactElement {
                       </View>
                     </View>
                     {post.route_points && post.route_points.length >= 2 ? (
-                      <RoutePolyline
+                      <RouteMapPreview
                         points={post.route_points as Array<[number, number]>}
                         strokeColor={theme.colors.accent}
                         height={180}
