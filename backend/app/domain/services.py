@@ -1147,9 +1147,7 @@ class CheckInService:
                         f"You are {int(distance)} m from {spot.name}. Move within {spot.radius_meters} m to verify."
                     )
 
-        raw_snaps = list(snap_base64_list or [])
-        if not raw_snaps and snap_base64:
-            raw_snaps = [snap_base64]
+        raw_snaps = candidate_snaps
         cleaned_snap_urls: list[str] = []
         uploaded_keys: list[str] = []
         try:

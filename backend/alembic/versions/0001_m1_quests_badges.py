@@ -82,6 +82,33 @@ def upgrade() -> None:
     )
     op.execute("UPDATE app.quests SET slug = id WHERE slug IS NULL")
     op.execute("UPDATE app.quests SET description = subtitle WHERE description = '' AND subtitle <> ''")
+    op.execute(
+        """
+        UPDATE app.quests q
+        SET min_waypoints_required = GREATEST(1, s.spot_count)
+        FROM (
+            SELECT quest_id, COUNT(*)::int AS spot_count
+            FROM app.spots
+            GROUP BY quest_id
+        ) s
+        WHERE q.id = s.quest_id
+          AND q.min_waypoints_required = 1
+        """
+    )
+    op.execute(
+        """
+        UPDATE app.quests
+        SET xp_reward = CASE LOWER(difficulty)
+            WHEN 'easy' THEN 50
+            WHEN 'moderate' THEN 150
+            WHEN 'challenging' THEN 300
+            WHEN 'hard' THEN 300
+            WHEN 'extreme' THEN 600
+            ELSE 50
+        END
+        WHERE xp_reward = 50
+        """
+    )
     op.execute("ALTER TABLE app.quests ALTER COLUMN slug SET NOT NULL")
     op.execute(
         """
@@ -133,6 +160,19 @@ def upgrade() -> None:
     op.execute("UPDATE app.badges SET slug = id WHERE slug IS NULL")
     op.execute("UPDATE app.badges SET description = subtitle WHERE description = '' AND subtitle <> ''")
     op.execute("UPDATE app.badges SET emblem_key = icon WHERE emblem_key = 'footprint' AND icon <> ''")
+    op.execute(
+        """
+        UPDATE app.badges
+        SET tier = CASE rarity
+            WHEN 'common' THEN 'bronze'
+            WHEN 'rare' THEN 'silver'
+            WHEN 'summit' THEN 'gold'
+            WHEN 'seasonal' THEN 'obsidian'
+            ELSE 'bronze'
+        END
+        WHERE tier = 'bronze'
+        """
+    )
     op.execute("ALTER TABLE app.badges ALTER COLUMN slug SET NOT NULL")
     op.execute(
         """
@@ -155,10 +195,12 @@ def upgrade() -> None:
     op.execute("CREATE INDEX IF NOT EXISTS idx_badges_quest_id ON app.badges (quest_id)")
 
     # 4. Alter existing app.user_badges (keep UUID PK and VARCHAR(64) badge_id/quest_id/spot_id)
+    # M1 badges are awarded via quest_waypoints rather than legacy app.spots, so allow NULL spot_id.
     op.execute(
         """
         ALTER TABLE app.user_badges
-            ADD COLUMN IF NOT EXISTS earned_via_trip_id UUID
+            ADD COLUMN IF NOT EXISTS earned_via_trip_id UUID,
+            ALTER COLUMN spot_id DROP NOT NULL
         """
     )
     op.execute("CREATE INDEX IF NOT EXISTS idx_user_badges_user ON app.user_badges (user_id)")
@@ -319,6 +361,16 @@ def downgrade() -> None:
     # Revert additive changes on existing 001 tables (do NOT drop existing tables)
     op.execute("DROP INDEX IF EXISTS app.idx_user_badges_user")
     op.execute("ALTER TABLE app.user_badges DROP COLUMN IF EXISTS earned_via_trip_id")
+    op.execute(
+        """
+        DO $$
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM app.user_badges WHERE spot_id IS NULL) THEN
+                ALTER TABLE app.user_badges ALTER COLUMN spot_id SET NOT NULL;
+            END IF;
+        END $$;
+        """
+    )
 
     op.execute("DROP INDEX IF EXISTS app.idx_badges_quest_id")
     op.execute("ALTER TABLE app.badges DROP CONSTRAINT IF EXISTS ck_badges_tier")
@@ -340,6 +392,19 @@ def downgrade() -> None:
     op.execute("ALTER TABLE app.quests DROP CONSTRAINT IF EXISTS ck_quests_min_waypoints")
     op.execute("ALTER TABLE app.quests DROP CONSTRAINT IF EXISTS ck_quests_difficulty")
     op.execute("ALTER TABLE app.quests DROP CONSTRAINT IF EXISTS uq_quests_slug")
+    op.execute(
+        """
+        UPDATE app.quests
+        SET difficulty = CASE difficulty
+            WHEN 'easy' THEN 'Easy'
+            WHEN 'moderate' THEN 'Moderate'
+            WHEN 'hard' THEN 'Challenging'
+            WHEN 'extreme' THEN 'Challenging'
+            ELSE difficulty
+        END
+        WHERE difficulty IN ('easy', 'moderate', 'hard', 'extreme')
+        """
+    )
     op.execute(
         """
         DO $$

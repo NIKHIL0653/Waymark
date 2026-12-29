@@ -262,7 +262,6 @@ class PostGISQuestEvaluationRepository:
                         .scalars()
                         .all()
                     )
-                    spot_ref = all_wps[-1].name[:64] if all_wps else quest_id
                     for badge in quest_badges:
                         ins_badge = (
                             pg_insert(UserBadgeRow)
@@ -271,7 +270,7 @@ class PostGISQuestEvaluationRepository:
                                 user_id=user_uuid,
                                 badge_id=badge.id,
                                 quest_id=quest_id,
-                                spot_id=spot_ref,
+                                spot_id=None,
                                 earned_at_bucket=bucket_relative_time(now),
                                 points_awarded=0,
                                 earned_via_trip_id=trip_uuid,

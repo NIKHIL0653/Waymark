@@ -63,9 +63,14 @@ class QuestRow(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     slug: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     title: Mapped[str] = mapped_column(String(120), nullable=False)
+    subtitle: Mapped[str] = mapped_column(Text, nullable=False, server_default="", default="")
     description: Mapped[str] = mapped_column(Text, nullable=False, server_default="", default="")
     region: Mapped[str] = mapped_column(String(80), nullable=False)
+    track: Mapped[str] = mapped_column(String(24), nullable=False, default="city_micro")
     difficulty: Mapped[str] = mapped_column(String(20), nullable=False)
+    estimated_time: Mapped[str] = mapped_column(String(40), nullable=False, default="30-60 mins")
+    accent_color: Mapped[str] = mapped_column(String(16), nullable=False, default="#5848CC")
+    badge_id: Mapped[str] = mapped_column(String(64), ForeignKey("app.badges.id"), nullable=False)
     min_waypoints_required: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1", default=1)
     is_ordered: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true", default=True)
@@ -134,6 +139,11 @@ class BadgeRow(Base):
         String(64), ForeignKey("app.quests.id", ondelete="SET NULL"), nullable=True, index=True
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
+    subtitle: Mapped[str] = mapped_column(Text, nullable=False, server_default="", default="")
+    icon: Mapped[str] = mapped_column(String(40), nullable=False, default="compass")
+    rarity: Mapped[str] = mapped_column(String(20), nullable=False, default="common")
+    accent_color: Mapped[str] = mapped_column(String(16), nullable=False, default="#5848CC")
+    track: Mapped[str] = mapped_column(String(24), nullable=False, default="city_micro")
     description: Mapped[str] = mapped_column(Text, nullable=False, server_default="", default="")
     tier: Mapped[str] = mapped_column(String(20), nullable=False)
     emblem_key: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -216,7 +226,9 @@ class UserBadgeRow(Base):
     quest_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("app.quests.id"), nullable=False
     )
-    spot_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Legacy FK REFERENCES app.spots(id) is defined in 001_init_schema.sql;
+    # nullable because M1 quest badges are awarded via quest_waypoints.
+    spot_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     earned_at_bucket: Mapped[str] = mapped_column(String(32), nullable=False, default="just now")
     points_awarded: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(

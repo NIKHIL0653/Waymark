@@ -41,16 +41,22 @@ def test_postgres_snapshot_roundtrip_and_rls() -> None:
 
 
 def test_alembic_m1_migration_roundtrip() -> None:
-    """Apply 001..004 SQL migrations, then alembic upgrade -> downgrade -> upgrade."""
+    """Apply 001..004 SQL migrations, verify backfills, seeder idempotency, PostGIS eval, and roundtrip."""
+    import uuid
+    from datetime import UTC, datetime
     from pathlib import Path
 
     import psycopg
     from alembic.config import Config
 
     from alembic import command
+    from app.cli.seed_quests import load_quest_packs, upsert_packs_in_postgres
+    from app.domain.quest_evaluation import PostGISQuestEvaluationRepository
+    from app.infra.database import create_db_engine, create_session_factory
 
     backend_dir = Path(__file__).resolve().parents[1]
     migrations_dir = backend_dir / "migrations"
+    packs_dir = backend_dir.parent / "data" / "quests"
     sql_files = [
         "001_init_schema.sql",
         "002_seed_catalog.sql",
@@ -75,5 +81,83 @@ def test_alembic_m1_migration_roundtrip() -> None:
         cur.execute("SELECT has_table_privilege('app_user', 'app.quest_waypoints', 'SELECT')")
         assert cur.fetchone() == (True,)
 
+        # P1 backfill checks for legacy 002_seed_catalog.sql rows
+        cur.execute(
+            "SELECT min_waypoints_required, xp_reward FROM app.quests WHERE id = 'q_himachal_ridge'"
+        )
+        assert cur.fetchone() == (3, 150)
+        cur.execute(
+            "SELECT id, tier FROM app.badges "
+            "WHERE id IN ('bdg_golden_cafe', 'bdg_pine_pass', 'bdg_triund', 'bdg_solstice')"
+        )
+        tier_map = dict(cur.fetchall())
+        assert tier_map == {
+            "bdg_golden_cafe": "bronze",
+            "bdg_pine_pass": "silver",
+            "bdg_triund": "gold",
+            "bdg_solstice": "obsidian",
+        }
+
+    # P0 seeder idempotency check (must run cleanly twice with VARCHAR(64) IDs and 001 NOT NULL cols)
+    packs = load_quest_packs(packs_dir)
+    upsert_packs_in_postgres(packs, DATABASE_URL)
+    with psycopg.connect(DATABASE_URL) as conn, conn.cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM app.quests")
+        first_q_count = cur.fetchone()[0]
+        cur.execute("SELECT COUNT(*) FROM app.quest_waypoints")
+        first_wp_count = cur.fetchone()[0]
+        cur.execute("SELECT COUNT(*) FROM app.badges")
+        first_b_count = cur.fetchone()[0]
+
+    upsert_packs_in_postgres(packs, DATABASE_URL)
+    with psycopg.connect(DATABASE_URL) as conn, conn.cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM app.quests")
+        assert cur.fetchone()[0] == first_q_count
+        cur.execute("SELECT COUNT(*) FROM app.quest_waypoints")
+        assert cur.fetchone()[0] == first_wp_count
+        cur.execute("SELECT COUNT(*) FROM app.badges")
+        assert cur.fetchone()[0] == first_b_count
+
+    # P0 PostGIS evaluator check: ordered reverse track vs valid forward completion
+    test_user_id = str(uuid.uuid4())
+    with psycopg.connect(DATABASE_URL, autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO app.users_profile (id, display_name) VALUES (%s, %s)",
+            (test_user_id, "PostGIS Evaluator Test"),
+        )
+
+    triund = next(q for p in packs for q in p.quests if q.slug == "triund-ridge-ascent")
+    wp0, wp1, wp2 = sorted(triund.waypoints, key=lambda w: w.order_index)
+    engine = create_db_engine(DATABASE_URL)
+    try:
+        repo = PostGISQuestEvaluationRepository(create_session_factory(engine))
+        now = datetime.now(UTC)
+
+        # Reverse track must NOT complete the ordered quest or award its badge
+        rev_res = repo.evaluate_in_transaction(
+            user_id=test_user_id,
+            points=[(wp2.lat, wp2.lng), (wp1.lat, wp1.lng), (wp0.lat, wp0.lng)],
+            trip_id=None,
+            verification_method="gps_track",
+            now=now,
+        )
+        assert rev_res.newly_completed_quest_ids == []
+        assert rev_res.newly_awarded_badge_ids == []
+
+        # Forward track must complete the quest and insert app.user_badges with spot_id=NULL
+        fwd_res = repo.evaluate_in_transaction(
+            user_id=test_user_id,
+            points=[(wp0.lat, wp0.lng), (wp1.lat, wp1.lng), (wp2.lat, wp2.lng)],
+            trip_id=None,
+            verification_method="gps_track",
+            now=now,
+        )
+        assert triund.slug in fwd_res.newly_completed_quest_ids
+        assert triund.badge.slug in fwd_res.newly_awarded_badge_ids
+        assert fwd_res.xp_earned == 150
+    finally:
+        engine.dispose()
+
+    # P1 downgrade must normalize lowercase M1 difficulties and handle NULL spot_id rows cleanly
     command.downgrade(alembic_cfg, "base")
     command.upgrade(alembic_cfg, "head")

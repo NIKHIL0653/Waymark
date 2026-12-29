@@ -23,6 +23,15 @@ DIFFICULTY_DEFAULT_XP: dict[str, int] = {
     "extreme": 600,
 }
 
+TIER_TO_RARITY: dict[str, str] = {
+    "bronze": "common",
+    "silver": "rare",
+    "gold": "summit",
+    "obsidian": "seasonal",
+}
+
+ALLOWED_TRACKS = frozenset({"expedition", "city_micro", "seasonal", "anywhere"})
+
 # Deterministic UUIDv5 namespace so repeated seeding yields identical IDs.
 WAYMARK_SEED_NS = uuid.UUID("8b2d5b7a-63b4-4a51-9e08-7f4e9f5c2d10")
 
@@ -99,8 +108,62 @@ def load_quest_packs(path: Path) -> list[QuestPack]:
     return packs
 
 
+def _badge_row_values(
+    b: BadgeSeedSpec,
+    *,
+    quest_id: str | None,
+    default_track: str = "city_micro",
+) -> dict[str, Any]:
+    meta = b.design_metadata_json or {}
+    raw_track = str(meta.get("track") or default_track)
+    track = raw_track if raw_track in ALLOWED_TRACKS else "city_micro"
+    return {
+        "id": b.slug[:64],
+        "slug": b.slug,
+        "quest_id": quest_id,
+        "name": b.name[:80],
+        "subtitle": b.description,
+        "icon": b.emblem_key[:40],
+        "rarity": TIER_TO_RARITY.get(b.tier, "common"),
+        "accent_color": str(meta.get("accent_color") or "#5848CC")[:16],
+        "track": track,
+        "description": b.description,
+        "tier": b.tier,
+        "emblem_key": b.emblem_key,
+        "asset_key": b.asset_key,
+        "design_metadata_json": meta,
+    }
+
+
+def _quest_row_values(q: QuestSeedSpec, *, badge_id: str) -> dict[str, Any]:
+    track = q.track if q.track in ALLOWED_TRACKS else "city_micro"
+    rules = q.rules_json or {}
+    return {
+        "id": q.slug[:64],
+        "slug": q.slug,
+        "title": q.title[:100],
+        "subtitle": q.description,
+        "description": q.description,
+        "region": q.region[:80],
+        "track": track,
+        "difficulty": q.difficulty,
+        "estimated_time": str(rules.get("estimated_time") or "30-60 mins")[:40],
+        "accent_color": str(rules.get("accent_color") or "#5848CC")[:16],
+        "badge_id": badge_id,
+        "min_waypoints_required": q.min_waypoints_required,
+        "is_ordered": q.is_ordered,
+        "is_active": q.is_active,
+        "valid_from": q.valid_from,
+        "valid_until": q.valid_until,
+        "xp_reward": q.resolved_xp_reward(),
+        "allow_coop": q.allow_coop,
+        "rules_json": rules,
+    }
+
+
 def upsert_packs_in_postgres(packs: list[QuestPack], database_url: str) -> dict[str, int]:
     """Idempotently upsert quests, waypoints, and badges into PostgreSQL/PostGIS by slug."""
+    from sqlalchemy import update
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
     from app.infra.database import create_db_engine, create_session_factory, session_scope
@@ -114,30 +177,14 @@ def upsert_packs_in_postgres(packs: list[QuestPack], database_url: str) -> dict[
             for pack in packs:
                 # 1. Standalone badges
                 for b in pack.badges:
-                    badge_id = deterministic_id("badge", b.slug)
+                    values = _badge_row_values(b, quest_id=None)
+                    update_fields = {k: v for k, v in values.items() if k not in {"id", "slug", "quest_id"}}
                     stmt = (
                         pg_insert(BadgeRow)
-                        .values(
-                            id=badge_id,
-                            slug=b.slug,
-                            quest_id=None,
-                            name=b.name,
-                            description=b.description,
-                            tier=b.tier,
-                            emblem_key=b.emblem_key,
-                            asset_key=b.asset_key,
-                            design_metadata_json=b.design_metadata_json,
-                        )
+                        .values(**values)
                         .on_conflict_do_update(
                             index_elements=["slug"],
-                            set_={
-                                "name": b.name,
-                                "description": b.description,
-                                "tier": b.tier,
-                                "emblem_key": b.emblem_key,
-                                "asset_key": b.asset_key,
-                                "design_metadata_json": b.design_metadata_json,
-                            },
+                            set_=update_fields,
                         )
                     )
                     session.execute(stmt)
@@ -145,77 +192,42 @@ def upsert_packs_in_postgres(packs: list[QuestPack], database_url: str) -> dict[
 
                 # 2. Quests + waypoints + quest badge
                 for q in pack.quests:
-                    quest_id = deterministic_id("quest", q.slug)
-                    q_stmt = (
-                        pg_insert(QuestRow)
-                        .values(
-                            id=quest_id,
-                            slug=q.slug,
-                            title=q.title,
-                            description=q.description,
-                            region=q.region,
-                            difficulty=q.difficulty,
-                            min_waypoints_required=q.min_waypoints_required,
-                            is_ordered=q.is_ordered,
-                            is_active=q.is_active,
-                            valid_from=q.valid_from,
-                            valid_until=q.valid_until,
-                            xp_reward=q.resolved_xp_reward(),
-                            allow_coop=q.allow_coop,
-                            rules_json=q.rules_json,
-                        )
+                    # Insert quest badge first so app.quests.badge_id FK (NOT NULL) is satisfied.
+                    qb = q.badge
+                    qb_values = _badge_row_values(qb, quest_id=None, default_track=q.track)
+                    qb_updates = {k: v for k, v in qb_values.items() if k not in {"id", "slug", "quest_id"}}
+                    qb_stmt = (
+                        pg_insert(BadgeRow)
+                        .values(**qb_values)
                         .on_conflict_do_update(
                             index_elements=["slug"],
-                            set_={
-                                "title": q.title,
-                                "description": q.description,
-                                "region": q.region,
-                                "difficulty": q.difficulty,
-                                "min_waypoints_required": q.min_waypoints_required,
-                                "is_ordered": q.is_ordered,
-                                "is_active": q.is_active,
-                                "valid_from": q.valid_from,
-                                "valid_until": q.valid_until,
-                                "xp_reward": q.resolved_xp_reward(),
-                                "allow_coop": q.allow_coop,
-                                "rules_json": q.rules_json,
-                            },
+                            set_=qb_updates,
+                        )
+                        .returning(BadgeRow.id)
+                    )
+                    actual_badge_id = session.execute(qb_stmt).scalar_one()
+                    counts["badges"] += 1
+
+                    q_values = _quest_row_values(q, badge_id=actual_badge_id)
+                    q_updates = {k: v for k, v in q_values.items() if k not in {"id", "slug"}}
+                    q_stmt = (
+                        pg_insert(QuestRow)
+                        .values(**q_values)
+                        .on_conflict_do_update(
+                            index_elements=["slug"],
+                            set_=q_updates,
                         )
                         .returning(QuestRow.id)
                     )
                     actual_quest_id = session.execute(q_stmt).scalar_one()
                     counts["quests"] += 1
 
-                    # Upsert quest badge linked to actual quest ID
-                    qb = q.badge
-                    qb_stmt = (
-                        pg_insert(BadgeRow)
-                        .values(
-                            id=deterministic_id("badge", qb.slug),
-                            slug=qb.slug,
-                            quest_id=actual_quest_id,
-                            name=qb.name,
-                            description=qb.description,
-                            tier=qb.tier,
-                            emblem_key=qb.emblem_key,
-                            asset_key=qb.asset_key,
-                            design_metadata_json=qb.design_metadata_json,
-                        )
-                        .on_conflict_do_update(
-                            index_elements=["slug"],
-                            set_={
-                                "quest_id": actual_quest_id,
-                                "name": qb.name,
-                                "description": qb.description,
-                                "tier": qb.tier,
-                                "emblem_key": qb.emblem_key,
-                                "asset_key": qb.asset_key,
-                                "design_metadata_json": qb.design_metadata_json,
-                            },
-                        )
+                    # Link quest badge back to actual quest ID
+                    session.execute(
+                        update(BadgeRow)
+                        .where(BadgeRow.id == actual_badge_id)
+                        .values(quest_id=actual_quest_id)
                     )
-                    session.execute(qb_stmt)
-                    counts["badges"] += 1
 
                     # Upsert waypoints deterministically by (quest_id, slug-derived UUID)
                     for wp in q.waypoints:

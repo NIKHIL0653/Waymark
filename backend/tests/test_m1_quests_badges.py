@@ -317,3 +317,100 @@ def test_inactive_expired_filtering_and_checkin_rules() -> None:
     )
     assert no_photo.status_code == 400
     assert no_photo.json()["error"]["code"] == "photo_required"
+
+
+def test_seed_row_builders_match_001_varchar_and_not_null_schema() -> None:
+    """Regression test: seed_quests produces VARCHAR(64) string IDs and all 001 NOT NULL columns."""
+    from app.cli.seed_quests import _badge_row_values, _quest_row_values
+    from app.infra.db_models import UserBadgeRow
+
+    packs = load_quest_packs(_sample_pack_dir())
+    for pack in packs:
+        for b in pack.badges:
+            b_vals = _badge_row_values(b, quest_id=None)
+            assert isinstance(b_vals["id"], str) and len(b_vals["id"]) <= 64
+            for col in ("icon", "rarity", "accent_color", "track", "tier", "emblem_key"):
+                assert b_vals[col], f"Missing required badge column {col}"
+        for q in pack.quests:
+            qb_vals = _badge_row_values(q.badge, quest_id=q.slug[:64], default_track=q.track)
+            q_vals = _quest_row_values(q, badge_id=qb_vals["id"])
+            assert isinstance(q_vals["id"], str) and len(q_vals["id"]) <= 64
+            assert isinstance(q_vals["badge_id"], str) and q_vals["badge_id"] == qb_vals["id"]
+            for col in ("track", "estimated_time", "accent_color", "badge_id", "difficulty"):
+                assert q_vals[col], f"Missing required quest column {col}"
+
+    # Verify UserBadgeRow mirrors nullable spot_id constraint from M1 migration
+    assert UserBadgeRow.__table__.c.spot_id.nullable is True
+
+
+def test_checkin_snap_base64_list_whitespace_uses_fallback_or_rejects() -> None:
+    """Regression test: blank strings in snap_base64_list never reach finalize_data_url."""
+    import base64
+    from io import BytesIO
+
+    from PIL import Image
+
+    buf = BytesIO()
+    Image.new("RGB", (8, 8), (88, 72, 204)).save(buf, format="PNG")
+    valid_data_url = f"data:image/png;base64,{base64.b64encode(buf.getvalue()).decode('ascii')}"
+
+    app = _make_app()
+    client = TestClient(app)
+    token, _ = _signup_and_onboard(client, "snapws@example.com", "snap_ws_user")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    kolkata = app.state.store.quests["kolkata-heritage-circuit"]
+    wp_photo = next(s for s in kolkata.spots if s.requires_photo)
+
+    # 1. Whitespace-only snap_base64_list with no fallback photo -> 400 photo_required
+    intent1 = client.post(
+        "/v1/check-ins/intent",
+        headers=headers,
+        json={"quest_id": kolkata.id, "spot_id": wp_photo.id},
+    )
+    assert intent1.status_code == 200
+    bad = client.post(
+        "/v1/check-ins/complete",
+        headers=headers,
+        json={
+            "nonce": intent1.json()["data"]["nonce"],
+            "quest_id": kolkata.id,
+            "spot_id": wp_photo.id,
+            "lat": wp_photo.lat,
+            "lng": wp_photo.lng,
+            "accuracy_meters": 5.0,
+            "is_mock_location": False,
+            "simulate_at_spot": True,
+            "snap_base64_list": ["   "],
+            "publish_to_pulse": False,
+        },
+    )
+    assert bad.status_code == 400
+    assert bad.json()["error"]["code"] == "photo_required"
+
+    # 2. Whitespace-only snap_base64_list WITH valid snap_base64 -> succeeds using fallback photo
+    intent2 = client.post(
+        "/v1/check-ins/intent",
+        headers=headers,
+        json={"quest_id": kolkata.id, "spot_id": wp_photo.id},
+    )
+    assert intent2.status_code == 200
+    ok = client.post(
+        "/v1/check-ins/complete",
+        headers=headers,
+        json={
+            "nonce": intent2.json()["data"]["nonce"],
+            "quest_id": kolkata.id,
+            "spot_id": wp_photo.id,
+            "lat": wp_photo.lat,
+            "lng": wp_photo.lng,
+            "accuracy_meters": 5.0,
+            "is_mock_location": False,
+            "simulate_at_spot": True,
+            "snap_base64": valid_data_url,
+            "snap_base64_list": ["   "],
+            "publish_to_pulse": False,
+        },
+    )
+    assert ok.status_code == 200
+    assert len(ok.json()["data"]["snaps_saved"]) == 1
