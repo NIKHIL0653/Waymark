@@ -37,6 +37,18 @@ export function shouldKeepPoint(
   next: FilterableGpsPoint,
 ): boolean {
   if (
+    !Number.isFinite(next.lat) ||
+    !Number.isFinite(next.lng) ||
+    !Number.isFinite(next.recordedAtMs) ||
+    next.lat < -90 ||
+    next.lat > 90 ||
+    next.lng < -180 ||
+    next.lng > 180
+  ) {
+    return false;
+  }
+
+  if (
     next.accuracyM === null ||
     next.accuracyM === undefined ||
     !Number.isFinite(next.accuracyM) ||

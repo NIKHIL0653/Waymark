@@ -192,6 +192,7 @@ export async function syncLocalTrip(
   completeResult?: TripCompleteResponseDto;
   unsyncedCount: number;
   deferredOffline?: boolean;
+  deferredInFlight?: boolean;
 }> {
   const token = activeAuthToken;
   const trip = await getLocalTrip(localTripId);
@@ -224,7 +225,7 @@ export async function syncLocalTrip(
   }
 
   if (isSyncing) {
-    return { completed: false, unsyncedCount: currentUnsynced };
+    return { completed: false, unsyncedCount: currentUnsynced, deferredInFlight: true };
   }
 
   isSyncing = true;
@@ -351,7 +352,7 @@ export async function finishTripAndSync(localTripId: string): Promise<{
   if (result.completed) {
     return { status: 'completed', completeResult: result.completeResult };
   }
-  if (result.deferredOffline) {
+  if (result.deferredOffline || result.deferredInFlight) {
     return { status: 'pending_complete' };
   }
   return {

@@ -200,7 +200,6 @@ export function CheckInModal({
   snaps,
   onSetRecording,
   onSetActiveLocalTripId,
-  onAddRoutePoint,
   onSetRoutePoints,
   onSetSnaps,
   onResetSession,
@@ -216,7 +215,6 @@ export function CheckInModal({
   snaps: string[];
   onSetRecording: (recording: boolean) => void;
   onSetActiveLocalTripId?: (localTripId: string | null) => void;
-  onAddRoutePoint: (pt: RoutePoint) => void;
   onSetRoutePoints?: (pts: RoutePoint[]) => void;
   onSetSnaps: React.Dispatch<React.SetStateAction<string[]>>;
   onResetSession: () => void;
@@ -368,86 +366,6 @@ export function CheckInModal({
       }
     }
   }, [initialQuestId, initialSpotId, recording, visible]);
-
-  // Live continuous GPS path tracking while recording (Web + iOS/Android)
-  useEffect(() => {
-    if (!recording) return;
-    let active = true;
-    let webWatchId: number | null = null;
-    let nativeSub: Location.LocationSubscription | null = null;
-
-    let lastTrailPt: RoutePoint | null = routePoints.length > 0 ? routePoints[routePoints.length - 1] : null;
-    const handlePoint = (lat: number, lng: number, accuracy: number, isMock = false) => {
-      if (!active) return;
-      const pt = { lat, lng };
-      setLastCoords({ lat, lng, accuracyMeters: accuracy, isMockLocation: isMock });
-      setGpsStatus('locked');
-      // Filter noisy GPS jitter so the recorded trail stays smooth on the map.
-      if (accuracy > 35) return;
-      if (lastTrailPt) {
-        const movedMeters = haversineKm(lastTrailPt, pt) * 1000;
-        if (movedMeters < 5 || movedMeters > 150) return;
-      }
-      lastTrailPt = pt;
-      onAddRoutePoint(pt);
-    };
-
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.geolocation) {
-      webWatchId = navigator.geolocation.watchPosition(
-        (pos) => {
-          handlePoint(
-            pos.coords.latitude,
-            pos.coords.longitude,
-            pos.coords.accuracy ?? 15,
-            false,
-          );
-        },
-        () => {
-          if (active) setGpsStatus('unavailable');
-        },
-        { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 },
-      );
-    } else if (Platform.OS !== 'web') {
-      Location.requestForegroundPermissionsAsync()
-        .then(({ status }) => {
-          if (!active || status !== 'granted') {
-            if (active) setGpsStatus('unavailable');
-            return null;
-          }
-          return Location.watchPositionAsync(
-            {
-              accuracy: Location.Accuracy.BestForNavigation,
-              distanceInterval: 5,
-              timeInterval: 3000,
-            },
-            (loc) => {
-              handlePoint(
-                loc.coords.latitude,
-                loc.coords.longitude,
-                loc.coords.accuracy ?? 12,
-                Boolean(loc.mocked),
-              );
-            },
-          );
-        })
-        .then((sub) => {
-          if (sub) nativeSub = sub;
-        })
-        .catch(() => {
-          if (active) setGpsStatus('unavailable');
-        });
-    }
-
-    return () => {
-      active = false;
-      if (webWatchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
-        navigator.geolocation.clearWatch(webWatchId);
-      }
-      if (nativeSub) {
-        nativeSub.remove();
-      }
-    };
-  }, [onAddRoutePoint, recording]);
 
   const activeQuest = quests.find((q) => q.id === questId) ?? quests[0];
   const activeSpot = activeQuest?.spots.find((s) => s.id === spotId) ?? activeQuest?.spots[0];

@@ -1,5 +1,5 @@
 import '@/tasks/locationTask';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
@@ -24,6 +24,7 @@ import { BoardScreen } from '@/screens/BoardScreen';
 import { CheckInModal, formatDuration, RoutePoint } from '@/screens/CheckInModal';
 import { getActiveLocalTrip, getRecentTripRoutePoints, initGpsStore } from '@/services/gpsStore';
 import { configureTripSyncAuth, flushAllPendingTrips, startTripSyncLoop } from '@/services/tripSync';
+import { stopTripLocationTracking } from '@/tasks/locationTask';
 import { theme } from '@/theme/tokens';
 import { TabKey } from '@/types/domain';
 
@@ -55,12 +56,19 @@ function Shell(): React.ReactElement {
     spotId: null,
   });
 
+  const prevOwnerIdRef = useRef<string | null>(null);
+
   useEffect(() => {
+    const currentOwnerId = profile?.id ?? null;
+    if (prevOwnerIdRef.current !== null && prevOwnerIdRef.current !== currentOwnerId) {
+      void stopTripLocationTracking();
+    }
+    prevOwnerIdRef.current = currentOwnerId;
     configureTripSyncAuth({
       token: demoMode ? null : token,
-      ownerUserId: profile?.id ?? null,
+      ownerUserId: currentOwnerId,
     });
-    if (profile?.id && token && !demoMode) {
+    if (currentOwnerId && token && !demoMode) {
       void flushAllPendingTrips();
     }
   }, [demoMode, profile?.id, token]);
@@ -207,7 +215,6 @@ function Shell(): React.ReactElement {
         snaps={snaps}
         onSetRecording={setIsRecording}
         onSetActiveLocalTripId={setActiveLocalTripId}
-        onAddRoutePoint={(pt) => setRoutePoints((prev) => [...prev, pt])}
         onSetRoutePoints={setRoutePoints}
         onSetSnaps={setSnaps}
         onResetSession={resetSession}

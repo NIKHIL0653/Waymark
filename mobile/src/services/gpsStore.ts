@@ -171,6 +171,27 @@ export async function getActiveLocalTrip(ownerUserId?: string): Promise<LocalTri
 }
 
 /**
+ * Returns the most recent trip actively in `recording` status.
+ * Used by background location callbacks so paused trips are never pinned or resumed implicitly.
+ */
+export async function getRecordingLocalTrip(ownerUserId?: string): Promise<LocalTripRow | null> {
+  const db = await getDb();
+  if (ownerUserId) {
+    return db.getFirstAsync<LocalTripRow>(
+      `SELECT * FROM local_trips
+       WHERE owner_user_id = ? AND status = 'recording'
+       ORDER BY updated_at_ms DESC LIMIT 1`,
+      [ownerUserId],
+    );
+  }
+  return db.getFirstAsync<LocalTripRow>(
+    `SELECT * FROM local_trips
+     WHERE status = 'recording'
+     ORDER BY updated_at_ms DESC LIMIT 1`,
+  );
+}
+
+/**
  * Returns trips waiting to be synced or finalized (recording/paused with unsynced points, or pending_complete).
  */
 export async function getTripsPendingSync(ownerUserId: string): Promise<LocalTripRow[]> {

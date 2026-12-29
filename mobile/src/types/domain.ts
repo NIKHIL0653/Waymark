@@ -200,29 +200,12 @@ export interface NotificationModel {
   time_bucket: string;
 }
 
-export type TripVisibility = 'private' | 'public' | 'followers';
+export type TripVisibility = ApiSchemas['CreateTripRequest']['visibility'];
 export type TripStatus = 'recording' | 'completed' | 'published';
 
-export interface CreateTripRequestDto {
-  title: string;
-  description?: string | null;
-  visibility?: TripVisibility;
-}
-
-export interface TripPointInputDto {
-  seq: number;
-  recorded_at: string;
-  lat: number;
-  lng: number;
-  elevation_m?: number;
-  accuracy_m?: number | null;
-  speed_mps?: number | null;
-}
-
-export interface TripPointBatchRequestDto {
-  client_batch_id: string;
-  points: TripPointInputDto[];
-}
+export type CreateTripRequestDto = ApiSchemas['CreateTripRequest'];
+export type TripPointInputDto = ApiSchemas['TripPointInput'];
+export type TripPointBatchRequestDto = ApiSchemas['TripPointBatchRequest'];
 
 export interface TripPointBatchResponseDto {
   trip_id: string;

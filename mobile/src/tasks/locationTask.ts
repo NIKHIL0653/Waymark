@@ -3,7 +3,7 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import {
   appendFilteredPoints,
-  getActiveLocalTrip,
+  getRecordingLocalTrip,
   IncomingGpsSample,
 } from '@/services/gpsStore';
 
@@ -45,7 +45,7 @@ if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(LOCATION_TASK_NAME)) {
       }
 
       const activeTripId =
-        cachedActiveLocalTripId ?? (await getActiveLocalTrip())?.local_id ?? null;
+        cachedActiveLocalTripId ?? (await getRecordingLocalTrip())?.local_id ?? null;
       if (!activeTripId) {
         return;
       }
