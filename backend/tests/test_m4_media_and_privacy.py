@@ -506,6 +506,78 @@ def test_processor_persists_failed_status_to_sqlite(tmp_path: Path) -> None:
     assert persisted.exif_stripped_at is None
 
 
+def test_processor_reloads_and_keeps_raw_on_persist_failure(tmp_path: Path) -> None:
+    db_path = tmp_path / "waymark_m4_persist_fail.db"
+    cfg = Settings(env="development", sqlite_path=str(db_path))
+    app = create_app(cfg)
+    fake_store = FakeMediaObjectStore()
+    sqlite_store = app.state.sqlite_store
+    assert sqlite_store is not None
+
+    logged_events: list[str] = []
+    processor: AsyncMediaProcessor = app.state.media_processor
+    processor._object_store = fake_store
+    app.state.object_store = fake_store
+
+    def _failing_persist() -> None:
+        raise RuntimeError("simulated_persist_failure")
+
+    reloaded_calls: list[bool] = []
+    original_reload = processor._reload_fn
+
+    def _tracking_reload() -> None:
+        reloaded_calls.append(True)
+        assert original_reload is not None
+        original_reload()
+
+    orig_info = processor._logger.info
+    orig_error = processor._logger.error
+
+    def _capturing_info(event: str, **kw: Any) -> Any:
+        logged_events.append(event)
+        return orig_info(event, **kw)
+
+    def _capturing_error(event: str, **kw: Any) -> Any:
+        logged_events.append(event)
+        return orig_error(event, **kw)
+
+    processor._logger.info = _capturing_info  # type: ignore[method-assign]
+    processor._logger.error = _capturing_error  # type: ignore[method-assign]
+
+    media_svc: MediaService = app.state.media
+    presign = media_svc.create_presigned_upload(
+        store=app.state.store,
+        object_store=fake_store,
+        owner_user_id="user_persist_fail",
+        content_type="image/jpeg",
+        size_bytes=4096,
+    )
+    media_id = presign["media_id"]
+    raw_key = presign["object_key"]
+    fake_store.objects[raw_key] = _build_synthetic_jpeg_with_exif_gps()
+
+    # Persist initial processing state to SQLite so reload restores durable truth.
+    media_svc.initiate_finalize(
+        store=app.state.store,
+        object_store=fake_store,
+        owner_user_id="user_persist_fail",
+        media_id=media_id,
+    )
+    sqlite_store.save_from(app.state.store)
+
+    processor._persist_fn = _failing_persist
+    processor._reload_fn = _tracking_reload
+    asyncio.run(processor.process_media(media_id, request_id="req_persist_fail"))
+
+    assert reloaded_calls == [True]
+    assert app.state.store.media_assets[media_id].status == "processing"
+    assert app.state.store.media_assets[media_id].variants == {}
+    assert raw_key in fake_store.objects
+    assert raw_key not in fake_store.deleted_keys
+    assert "media_persistence_save_failed" in logged_events
+    assert "media_processed_ready" not in logged_events
+
+
 def test_privacy_sanitizer_strips_forbidden_and_media_keys() -> None:
     dirty = {
         "id": "x1",

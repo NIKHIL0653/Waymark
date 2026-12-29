@@ -147,15 +147,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         elif sqlite_store is not None:
             sqlite_store.save_from(store)
 
+    def _reload_store_sync() -> None:
+        if db_store is not None:
+            db_store.load_into(store)
+        elif sqlite_store is not None:
+            sqlite_store.load_into(store)
+
+    has_persistent_store = db_store is not None or sqlite_store is not None
     app.state.object_store = object_store
     app.state.media_processor = AsyncMediaProcessor(
         store=store,
         media_service=media,
         object_store=object_store,
         persist_lock=persist_lock,
-        persist_fn=_persist_store_sync
-        if (db_store is not None or sqlite_store is not None)
-        else None,
+        persist_fn=_persist_store_sync if has_persistent_store else None,
+        reload_fn=_reload_store_sync if has_persistent_store else None,
     )
     app.state.profile_service = ProfileService(store, cfg, media, object_store=object_store)
     app.state.quest_service = QuestService(store)

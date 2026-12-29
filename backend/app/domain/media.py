@@ -297,12 +297,14 @@ class AsyncMediaProcessor:
         object_store: MediaObjectStore | None,
         persist_lock: asyncio.Lock | None = None,
         persist_fn: Callable[[], None] | None = None,
+        reload_fn: Callable[[], None] | None = None,
     ) -> None:
         self._store = store
         self._media = media_service
         self._object_store = object_store
         self._persist_lock = persist_lock
         self._persist_fn = persist_fn
+        self._reload_fn = reload_fn
         self._logger = get_logger("media_processor")
 
     async def _commit_status(
@@ -311,7 +313,7 @@ class AsyncMediaProcessor:
         *,
         media_id: str,
         request_id: str,
-    ) -> None:
+    ) -> bool:
         async with AsyncExitStack() as stack:
             if self._persist_lock is not None:
                 await stack.enter_async_context(self._persist_lock)
@@ -321,7 +323,19 @@ class AsyncMediaProcessor:
             if self._persist_fn is not None:
                 try:
                     await asyncio.to_thread(self._persist_fn)
-                except Exception as persist_exc:  # noqa: BLE001 - log durability failure explicitly
+                except Exception as persist_exc:  # noqa: BLE001 - reload durable state and report failure
+                    if self._reload_fn is not None:
+                        try:
+                            await asyncio.to_thread(self._reload_fn)
+                        except Exception as reload_exc:  # noqa: BLE001 - still log save failure explicitly
+                            self._logger.critical(
+                                "media_persistence_reload_failed",
+                                request_id=request_id,
+                                media_id=media_id,
+                                error_code="db_reload_failed",
+                                save_error=str(persist_exc),
+                                reload_error=str(reload_exc),
+                            )
                     self._logger.error(
                         "media_persistence_save_failed",
                         request_id=request_id,
@@ -329,6 +343,8 @@ class AsyncMediaProcessor:
                         error_code=persist_exc.__class__.__name__,
                         detail=str(persist_exc),
                     )
+                    return False
+        return True
 
     def _best_effort_delete_raw(self, raw_key: str, media_id: str, request_id: str) -> None:
         if self._object_store is None:
@@ -344,7 +360,7 @@ class AsyncMediaProcessor:
                 object_key=raw_key,
             )
 
-    def _process_sync(self, media_id: str, request_id: str) -> dict[str, str] | None:
+    def _process_sync(self, media_id: str, request_id: str) -> tuple[str, dict[str, str]] | None:
         if self._object_store is None:
             raise DomainError(
                 "Media storage is not configured.",
@@ -399,15 +415,14 @@ class AsyncMediaProcessor:
                     )
             raise
 
-        # Delete raw unstripped file containing original EXIF metadata immediately after variants succeed.
-        self._best_effort_delete_raw(raw_key, media_id, request_id)
-        return uploaded_keys
+        return raw_key, uploaded_keys
 
     async def process_media(self, media_id: str, request_id: str = "") -> None:
         try:
-            uploaded_keys = await asyncio.to_thread(self._process_sync, media_id, request_id)
-            if uploaded_keys is None:
+            result = await asyncio.to_thread(self._process_sync, media_id, request_id)
+            if result is None:
                 return
+            raw_key, uploaded_keys = result
             now = _utcnow()
 
             def _mark_ready() -> None:
@@ -425,7 +440,13 @@ class AsyncMediaProcessor:
                         }
                     )
 
-            await self._commit_status(_mark_ready, media_id=media_id, request_id=request_id)
+            persisted = await self._commit_status(
+                _mark_ready, media_id=media_id, request_id=request_id
+            )
+            if not persisted:
+                return
+            # Delete raw unstripped file only after ready variant keys are durably persisted.
+            await asyncio.to_thread(self._best_effort_delete_raw, raw_key, media_id, request_id)
             self._logger.info(
                 "media_processed_ready",
                 request_id=request_id,
