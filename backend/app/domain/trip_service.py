@@ -1552,6 +1552,12 @@ class TripService:
     def _can_view(self, trip: Trip, *, viewer_id: str | None) -> bool:
         if viewer_id is not None and trip.user_id == viewer_id:
             return True
+        if viewer_id is not None:
+            with self._store.lock:
+                viewer_blocks = self._store.blocks_by_user.get(viewer_id, set())
+                owner_blocks = self._store.blocks_by_user.get(trip.user_id, set())
+                if trip.user_id in viewer_blocks or viewer_id in owner_blocks:
+                    return False
         if trip.status != "published":
             return False
         if trip.visibility == "public":

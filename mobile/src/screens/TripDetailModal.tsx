@@ -10,9 +10,11 @@ import {
 import { Share2, X } from 'lucide-react-native';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
+import { ReportBlockMenu } from '@/components/ui/ReportBlockMenu';
 import { RoutePolyline } from '@/components/ui/RoutePolyline';
 import { ErrorBanner } from '@/components/ui/StateViews';
 import { ShareStudioModal } from '@/components/share/ShareStudioModal';
+import { ExplorerProfileModal } from '@/screens/ExplorerProfileModal';
 import { useApp } from '@/context/AppContext';
 import { apiRequest } from '@/services/api';
 import { triggerLightHaptic } from '@/services/shareStudio';
@@ -44,11 +46,12 @@ export function TripDetailModal({
   initialTrip = null,
   onClose,
 }: TripDetailModalProps): React.ReactElement {
-  const { token } = useApp();
+  const { token, profile } = useApp();
   const [trip, setTrip] = useState<TripDetailDto | TripFeedItemDto | null>(initialTrip);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
+  const [authorProfileHandle, setAuthorProfileHandle] = useState<string | null>(null);
 
   const loadDetail = useCallback(async () => {
     if (!tripId) return;
@@ -93,15 +96,26 @@ export function TripDetailModal({
               {trip?.title ?? 'Trip'}
             </AppText>
           </View>
-          <Pressable
-            onPress={onClose}
-            style={styles.closeBtn}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Close trip detail"
-          >
-            <X size={18} color={theme.colors.textPrimary} strokeWidth={2} />
-          </Pressable>
+          <View style={styles.headerActions}>
+            {trip && trip.author_handle && trip.author_handle !== profile?.handle ? (
+              <ReportBlockMenu
+                targetKind="trip"
+                targetId={trip.id}
+                targetUserIdentifier={trip.author_handle}
+                targetLabel={trip.title}
+                onBlocked={onClose}
+              />
+            ) : null}
+            <Pressable
+              onPress={onClose}
+              style={styles.closeBtn}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Close trip detail"
+            >
+              <X size={18} color={theme.colors.textPrimary} strokeWidth={2} />
+            </Pressable>
+          </View>
         </View>
 
         <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
@@ -157,9 +171,14 @@ export function TripDetailModal({
               </View>
 
               <View style={styles.metaSection}>
-                <AppText variant="body" color="secondary">
-                  {trip.author_name} · {trip.started_bucket}
-                </AppText>
+                <Pressable
+                  disabled={!trip.author_handle}
+                  onPress={() => trip.author_handle && setAuthorProfileHandle(trip.author_handle)}
+                >
+                  <AppText variant="body" color="secondary">
+                    {trip.author_name} · {trip.started_bucket}
+                  </AppText>
+                </Pressable>
                 {trip.description ? (
                   <AppText variant="body" color="primary">
                     {trip.description}
@@ -193,6 +212,12 @@ export function TripDetailModal({
             onClose={() => setShareOpen(false)}
           />
         ) : null}
+        <ExplorerProfileModal
+          visible={authorProfileHandle !== null}
+          identifier={authorProfileHandle}
+          onClose={() => setAuthorProfileHandle(null)}
+          onBlocked={onClose}
+        />
       </View>
     </Modal>
   );
@@ -223,6 +248,11 @@ const styles = StyleSheet.create({
     letterSpacing: 0.88,
     textTransform: 'uppercase',
     fontSize: 10.5,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.space.sm,
   },
   closeBtn: {
     width: 36,

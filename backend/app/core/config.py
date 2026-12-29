@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     firebase_project_id: str = ""
     supabase_url: str = ""
     supabase_jwt_secret: str = ""
+    supabase_service_role_key: str = ""
+    privacy_policy_url: str = "https://waymark.app/privacy"
+    terms_of_service_url: str = "https://waymark.app/terms"
 
     # Comma-separated OAuth client IDs allowed as JWT `aud` claims
     google_oauth_client_ids: str = ""
@@ -84,6 +87,7 @@ class Settings(BaseSettings):
         self.database_url = self.database_url.strip()
         self.supabase_url = self.supabase_url.strip().rstrip("/")
         self.supabase_jwt_secret = self.supabase_jwt_secret.strip()
+        self.supabase_service_role_key = self.supabase_service_role_key.strip()
         if self.env == "production":
             if self.app_secret_key.startswith("dev-"):
                 raise ValueError("APP_SECRET_KEY must be overridden in production.")

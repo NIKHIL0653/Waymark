@@ -33,6 +33,8 @@ from app.api.v1.schemas import (
     TripCompleteResponse,
     TripDetailDto,
     TripPointBatchRequest,
+    UpdateProfileRequest,
+    UserProfileDetailDto,
 )
 from app.core.errors import AuthenticationError, DomainError
 from app.domain.constants import AVATAR_PRESETS, MACRO_REGIONS
@@ -494,12 +496,57 @@ def search_users(
     return _ok(request, _social_service(request).search_users(q, actor_id=user_id))
 
 
+@router.patch("/users/me", response_model=ApiEnvelope)
+def update_my_profile(
+    body: UpdateProfileRequest,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    profile = _profile_service(request).update_profile(
+        user_id=user_id,
+        display_name=body.display_name,
+        handle=body.handle,
+        bio=body.bio,
+        macro_region=body.macro_region,
+        avatar_preset_id=body.avatar_preset_id,
+        terrain_pref=body.terrain_pref,
+        pulse_visibility=body.pulse_visibility,
+        request_id=request.state.request_id,
+    )
+    return _ok(request, {"profile": PrivacySanitizer.sanitize_profile_public(profile)})
+
+
+@router.delete("/users/me", response_model=ApiEnvelope)
+def delete_my_user_account(
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    _profile_service(request).delete_account(user_id, request_id=request.state.request_id)
+    return _ok(request, {"deleted": True})
+
+
+@router.get("/users/{user_id_or_handle}/profile", response_model=ApiEnvelope[UserProfileDetailDto])
+def get_explorer_profile(
+    user_id_or_handle: str,
+    request: Request,
+    user_id: str | None = Depends(optional_user_id),
+) -> ApiEnvelope:
+    return _ok(
+        request,
+        _profile_service(request).get_profile_detail(user_id_or_handle, viewer_id=user_id),
+    )
+
+
 @router.get("/users/{handle}", response_model=ApiEnvelope)
 def get_public_profile(
     handle: str,
     request: Request,
+    user_id: str | None = Depends(optional_user_id),
 ) -> ApiEnvelope:
-    return _ok(request, _profile_service(request).get_public_profile_by_handle(handle))
+    return _ok(
+        request,
+        _profile_service(request).get_profile_detail(handle, viewer_id=user_id),
+    )
 
 
 @router.post("/users/{user_id_or_handle}/follow", response_model=ApiEnvelope)
@@ -520,22 +567,22 @@ def unfollow_user(
     return _ok(request, _social_service(request).unfollow(user_id, user_id_or_handle))
 
 
-@router.post("/users/{handle}/block", response_model=ApiEnvelope)
+@router.post("/users/{user_id_or_handle}/block", response_model=ApiEnvelope)
 def block_user(
-    handle: str,
+    user_id_or_handle: str,
     request: Request,
     user_id: str = Depends(require_user_id),
 ) -> ApiEnvelope:
-    return _ok(request, _social_service(request).block(user_id, handle))
+    return _ok(request, _social_service(request).block(user_id, user_id_or_handle))
 
 
-@router.delete("/users/{handle}/block", response_model=ApiEnvelope)
+@router.delete("/users/{user_id_or_handle}/block", response_model=ApiEnvelope)
 def unblock_user(
-    handle: str,
+    user_id_or_handle: str,
     request: Request,
     user_id: str = Depends(require_user_id),
 ) -> ApiEnvelope:
-    return _ok(request, _social_service(request).unblock(user_id, handle))
+    return _ok(request, _social_service(request).unblock(user_id, user_id_or_handle))
 
 
 @router.get("/pulse/{post_id}/comments", response_model=ApiEnvelope)

@@ -22,6 +22,7 @@ import {
   CheckInIntentRequestDto,
   GallerySnapModel,
   OnboardingRequestDto,
+  UpdateProfileRequestDto,
   PaginatedQuestsResponse,
   PartyMode,
   PartyQuestModel,
@@ -118,6 +119,7 @@ interface AppContextValue extends PersistedState {
   toggleBookmark: (questId: string) => Promise<void>;
   refreshFeed: () => Promise<void>;
   createParty: (title: string, questId: string, mode: PartyMode) => Promise<void>;
+  updateProfile: (payload: UpdateProfileRequestDto) => Promise<void>;
   exportMyData: () => string;
   signOut: () => Promise<void>;
   deleteAccount: () => Promise<void>;
@@ -974,6 +976,43 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     [persist, showToast, state],
   );
 
+  const updateProfile = useCallback(
+    async (payload: UpdateProfileRequestDto) => {
+      if (state.demoMode || !state.token) {
+        setState((prev) => {
+          if (!prev.profile) return prev;
+          const nextProfile: ProfilePublic = {
+            ...prev.profile,
+            display_name: payload.display_name ?? prev.profile.display_name,
+            handle: payload.handle ?? prev.profile.handle,
+            bio: payload.bio ?? prev.profile.bio,
+            macro_region: payload.macro_region ?? prev.profile.macro_region,
+            avatar_preset_id: payload.avatar_preset_id ?? prev.profile.avatar_preset_id,
+            terrain_pref: payload.terrain_pref ?? prev.profile.terrain_pref,
+            pulse_visibility: payload.pulse_visibility ?? prev.profile.pulse_visibility,
+          };
+          const next = { ...prev, profile: nextProfile };
+          void persist(next);
+          return next;
+        });
+        showToast({ kind: 'success', title: 'Profile updated' });
+        return;
+      }
+      const res = await apiRequest<{ profile: ProfilePublic }>('/v1/users/me', {
+        method: 'PATCH',
+        token: state.token,
+        body: payload,
+      });
+      setState((prev) => {
+        const next = { ...prev, profile: res.profile };
+        void persist(next);
+        return next;
+      });
+      showToast({ kind: 'success', title: 'Profile updated' });
+    },
+    [persist, showToast, state.demoMode, state.token],
+  );
+
   const exportMyData = useCallback(
     () =>
       JSON.stringify(
@@ -1003,7 +1042,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const deleteAccount = useCallback(async () => {
     if (state.token && !state.demoMode) {
-      await apiRequest('/v1/me', { method: 'DELETE', token: state.token });
+      await apiRequest('/v1/users/me', { method: 'DELETE', token: state.token });
     }
     await AsyncStorage.removeItem(STORAGE_KEY);
     await clearOfflineQueue();
@@ -1094,6 +1133,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         toggleBookmark,
         refreshFeed,
         createParty,
+        updateProfile,
         exportMyData,
         signOut,
         deleteAccount,

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (M6 — Profiles, Auth Polish & Store-Mandated Safety)
+- Backend profile & safety endpoints: `GET /v1/users/{user_id_or_handle}/profile` (via `PrivacySanitizer`, with follower/following counts, block/follow state, badges, trips, and gallery), `PATCH /v1/users/me`, `DELETE /v1/users/me` (deletes Supabase Auth user via `HttpSupabaseAdminClient` when `SUPABASE_SERVICE_ROLE_KEY` is configured and cleans up/anonymizes trips, comments, likes, follows, blocks, badges, media keys, and profile), and ID-or-handle support on `POST/DELETE /v1/users/{user_id_or_handle}/block`.
+- Extended `POST /v1/reports` and `ReportRecord` to support `target_kind: "trip"` alongside `"post"`, `"comment"`, and `"user"`.
+- Added `UserBlockRow` (`app.blocks`) and `ContentReportRow` (`app.reports`) ORM models in `backend/app/infra/db_models.py` and Alembic migration `backend/alembic/versions/0005_m6_profiles_safety.py`.
+- Added `TripService._can_view` block checks so blocked users' trips are hidden in trip detail and comments as well as feeds.
+- Added `backend/tests/test_m6_profiles_safety.py` covering profile sanitization, unauthorized/conflicting edits, blocking hiding trips & comments, report creation for trip/comment/user, and account deletion cleanup with mocked Supabase Admin.
+- Mobile M6 polish: added `Followers` count beside `Following` and `Edit profile` button on `BoardScreen`, moved Settings (`Export my data`, `Sign out`, `Delete account` with typed `DELETE` confirmation modal, Privacy Policy, Terms of Service) behind a top-right gear icon (`SettingsModal`), and dedicated the 4th profile sub-tab to `Trophies`.
+- Added `EditProfileModal`, `ExplorerProfileModal`, and reusable `ReportBlockMenu` (three-dot Report & Block menu wired on trips, comments, feed posts, and explorer profiles), plus interactive Privacy Policy & Terms links on `AuthScreen`.
+- Regenerated `mobile/src/types/api.generated.ts` from FastAPI OpenAPI schema.
+
 ### Added
 - M5.5 Strava-style Share Studio (`ShareStudioModal`, `ShareCardTemplates`) with 1:1 feed, 9:16 story, and transparent PNG sticker templates mapped to `mobile/src/theme/tokens.ts`.
 - Platform-safe share/capture shims (`shareStudio.native.ts` via `react-native-view-shot` + `expo-sharing`, `shareStudio.web.ts` via direct Canvas PNG export with Web Share API / download fallback) and web-safe haptic no-ops.

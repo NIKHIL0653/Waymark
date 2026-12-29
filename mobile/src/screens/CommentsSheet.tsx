@@ -16,6 +16,7 @@ import { Send, Trash2, X } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { Avatar } from '@/components/ui/Avatar';
+import { ReportBlockMenu } from '@/components/ui/ReportBlockMenu';
 import { apiRequest } from '@/services/api';
 import { CommentModel, PulsePostModel } from '@/types/domain';
 import { theme } from '@/theme/tokens';
@@ -250,7 +251,20 @@ export function CommentsSheet({
                       >
                         <Trash2 size={14} color={theme.colors.textMuted} strokeWidth={1.7} />
                       </Pressable>
-                    ) : null}
+                    ) : (
+                      <ReportBlockMenu
+                        targetKind="comment"
+                        targetId={item.id}
+                        targetUserIdentifier={item.author_handle || null}
+                        targetLabel="comment"
+                        iconSize={16}
+                        onBlocked={() =>
+                          setComments((prev) =>
+                            prev.filter((c) => c.author_handle !== item.author_handle),
+                          )
+                        }
+                      />
+                    )}
                   </View>
                 );
               })

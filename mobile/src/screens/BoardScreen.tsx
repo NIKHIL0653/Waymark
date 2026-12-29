@@ -1,37 +1,36 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { apiRequest } from '@/services/api';
-import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import {
   Activity,
+  Award,
   BarChart3,
-  ChevronRight,
   Flame,
   Grid3x3,
-  Menu,
+  Settings,
   Share2,
   Sparkles,
 } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
-import { useToast } from '@/components/ui/ToastProvider';
 import { BadgeGrid, BadgeProps, resolveBadgeEmblem, resolveBadgeTier } from '@/components/Badge';
 import { Avatar } from '@/components/ui/Avatar';
-import { AppButton } from '@/components/ui/AppButton';
-import { AppText } from '@/components/ui/AppText';
 import { ErrorBanner } from '@/components/ui/StateViews';
 import { RoutePolyline } from '@/components/ui/RoutePolyline';
 import { ProgressBar } from '@/components/ui/Primitives';
 import { ShareCardModal } from '@/components/ui/ShareCardModal';
 import { RecapStoryModal } from '@/components/ui/StravaMotion';
+import { EditProfileModal } from '@/screens/EditProfileModal';
 import { MysteryModal } from '@/screens/MysteryModal';
+import { SettingsModal } from '@/screens/SettingsModal';
 import { TripDetailModal } from '@/screens/TripDetailModal';
 import { haversineKm } from '@/screens/CheckInModal';
 import { triggerLightHaptic } from '@/services/shareStudio';
 import { theme } from '@/theme/tokens';
-import type { TripFeedItemDto, TripFeedResponseDto } from '@/types/domain';
+import type { TripFeedItemDto, TripFeedResponseDto, UserProfileDetailDto } from '@/types/domain';
 
-type ProfileTab = 'progress' | 'activities' | 'gallery' | 'more';
+type ProfileTab = 'progress' | 'activities' | 'gallery' | 'trophies';
 
 const WEEK_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'] as const;
 
@@ -107,17 +106,14 @@ export function BoardScreen(): React.ReactElement {
     badges,
     gallery,
     activity,
-    exportMyData,
-    signOut,
-    deleteAccount,
   } = useApp();
-  const { showToast } = useToast();
   const [subTab, setSubTab] = useState<ProfileTab>('progress');
   const [mysteryOpen, setMysteryOpen] = useState(false);
   const [recapOpen, setRecapOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [editProfileOpen, setEditProfileOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [followersCount, setFollowersCount] = useState<number>(0);
   const [followingCount, setFollowingCount] = useState<number>(0);
   const [followingError, setFollowingError] = useState<string | null>(null);
   const [completedTrips, setCompletedTrips] = useState<TripFeedItemDto[]>([]);
@@ -137,12 +133,15 @@ export function BoardScreen(): React.ReactElement {
   };
 
   const loadFollowing = () => {
-    if (!token || demoMode) return;
+    if (!token || demoMode || !profile?.id) return;
     setFollowingError(null);
-    apiRequest<string[]>('/v1/users/me/following', { token })
-      .then((handles) => setFollowingCount(handles.length))
+    apiRequest<UserProfileDetailDto>(`/v1/users/${encodeURIComponent(profile.id)}/profile`, { token })
+      .then((detail) => {
+        setFollowersCount(detail.followers_count ?? 0);
+        setFollowingCount(detail.following_count ?? 0);
+      })
       .catch((err) => {
-        setFollowingError(err instanceof Error ? err.message : 'Could not load following count.');
+        setFollowingError(err instanceof Error ? err.message : 'Could not load follow counts.');
       });
   };
 
@@ -150,7 +149,7 @@ export function BoardScreen(): React.ReactElement {
     loadFollowing();
     loadCompletedTrips();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [demoMode, token]);
+  }, [demoMode, profile?.id, token]);
 
   const myPosts = useMemo(
     () => pulse.filter((p) => p.author_handle === profile?.handle),
@@ -217,6 +216,13 @@ export function BoardScreen(): React.ReactElement {
             >
               <Share2 size={17} color={theme.colors.ink900} strokeWidth={1.85} />
             </Pressable>
+            <Pressable
+              onPress={() => setSettingsOpen(true)}
+              style={styles.circleBtn}
+              accessibilityLabel="Settings"
+            >
+              <Settings size={17} color={theme.colors.ink900} strokeWidth={1.85} />
+            </Pressable>
           </View>
         </View>
 
@@ -244,12 +250,24 @@ export function BoardScreen(): React.ReactElement {
           {followingError ? (
             <ErrorBanner message={followingError} onRetry={loadFollowing} />
           ) : (
-            <Text style={styles.followSummary}>
-              {followingCount} following
-            </Text>
+            <View style={styles.followCountsRow}>
+              <Text style={styles.followSummary}>
+                <Text style={styles.followCountNum}>{followersCount}</Text> followers
+              </Text>
+              <Text style={styles.followDot}>·</Text>
+              <Text style={styles.followSummary}>
+                <Text style={styles.followCountNum}>{followingCount}</Text> following
+              </Text>
+            </View>
           )}
 
           <View style={styles.actionRow}>
+            <Pressable
+              onPress={() => setEditProfileOpen(true)}
+              style={({ pressed }) => [styles.outlinePill, pressed && { opacity: 0.72 }]}
+            >
+              <Text style={styles.outlinePillText}>Edit profile</Text>
+            </Pressable>
             <Pressable
               onPress={() => setShareOpen(true)}
               style={({ pressed }) => [styles.outlinePill, pressed && { opacity: 0.72 }]}
@@ -265,7 +283,7 @@ export function BoardScreen(): React.ReactElement {
             ['progress', 'Progress', BarChart3],
             ['activities', 'Activities', Activity],
             ['gallery', 'Gallery', Grid3x3],
-            ['more', 'More', Menu],
+            ['trophies', 'Trophies', Award],
           ] as const).map(([key, label, Icon]) => {
             const active = subTab === key;
             return (
@@ -461,8 +479,8 @@ export function BoardScreen(): React.ReactElement {
           )
         ) : null}
 
-        {/* Tab 4: More (Trophy Case + Active Quest + Flat Plain-Text Account Rows) */}
-        {subTab === 'more' ? (
+        {/* Tab 4: Trophies (2-Layer Badge Showcase + Active Quest) */}
+        {subTab === 'trophies' ? (
           <View style={styles.flatBody}>
             {activeQuest ? (
               <>
@@ -503,96 +521,13 @@ export function BoardScreen(): React.ReactElement {
                 <BadgeGrid badges={earnedBadges} size={96} />
               )}
             </View>
-
-            <View style={styles.thickDivider} />
-
-            {/* Flat Plain-Text Account Options (no cards, no buttons, hairline dividers) */}
-            <View style={styles.plainList}>
-              <Pressable
-                onPress={() => {
-                  exportMyData();
-                  showToast({
-                    kind: 'success',
-                    title: 'Export ready',
-                    description: 'Data summary generated.',
-                  });
-                }}
-                style={({ pressed }) => [styles.plainRow, pressed && { opacity: 0.55 }]}
-              >
-                <Text style={styles.plainRowText}>Export my data</Text>
-                <ChevronRight size={17} color={theme.colors.ink400} strokeWidth={1.7} />
-              </Pressable>
-
-              <View style={styles.hairline} />
-
-              <Pressable
-                onPress={() => void signOut()}
-                style={({ pressed }) => [styles.plainRow, pressed && { opacity: 0.55 }]}
-              >
-                <Text style={styles.plainRowText}>Sign out</Text>
-                <ChevronRight size={17} color={theme.colors.ink400} strokeWidth={1.7} />
-              </Pressable>
-
-              <View style={styles.hairline} />
-
-              <Pressable
-                onPress={() => setConfirmDeleteOpen(true)}
-                style={({ pressed }) => [styles.plainRow, pressed && { opacity: 0.55 }]}
-              >
-                <Text style={styles.plainRowDanger}>Delete account</Text>
-              </Pressable>
-            </View>
           </View>
         ) : null}
       </ScrollView>
 
       <MysteryModal visible={mysteryOpen} onClose={() => setMysteryOpen(false)} />
-      <Modal
-        visible={confirmDeleteOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setConfirmDeleteOpen(false)}
-      >
-        <View style={styles.confirmBackdrop}>
-          <View style={styles.confirmCard}>
-            <AppText variant="h2" color="primary">
-              Delete account?
-            </AppText>
-            <AppText variant="body" color="secondary">
-              This permanently removes your profile, badges, snaps, and check-ins. This action cannot be undone.
-            </AppText>
-            <View style={styles.confirmActions}>
-              <AppButton
-                label="Cancel"
-                variant="secondary"
-                size="sm"
-                disabled={deleting}
-                onPress={() => setConfirmDeleteOpen(false)}
-              />
-              <AppButton
-                label="Delete account"
-                variant="danger"
-                size="sm"
-                loading={deleting}
-                onPress={() => {
-                  setDeleting(true);
-                  void deleteAccount()
-                    .then(() => setConfirmDeleteOpen(false))
-                    .catch((err) => {
-                      showToast({
-                        kind: 'error',
-                        title: 'Could not delete account',
-                        description: err instanceof Error ? err.message : 'Please try again.',
-                      });
-                    })
-                    .finally(() => setDeleting(false));
-                }}
-                style={styles.confirmDangerBtn}
-              />
-            </View>
-          </View>
-        </View>
-      </Modal>
+      <EditProfileModal visible={editProfileOpen} onClose={() => setEditProfileOpen(false)} />
+      <SettingsModal visible={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <RecapStoryModal
         visible={recapOpen}
         displayName={profile.display_name}
@@ -692,9 +627,23 @@ const styles = StyleSheet.create({
     color: theme.colors.ink900,
     fontSize: 13.5,
   },
+  followCountsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   followSummary: {
     fontFamily: theme.font.sans,
     color: theme.colors.ink600,
+    fontSize: 13.5,
+  },
+  followCountNum: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontVariant: ['tabular-nums'],
+  },
+  followDot: {
+    color: theme.colors.ink400,
     fontSize: 13.5,
   },
   actionRow: {

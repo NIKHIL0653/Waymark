@@ -183,7 +183,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         persist_fn=_persist_store_sync if has_persistent_store else None,
         reload_fn=_reload_store_sync if has_persistent_store else None,
     )
-    app.state.profile_service = ProfileService(store, cfg, media, object_store=object_store)
+    supabase_admin = None
+    if cfg.env != "test" and cfg.supabase_url and cfg.supabase_service_role_key:
+        from app.infra.supabase_admin import HttpSupabaseAdminClient
+
+        supabase_admin = HttpSupabaseAdminClient(
+            supabase_url=cfg.supabase_url,
+            service_role_key=cfg.supabase_service_role_key,
+        )
+    app.state.supabase_admin = supabase_admin
+    app.state.profile_service = ProfileService(
+        store,
+        cfg,
+        media,
+        object_store=object_store,
+        supabase_admin=supabase_admin,
+    )
     app.state.quest_service = QuestService(store)
     logger.info(
         "quest_catalog_initialized",

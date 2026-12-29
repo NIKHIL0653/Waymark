@@ -463,6 +463,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/users/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete My User Account */
+        delete: operations["delete_my_user_account_v1_users_me_delete"];
+        options?: never;
+        head?: never;
+        /** Update My Profile */
+        patch: operations["update_my_profile_v1_users_me_patch"];
+        trace?: never;
+    };
+    "/v1/users/{user_id_or_handle}/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Explorer Profile */
+        get: operations["get_explorer_profile_v1_users__user_id_or_handle__profile_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/users/{handle}": {
         parameters: {
             query?: never;
@@ -498,7 +533,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/users/{handle}/block": {
+    "/v1/users/{user_id_or_handle}/block": {
         parameters: {
             query?: never;
             header?: never;
@@ -508,9 +543,9 @@ export interface paths {
         get?: never;
         put?: never;
         /** Block User */
-        post: operations["block_user_v1_users__handle__block_post"];
+        post: operations["block_user_v1_users__user_id_or_handle__block_post"];
         /** Unblock User */
-        delete: operations["unblock_user_v1_users__handle__block_delete"];
+        delete: operations["unblock_user_v1_users__user_id_or_handle__block_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1050,6 +1085,18 @@ export interface components {
             /** Request Id */
             request_id: string;
         };
+        /** ApiEnvelope[UserProfileDetailDto] */
+        ApiEnvelope_UserProfileDetailDto_: {
+            /** Ok */
+            ok: boolean;
+            data?: components["schemas"]["UserProfileDetailDto"] | null;
+            /** Error */
+            error?: {
+                [key: string]: string;
+            } | null;
+            /** Request Id */
+            request_id: string;
+        };
         /** BadgeDto */
         BadgeDto: {
             /** Id */
@@ -1356,7 +1403,7 @@ export interface components {
              * Target Kind
              * @enum {string}
              */
-            target_kind: "post" | "comment" | "user";
+            target_kind: "trip" | "post" | "comment" | "user";
             /** Target Id */
             target_id: string;
             /** Reason */
@@ -1532,6 +1579,71 @@ export interface components {
             accuracy_m?: number | null;
             /** Speed Mps */
             speed_mps?: number | null;
+        };
+        /** UpdateProfileRequest */
+        UpdateProfileRequest: {
+            /** Display Name */
+            display_name?: string | null;
+            /** Handle */
+            handle?: string | null;
+            /** Bio */
+            bio?: string | null;
+            /** Macro Region */
+            macro_region?: string | null;
+            /** Avatar Preset Id */
+            avatar_preset_id?: string | null;
+            /** Terrain Pref */
+            terrain_pref?: ("expedition" | "city" | "both") | null;
+            /** Pulse Visibility */
+            pulse_visibility?: ("public_buffered" | "friends_only" | "private") | null;
+        };
+        /** UserProfileDetailDto */
+        UserProfileDetailDto: {
+            /** Profile */
+            profile: {
+                [key: string]: unknown;
+            };
+            /** Level Progress */
+            level_progress: {
+                [key: string]: unknown;
+            };
+            /**
+             * Followers Count
+             * @default 0
+             */
+            followers_count: number;
+            /**
+             * Following Count
+             * @default 0
+             */
+            following_count: number;
+            /**
+             * Is Following
+             * @default false
+             */
+            is_following: boolean;
+            /**
+             * Is Blocked
+             * @default false
+             */
+            is_blocked: boolean;
+            /**
+             * Is Self
+             * @default false
+             */
+            is_self: boolean;
+            /** Badges */
+            badges?: {
+                [key: string]: unknown;
+            }[];
+            /** Trips */
+            trips?: {
+                [key: string]: unknown;
+            }[];
+            /** Gallery */
+            gallery?: {
+                [key: string]: unknown;
+            }[];
         };
         /** ValidationError */
         ValidationError: {
@@ -2404,10 +2516,111 @@ export interface operations {
             };
         };
     };
+    delete_my_user_account_v1_users_me_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_my_profile_v1_users_me_patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_explorer_profile_v1_users__user_id_or_handle__profile_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id_or_handle: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_UserProfileDetailDto_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_public_profile_v1_users__handle__get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                authorization?: string | null;
+            };
             path: {
                 handle: string;
             };
@@ -2501,14 +2714,14 @@ export interface operations {
             };
         };
     };
-    block_user_v1_users__handle__block_post: {
+    block_user_v1_users__user_id_or_handle__block_post: {
         parameters: {
             query?: never;
             header?: {
                 authorization?: string | null;
             };
             path: {
-                handle: string;
+                user_id_or_handle: string;
             };
             cookie?: never;
         };
@@ -2534,14 +2747,14 @@ export interface operations {
             };
         };
     };
-    unblock_user_v1_users__handle__block_delete: {
+    unblock_user_v1_users__user_id_or_handle__block_delete: {
         parameters: {
             query?: never;
             header?: {
                 authorization?: string | null;
             };
             path: {
-                handle: string;
+                user_id_or_handle: string;
             };
             cookie?: never;
         };

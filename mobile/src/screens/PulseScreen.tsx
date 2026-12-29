@@ -15,7 +15,6 @@ import { BlurView } from 'expo-blur';
 import {
   Bell,
   MessageSquare,
-  MoreHorizontal,
   Plus,
   Search,
   Share as ShareIcon,
@@ -28,10 +27,12 @@ import { Avatar } from '@/components/ui/Avatar';
 import { Badge, resolveBadgeEmblem, resolveBadgeTier } from '@/components/Badge';
 import { BadgeIcon } from '@/components/BadgeIcon';
 import { RoutePolyline } from '@/components/ui/RoutePolyline';
+import { ReportBlockMenu } from '@/components/ui/ReportBlockMenu';
 import { AppText } from '@/components/ui/AppText';
 import { ErrorBanner } from '@/components/ui/StateViews';
 import { SkeletonShimmer } from '@/components/ui/MotionPrimitives';
 import { CommentsSheet } from '@/screens/CommentsSheet';
+import { ExplorerProfileModal } from '@/screens/ExplorerProfileModal';
 import { NotificationsScreen } from '@/screens/NotificationsScreen';
 import { StoryViewerModal } from '@/screens/StoryViewerModal';
 import { TripDetailModal } from '@/screens/TripDetailModal';
@@ -97,6 +98,7 @@ export function PulseScreen({
   const [commentPost, setCommentPost] = useState<PulsePostModel | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [selectedAuthorHandle, setSelectedAuthorHandle] = useState<string | null>(null);
 
   const topBarHeight = Math.max(12, insets.top + 6) + 52;
 
@@ -329,10 +331,18 @@ export function PulseScreen({
               <View style={styles.flatPost}>
                 {/* Header (clean — no tag pill next to author name) */}
                 <View style={[styles.postHeader, styles.padX]}>
-                  <Avatar name={post.author_name} size={42} />
+                  <Pressable
+                    onPress={() => setSelectedAuthorHandle(post.author_handle)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`View ${post.author_name}'s profile`}
+                  >
+                    <Avatar name={post.author_name} size={42} />
+                  </Pressable>
                   <View style={{ flex: 1, gap: 2 }}>
                     <View style={styles.authorLine}>
-                      <Text style={styles.authorName}>{post.author_name}</Text>
+                      <Pressable onPress={() => setSelectedAuthorHandle(post.author_handle)}>
+                        <Text style={styles.authorName}>{post.author_name}</Text>
+                      </Pressable>
                       {!isMine ? (
                         <Pressable onPress={() => void toggleFollow(post.author_handle)} hitSlop={6}>
                           <Text
@@ -354,19 +364,20 @@ export function PulseScreen({
                     </View>
                   </View>
 
-                  <Pressable
-                    onPress={() =>
-                      showToast({
-                        kind: 'info',
-                        title: post.quest_title,
-                        description: `${post.badge_name} · +${post.points_awarded} pts`,
-                      })
-                    }
-                    hitSlop={10}
-                    accessibilityLabel="More options"
-                  >
-                    <MoreHorizontal size={20} color={theme.colors.ink400} strokeWidth={1.8} />
-                  </Pressable>
+                  {!isMine ? (
+                    <ReportBlockMenu
+                      targetKind="post"
+                      targetId={post.id}
+                      targetUserIdentifier={post.author_handle}
+                      targetLabel={post.spot_name}
+                      iconSize={20}
+                      iconColor={theme.colors.ink400}
+                      onBlocked={() => {
+                        void refreshFeed();
+                        void loadRecentTrips();
+                      }}
+                    />
+                  ) : null}
                 </View>
 
                 {/* Title, Visited Locations & Completion Badge (Strava-style row, zero overlap) */}
@@ -579,6 +590,15 @@ export function PulseScreen({
         tripId={selectedTrip?.id ?? null}
         initialTrip={selectedTrip}
         onClose={() => setSelectedTrip(null)}
+      />
+      <ExplorerProfileModal
+        visible={selectedAuthorHandle !== null}
+        identifier={selectedAuthorHandle}
+        onClose={() => setSelectedAuthorHandle(null)}
+        onBlocked={() => {
+          void refreshFeed();
+          void loadRecentTrips();
+        }}
       />
     </View>
   );

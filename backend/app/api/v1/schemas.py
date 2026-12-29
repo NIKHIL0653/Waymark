@@ -74,10 +74,33 @@ class CommentCreateRequest(BaseModel):
 
 
 class ReportCreateRequest(BaseModel):
-    target_kind: Literal["post", "comment", "user"]
+    target_kind: Literal["trip", "post", "comment", "user"]
     target_id: str = Field(min_length=1, max_length=128)
     reason: str = Field(min_length=2, max_length=40)
     details: str = Field(default="", max_length=300)
+
+
+class UpdateProfileRequest(BaseModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=40)
+    handle: str | None = Field(default=None, min_length=3, max_length=24)
+    bio: str | None = Field(default=None, max_length=160)
+    macro_region: str | None = Field(default=None, min_length=1, max_length=60)
+    avatar_preset_id: str | None = Field(default=None, min_length=1, max_length=40)
+    terrain_pref: TerrainPref | None = None
+    pulse_visibility: PulseVisibility | None = None
+
+
+class UserProfileDetailDto(BaseModel):
+    profile: dict[str, Any]
+    level_progress: dict[str, Any]
+    followers_count: int = 0
+    following_count: int = 0
+    is_following: bool = False
+    is_blocked: bool = False
+    is_self: bool = False
+    badges: list[dict[str, Any]] = Field(default_factory=list)
+    trips: list[dict[str, Any]] = Field(default_factory=list)
+    gallery: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class JoinPartyRequest(BaseModel):

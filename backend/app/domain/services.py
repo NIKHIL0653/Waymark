@@ -593,11 +593,13 @@ class ProfileService:
         settings: Settings,
         media: MediaService,
         object_store: Any | None = None,
+        supabase_admin: Any | None = None,
     ) -> None:
         self._store = store
         self._settings = settings
         self._media = media
         self._object_store = object_store
+        self._supabase_admin = supabase_admin
 
     def validate_handle(self, raw_handle: str) -> str:
         handle = raw_handle.strip().lower().lstrip("@")
@@ -754,13 +756,111 @@ class ProfileService:
                 "activity": activity,
             }
 
-    def get_public_profile_by_handle(self, raw_handle: str) -> dict[str, Any]:
-        handle = raw_handle.strip().lower().lstrip("@")
+    def update_profile(
+        self,
+        *,
+        user_id: str,
+        display_name: str | None = None,
+        handle: str | None = None,
+        bio: str | None = None,
+        macro_region: str | None = None,
+        avatar_preset_id: str | None = None,
+        terrain_pref: TerrainPref | None = None,
+        pulse_visibility: PulseVisibility | None = None,
+        request_id: str = "",
+    ) -> UserProfile:
+        now = _utcnow()
         with self._store.lock:
-            owner_id = self._store.handle_to_user_id.get(handle)
-            if owner_id is None:
-                raise NotFoundError("Explorer not found.")
-            profile = self.get_me(owner_id)
+            profile = self._store.profiles_by_id.get(user_id)
+            if profile is None or profile.deleted_at is not None:
+                raise NotFoundError("Profile not found.")
+
+            updates: dict[str, Any] = {"updated_at": now}
+            if display_name is not None:
+                clean_name = display_name.strip()
+                if not (1 <= len(clean_name) <= 40):
+                    raise ValidationDomainError("Display name must be 1-40 characters.")
+                updates["display_name"] = clean_name
+
+            if handle is not None:
+                clean_handle = self.validate_handle(handle)
+                existing_owner = self._store.handle_to_user_id.get(clean_handle)
+                if existing_owner is not None and existing_owner != user_id:
+                    raise HandleTakenError("That handle is already taken.")
+                if profile.handle and profile.handle != clean_handle:
+                    self._store.handle_to_user_id.pop(profile.handle, None)
+                self._store.handle_to_user_id[clean_handle] = user_id
+                updates["handle"] = clean_handle
+
+            if bio is not None:
+                updates["bio"] = bio.strip()[:160]
+            if macro_region is not None:
+                clean_region = macro_region.strip()[:60]
+                if clean_region:
+                    updates["macro_region"] = clean_region
+            if avatar_preset_id is not None:
+                if avatar_preset_id not in AVATAR_PRESETS:
+                    raise ValidationDomainError("Unknown avatar preset.")
+                updates["avatar_preset_id"] = avatar_preset_id
+            if terrain_pref is not None:
+                updates["terrain_pref"] = terrain_pref
+            if pulse_visibility is not None:
+                updates["pulse_visibility"] = pulse_visibility
+
+            updated = profile.model_copy(update=updates)
+            self._store.profiles_by_id[user_id] = updated
+            self._store.audit_logs.append(
+                AuditLogEntry(
+                    id=str(uuid.uuid4()),
+                    actor_user_id_hash=hash_user_id(user_id, self._settings.log_hash_secret),
+                    action="profile_updated",
+                    request_id=request_id,
+                    created_at=now,
+                )
+            )
+            return updated
+
+    def get_public_profile_by_handle(self, raw_handle: str) -> dict[str, Any]:
+        return self.get_profile_detail(raw_handle, viewer_id=None)
+
+    def get_profile_detail(
+        self,
+        identifier: str,
+        *,
+        viewer_id: str | None = None,
+    ) -> dict[str, Any]:
+        raw = identifier.strip()
+        if not raw:
+            raise NotFoundError("Explorer not found.")
+        with self._store.lock:
+            profile = self._store.profiles_by_id.get(raw)
+            if profile is None or profile.deleted_at is not None:
+                handle = raw.lower().lstrip("@")
+                owner_id = self._store.handle_to_user_id.get(handle)
+                if owner_id is None:
+                    raise NotFoundError("Explorer not found.")
+                profile = self.get_me(owner_id)
+            owner_id = profile.id
+
+            is_self = viewer_id is not None and viewer_id == owner_id
+            is_blocked = False
+            if viewer_id is not None and not is_self:
+                viewer_blocks = self._store.blocks_by_user.get(viewer_id, set())
+                owner_blocks = self._store.blocks_by_user.get(owner_id, set())
+                if owner_id in viewer_blocks:
+                    is_blocked = True
+                elif viewer_id in owner_blocks:
+                    raise NotFoundError("Explorer not found.")
+
+            followers_count = sum(
+                1 for followees in self._store.follows_by_user.values() if owner_id in followees
+            )
+            following_count = len(self._store.follows_by_user.get(owner_id, set()))
+            is_following = (
+                viewer_id is not None
+                and owner_id in self._store.follows_by_user.get(viewer_id, set())
+            )
+
             snaps = [
                 PrivacySanitizer.sanitize_gallery_snap(
                     {
@@ -769,13 +869,50 @@ class ProfileService:
                     }
                 )
                 for s in self._store.gallery_snaps
-                if s.user_id == owner_id
+                if s.user_id == owner_id and not is_blocked
             ]
-            badges = [b.model_dump() for b in self._store.user_badges if b.user_id == owner_id]
+            badges = [
+                b.model_dump()
+                for b in self._store.user_badges
+                if b.user_id == owner_id and not is_blocked
+            ]
+            trips: list[dict[str, Any]] = []
+            if not is_blocked:
+                visible_trips = [
+                    t
+                    for t in self._store.trips.values()
+                    if t.user_id == owner_id
+                    and (
+                        is_self
+                        or (
+                            t.status == "published"
+                            and (
+                                t.visibility == "public"
+                                or (t.visibility == "followers" and is_following)
+                            )
+                        )
+                    )
+                ]
+                visible_trips.sort(key=lambda t: t.started_at, reverse=True)
+                trips = [
+                    PrivacySanitizer.sanitize_trip_feed_item(
+                        t,
+                        author_handle=profile.handle,
+                        author_name=profile.display_name,
+                        author_avatar_preset=profile.avatar_preset_id,
+                    )
+                    for t in visible_trips[:20]
+                ]
             return {
                 "profile": PrivacySanitizer.sanitize_profile_public(profile),
                 "level_progress": compute_level_progress(profile.total_points),
+                "followers_count": followers_count,
+                "following_count": following_count,
+                "is_following": is_following,
+                "is_blocked": is_blocked,
+                "is_self": is_self,
                 "badges": badges,
+                "trips": trips,
                 "gallery": snaps,
             }
 
@@ -791,6 +928,10 @@ class ProfileService:
             }
 
     def delete_account(self, user_id: str, request_id: str) -> None:
+        # Delete the remote Supabase Auth user first when configured so failures never leave half-deleted state.
+        if self._supabase_admin is not None:
+            self._supabase_admin.delete_auth_user(user_id, request_id=request_id)
+
         now = _utcnow()
         keys_to_delete: list[str] = []
         with self._store.lock:
@@ -804,8 +945,21 @@ class ProfileService:
                 if acc.user_id == user_id:
                     self._store.accounts_by_email.pop(acc_email, None)
                     self._store.email_otps.pop(acc_email, None)
+            # Revoke active refresh tokens.
+            for rec in self._store.refresh_tokens.values():
+                if rec.user_id == user_id and rec.revoked_at is None:
+                    rec.revoked_at = now
             self._store.profiles_by_id[user_id] = profile.model_copy(
-                update={"deleted_at": now, "updated_at": now}
+                update={
+                    "handle": None,
+                    "display_name": "Deleted Explorer",
+                    "bio": "",
+                    "avatar_data_url": None,
+                    "home_lat": None,
+                    "home_lng": None,
+                    "deleted_at": now,
+                    "updated_at": now,
+                }
             )
             # Purge user's public/social artifacts on account deletion (store compliance).
             keys_to_delete = [
@@ -815,8 +969,58 @@ class ProfileService:
             ]
             self._store.pulse_posts = [p for p in self._store.pulse_posts if p.user_id != user_id]
             self._store.gallery_snaps = [s for s in self._store.gallery_snaps if s.user_id != user_id]
+            self._store.user_badges = [b for b in self._store.user_badges if b.user_id != user_id]
             self._store.nominations = [n for n in self._store.nominations if n.user_id != user_id]
             self._store.mystery_by_user.pop(user_id, None)
+            self._store.follows_by_user.pop(user_id, None)
+            for followees in self._store.follows_by_user.values():
+                followees.discard(user_id)
+            self._store.blocks_by_user.pop(user_id, None)
+            for blocked_set in self._store.blocks_by_user.values():
+                blocked_set.discard(user_id)
+            self._store.notifications_by_user.pop(user_id, None)
+            # Delete user's trips and clean up trip likes/comments.
+            deleted_trip_ids = [
+                tid for tid, trip in self._store.trips.items() if trip.user_id == user_id
+            ]
+            for tid in deleted_trip_ids:
+                self._store.trips.pop(tid, None)
+                self._store.trip_points_by_trip.pop(tid, None)
+                self._store.trip_comments_by_trip.pop(tid, None)
+                self._store.trip_likes_by_trip.pop(tid, None)
+            for tid, likes in self._store.trip_likes_by_trip.items():
+                if user_id in likes:
+                    likes.discard(user_id)
+                    trip_row = self._store.trips.get(tid)
+                    if trip_row is not None:
+                        self._store.trips[tid] = trip_row.model_copy(
+                            update={"like_count": max(0, trip_row.like_count - 1)}
+                        )
+            for tid, trip_comments in self._store.trip_comments_by_trip.items():
+                remaining_before = sum(1 for c in trip_comments if c.deleted_at is None)
+                self._store.trip_comments_by_trip[tid] = [
+                    c for c in trip_comments if c.user_id != user_id
+                ]
+                remaining_after = sum(
+                    1 for c in self._store.trip_comments_by_trip[tid] if c.deleted_at is None
+                )
+                trip_row = self._store.trips.get(tid)
+                if trip_row is not None and remaining_after != remaining_before:
+                    self._store.trips[tid] = trip_row.model_copy(
+                        update={"comment_count": remaining_after}
+                    )
+            # Delete user's pulse comments.
+            for pid, comments in self._store.comments_by_post.items():
+                self._store.comments_by_post[pid] = [c for c in comments if c.user_id != user_id]
+            # Remove user's media assets records and queue any raw/processed keys for deletion.
+            for media_id, asset in list(self._store.media_assets.items()):
+                if asset.owner_user_id == user_id:
+                    if asset.raw_object_key:
+                        keys_to_delete.append(asset.raw_object_key)
+                    for variant_key in asset.variants.values():
+                        if variant_key:
+                            keys_to_delete.append(variant_key)
+                    self._store.media_assets.pop(media_id, None)
             self._store.audit_logs.append(
                 AuditLogEntry(
                     id=str(uuid.uuid4()),
@@ -1000,11 +1204,13 @@ class CheckInService:
         settings: Settings,
         media: MediaService,
         object_store: Any | None = None,
+        supabase_admin: Any | None = None,
     ) -> None:
         self._store = store
         self._settings = settings
         self._media = media
         self._object_store = object_store
+        self._supabase_admin = supabase_admin
 
     def create_intent(self, user_id: str, quest_id: str, spot_id: str) -> CheckInNonce:
         now = _utcnow()

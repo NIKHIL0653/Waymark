@@ -217,21 +217,21 @@ class SocialService:
                     items[i] = n.model_copy(update={"read_at": now})
             return {"unread_count": 0}
 
-    def block(self, actor_id: str, raw_handle: str) -> dict[str, Any]:
+    def block(self, actor_id: str, raw_identifier: str) -> dict[str, Any]:
         with self._store.lock:
-            target_id = self._resolve_user_by_handle(raw_handle)
+            target_id = self._resolve_user_by_id_or_handle(raw_identifier)
             if actor_id == target_id:
                 raise ValidationDomainError("You cannot block yourself.")
             self._store.blocks_by_user.setdefault(actor_id, set()).add(target_id)
             self._store.follows_by_user.setdefault(actor_id, set()).discard(target_id)
             self._store.follows_by_user.setdefault(target_id, set()).discard(actor_id)
-            return {"blocked": True}
+            return {"blocked": True, "target_user_id": target_id}
 
-    def unblock(self, actor_id: str, raw_handle: str) -> dict[str, Any]:
+    def unblock(self, actor_id: str, raw_identifier: str) -> dict[str, Any]:
         with self._store.lock:
-            target_id = self._resolve_user_by_handle(raw_handle)
+            target_id = self._resolve_user_by_id_or_handle(raw_identifier)
             self._store.blocks_by_user.setdefault(actor_id, set()).discard(target_id)
-            return {"blocked": False}
+            return {"blocked": False, "target_user_id": target_id}
 
     def submit_report(
         self,
@@ -241,7 +241,7 @@ class SocialService:
         reason: str,
         details: str = "",
     ) -> dict[str, Any]:
-        if target_kind not in {"post", "comment", "user"}:
+        if target_kind not in {"trip", "post", "comment", "user"}:
             raise ValidationDomainError("Invalid report target.")
         clean_reason = reason.strip()
         if not (2 <= len(clean_reason) <= 40):

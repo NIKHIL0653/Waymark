@@ -219,3 +219,24 @@ export type TripFeedItemDto = ApiSchemas['TripFeedItemDto'];
 export type TripDetailDto = ApiSchemas['TripDetailDto'];
 export type TripCompleteResponseDto = ApiSchemas['TripCompleteResponse'];
 export type TripFeedResponseDto = ApiSchemas['PaginatedTripsFeedResponse'];
+export type UpdateProfileRequestDto = ApiSchemas['UpdateProfileRequest'];
+export type ReportTargetKind = ApiSchemas['ReportCreateRequest']['target_kind'];
+
+export interface UserProfileDetailDto {
+  profile: ProfilePublic;
+  level_progress: {
+    explorer_level: number;
+    xp_in_level: number;
+    xp_per_level: number;
+    points_to_next_level: number;
+    level_progress: number;
+  };
+  followers_count: number;
+  following_count: number;
+  is_following: boolean;
+  is_blocked: boolean;
+  is_self: boolean;
+  badges: UserBadgeModel[];
+  trips: TripFeedItemDto[];
+  gallery: GallerySnapModel[];
+}

@@ -4,6 +4,7 @@ import * as Google from 'expo-auth-session/providers/google';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import {
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -19,6 +20,7 @@ import { useToast } from '@/components/ui/ToastProvider';
 import { isOAuthConfigured, OAuthProvider } from '@/services/oauth';
 import { isSupabaseAuthConfigured } from '@/services/supabase';
 import { BrandSplashMark } from '@/screens/SplashScreen';
+import { PRIVACY_POLICY_URL, TERMS_URL } from '@/screens/SettingsModal';
 import { Button, InputField } from '@/components/ui/Primitives';
 import { theme } from '@/theme/tokens';
 
@@ -524,8 +526,20 @@ export function AuthScreen({
         <View style={styles.legalBlock}>
           <Text style={styles.legalText}>
             By continuing, you agree to our{' '}
-            <Text style={styles.legalLink}>Terms of Service</Text> and{' '}
-            <Text style={styles.legalLink}>Privacy Policy</Text>.
+            <Text
+              style={styles.legalLink}
+              onPress={() => void Linking.openURL(TERMS_URL)}
+            >
+              Terms of Service
+            </Text>{' '}
+            and{' '}
+            <Text
+              style={styles.legalLink}
+              onPress={() => void Linking.openURL(PRIVACY_POLICY_URL)}
+            >
+              Privacy Policy
+            </Text>
+            .
           </Text>
           <View style={styles.privacyRow}>
             <ShieldCheck size={14} color={theme.colors.accent} strokeWidth={2} />

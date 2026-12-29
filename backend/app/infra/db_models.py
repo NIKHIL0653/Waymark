@@ -428,3 +428,61 @@ class TripCommentRow(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class UserBlockRow(Base):
+    """M6 user block edge (`app.blocks`)."""
+
+    __tablename__ = "blocks"
+    __table_args__ = (
+        CheckConstraint("blocker_id <> blocked_id", name="ck_blocks_no_self_block"),
+        Index("idx_blocks_blocked_id", "blocked_id"),
+        {"schema": "app"},
+    )
+
+    blocker_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("app.users_profile.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    blocked_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("app.users_profile.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class ContentReportRow(Base):
+    """M6 UGC content report (`app.reports`)."""
+
+    __tablename__ = "reports"
+    __table_args__ = (
+        CheckConstraint(
+            "target_kind IN ('trip', 'post', 'comment', 'user')",
+            name="ck_reports_target_kind",
+        ),
+        CheckConstraint(
+            "status IN ('open', 'reviewed', 'actioned', 'dismissed')",
+            name="ck_reports_status",
+        ),
+        Index("idx_reports_status_created", "status", "created_at"),
+        {"schema": "app"},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    reporter_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("app.users_profile.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    target_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    target_id: Mapped[str] = mapped_column(Text, nullable=False)
+    reason: Mapped[str] = mapped_column(String(40), nullable=False)
+    details: Mapped[str] = mapped_column(String(300), nullable=False, server_default="", default="")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="open", default="open")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

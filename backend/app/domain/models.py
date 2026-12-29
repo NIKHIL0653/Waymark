@@ -81,7 +81,7 @@ class NotificationRecord(BaseModel):
 class ReportRecord(BaseModel):
     id: str
     reporter_id: str
-    target_kind: Literal["post", "comment", "user"]
+    target_kind: Literal["trip", "post", "comment", "user"]
     target_id: str
     reason: str
     details: str = ""
