@@ -144,13 +144,26 @@ def test_alembic_m1_migration_roundtrip() -> None:
         assert rev_res.newly_completed_quest_ids == []
         assert rev_res.newly_awarded_badge_ids == []
 
-        # Forward track must complete the quest and insert app.user_badges with spot_id=NULL
+        # Photo-less forward track must NOT complete the photo-required summit waypoint/quest
+        fwd_no_photo = repo.evaluate_in_transaction(
+            user_id=test_user_id,
+            points=[(wp0.lat, wp0.lng), (wp1.lat, wp1.lng), (wp2.lat, wp2.lng)],
+            trip_id=None,
+            verification_method="gps_track",
+            now=now,
+        )
+        assert fwd_no_photo.newly_completed_quest_ids == []
+        assert fwd_no_photo.newly_awarded_badge_ids == []
+        assert fwd_no_photo.xp_earned == 0
+
+        # Forward track WITH photo verification must complete the quest and insert app.user_badges with spot_id=NULL
         fwd_res = repo.evaluate_in_transaction(
             user_id=test_user_id,
             points=[(wp0.lat, wp0.lng), (wp1.lat, wp1.lng), (wp2.lat, wp2.lng)],
             trip_id=None,
             verification_method="gps_track",
             now=now,
+            has_photo=True,
         )
         assert triund.slug in fwd_res.newly_completed_quest_ids
         assert triund.badge.slug in fwd_res.newly_awarded_badge_ids

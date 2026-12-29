@@ -41,7 +41,7 @@ def deterministic_id(kind: str, slug: str) -> uuid.UUID:
 
 
 class BadgeSeedSpec(BaseModel):
-    slug: str = Field(min_length=2, max_length=100)
+    slug: str = Field(min_length=2, max_length=64)
     name: str = Field(min_length=1, max_length=100)
     description: str = ""
     tier: str = Field(pattern=r"^(bronze|silver|gold|obsidian)$")
@@ -67,7 +67,7 @@ class WaypointSeedSpec(BaseModel):
 
 
 class QuestSeedSpec(BaseModel):
-    slug: str = Field(min_length=2, max_length=100)
+    slug: str = Field(min_length=2, max_length=64)
     title: str = Field(min_length=1, max_length=120)
     description: str = ""
     region: str = Field(min_length=1, max_length=80)

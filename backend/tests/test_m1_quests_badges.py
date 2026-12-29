@@ -138,12 +138,23 @@ def test_ordered_quest_enforces_sequence() -> None:
     assert res_reverse.newly_awarded_badge_ids == []
     assert len(hook_results) == 0
 
-    # Visiting wp0 -> wp1 -> wp2 as a forward LineString completes remaining waypoints and awards badge + XP
-    res_full = service.evaluate_linestring(
+    # Forward LineString without photo completes wp1 but MUST NOT complete photo-required wp2
+    res_no_photo = service.evaluate_linestring(
         user_id="u1",
         coordinates=[(wp0.lat, wp0.lng), (wp1.lat, wp1.lng), (wp2.lat, wp2.lng)],
     )
-    assert len(res_full.newly_completed_waypoint_ids) == 2
+    assert res_no_photo.newly_completed_waypoint_ids == [wp1.id]
+    assert res_no_photo.newly_completed_quest_ids == []
+    assert res_no_photo.newly_awarded_badge_ids == []
+    assert len(hook_results) == 0
+
+    # Visiting wp0 -> wp1 -> wp2 WITH photo verification completes wp2 and awards badge + XP
+    res_full = service.evaluate_linestring(
+        user_id="u1",
+        coordinates=[(wp0.lat, wp0.lng), (wp1.lat, wp1.lng), (wp2.lat, wp2.lng)],
+        has_photo=True,
+    )
+    assert res_full.newly_completed_waypoint_ids == [wp2.id]
     assert "triund-ridge-ascent" in res_full.newly_completed_quest_ids
     assert triund.badge_id in res_full.newly_awarded_badge_ids
     assert res_full.xp_earned == 150
@@ -153,6 +164,7 @@ def test_ordered_quest_enforces_sequence() -> None:
     res_dup = service.evaluate_linestring(
         user_id="u1",
         coordinates=[(wp0.lat, wp0.lng), (wp1.lat, wp1.lng), (wp2.lat, wp2.lng)],
+        has_photo=True,
     )
     assert res_dup.newly_completed_quest_ids == []
     assert res_dup.xp_earned == 0

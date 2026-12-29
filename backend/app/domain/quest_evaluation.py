@@ -51,6 +51,7 @@ class QuestEvaluationRepository(Protocol):
         trip_id: str | None,
         verification_method: str,
         now: datetime,
+        has_photo: bool = False,
     ) -> EvaluationResult: ...
 
 
@@ -68,6 +69,7 @@ class PostGISQuestEvaluationRepository:
         trip_id: str | None,
         verification_method: str,
         now: datetime,
+        has_photo: bool = False,
     ) -> EvaluationResult:
         from geoalchemy2 import Geometry
         from sqlalchemy import case, cast, func, literal, select
@@ -87,6 +89,7 @@ class PostGISQuestEvaluationRepository:
         if not points:
             return EvaluationResult(user_id=user_id, trip_id=trip_id)
 
+        photo_verified = has_photo or verification_method == "gps_photo"
         user_uuid = uuid.UUID(user_id)
         trip_uuid = uuid.UUID(trip_id) if trip_id else None
 
@@ -194,11 +197,18 @@ class PostGISQuestEvaluationRepository:
                         if last_hit_pos is not None and pos < last_hit_pos:
                             # Track reached this waypoint earlier than the prior required waypoint
                             break
+                        if wp.requires_photo and not photo_verified:
+                            # Stop at first uncompleted waypoint requiring photo evidence
+                            break
                         eligible_wps.append(wp)
                         existing_wp_ids.add(wp.id)
                         last_hit_pos = pos
                 else:
-                    eligible_wps = [w for w in matched_wps if w.id not in existing_wp_ids]
+                    eligible_wps = [
+                        w
+                        for w in matched_wps
+                        if w.id not in existing_wp_ids and (photo_verified or not w.requires_photo)
+                    ]
 
                 # 2. Idempotent waypoint completion inserts (ON CONFLICT DO NOTHING)
                 for wp in eligible_wps:
@@ -306,6 +316,7 @@ class InMemoryQuestEvaluationRepository:
         trip_id: str | None,
         verification_method: str,
         now: datetime,
+        has_photo: bool = False,
     ) -> EvaluationResult:
         from app.domain.models import CheckInRecord, UserBadge
         from app.domain.privacy import bucket_relative_time
@@ -313,6 +324,7 @@ class InMemoryQuestEvaluationRepository:
         if not points:
             return EvaluationResult(user_id=user_id, trip_id=trip_id)
 
+        photo_verified = has_photo or verification_method == "gps_photo"
         new_wp_ids: list[str] = []
         new_quest_ids: list[str] = []
         new_badge_ids: list[str] = []
@@ -364,6 +376,8 @@ class InMemoryQuestEvaluationRepository:
                         )
                         if next_hit is None:
                             break
+                        if getattr(spot, "requires_photo", False) and not photo_verified:
+                            break
                         eligible_spots.append(spot)
                         completed_for_quest.add(spot.id)
                         cursor = next_hit
@@ -371,7 +385,9 @@ class InMemoryQuestEvaluationRepository:
                     eligible_spots = [
                         s
                         for s in ordered_spots
-                        if s.id in matched_indices and s.id not in completed_for_quest
+                        if s.id in matched_indices
+                        and s.id not in completed_for_quest
+                        and (photo_verified or not getattr(s, "requires_photo", False))
                     ]
 
                 for spot in eligible_spots:
@@ -453,6 +469,7 @@ class QuestEvaluationService:
         trip_id: str | None = None,
         verification_method: str = "gps",
         now: datetime | None = None,
+        has_photo: bool = False,
     ) -> EvaluationResult:
         return self._run(
             user_id=user_id,
@@ -460,6 +477,7 @@ class QuestEvaluationService:
             trip_id=trip_id,
             verification_method=verification_method,
             now=now,
+            has_photo=has_photo,
         )
 
     def evaluate_linestring(
@@ -470,6 +488,7 @@ class QuestEvaluationService:
         trip_id: str | None = None,
         verification_method: str = "gps_track",
         now: datetime | None = None,
+        has_photo: bool = False,
     ) -> EvaluationResult:
         return self._run(
             user_id=user_id,
@@ -477,6 +496,7 @@ class QuestEvaluationService:
             trip_id=trip_id,
             verification_method=verification_method,
             now=now,
+            has_photo=has_photo,
         )
 
     def _run(
@@ -487,6 +507,7 @@ class QuestEvaluationService:
         trip_id: str | None,
         verification_method: str,
         now: datetime | None,
+        has_photo: bool = False,
     ) -> EvaluationResult:
         result = self._repo.evaluate_in_transaction(
             user_id=user_id,
@@ -494,6 +515,7 @@ class QuestEvaluationService:
             trip_id=trip_id,
             verification_method=verification_method,
             now=now or _utcnow(),
+            has_photo=has_photo,
         )
         if result.newly_completed_quest_ids:
             for hook in self._hooks:
