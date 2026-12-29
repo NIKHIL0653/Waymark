@@ -576,10 +576,13 @@ class PostGISTripRepository:
         user_id: str,
         completed_at: datetime,
     ) -> CompleteTripData:
-        from sqlalchemy import func, select, text
+        from geoalchemy2 import Geometry
+        from sqlalchemy import cast, func, select, text
 
         from app.infra.database import session_scope
         from app.infra.db_models import TripPointRow, TripRow
+
+        point_geom = cast(TripPointRow.location, Geometry)
 
         try:
             trip_uuid = uuid.UUID(trip_id)
@@ -611,12 +614,8 @@ class PostGISTripRepository:
                 session.flush()
                 retry_rows = session.execute(
                     select(
-                        func.ST_Y(func.ST_GeomFromWKB(func.ST_AsEWKB(TripPointRow.location))).label(
-                            "lat"
-                        ),
-                        func.ST_X(func.ST_GeomFromWKB(func.ST_AsEWKB(TripPointRow.location))).label(
-                            "lng"
-                        ),
+                        func.ST_Y(point_geom).label("lat"),
+                        func.ST_X(point_geom).label("lng"),
                     )
                     .where(TripPointRow.trip_id == trip_uuid)
                     .order_by(TripPointRow.seq)
@@ -633,9 +632,9 @@ class PostGISTripRepository:
                 select(
                     TripPointRow.seq,
                     TripPointRow.recorded_at,
-                    func.ST_Y(func.ST_GeomFromWKB(func.ST_AsEWKB(TripPointRow.location))).label("lat"),
-                    func.ST_X(func.ST_GeomFromWKB(func.ST_AsEWKB(TripPointRow.location))).label("lng"),
-                    func.ST_Z(func.ST_GeomFromWKB(func.ST_AsEWKB(TripPointRow.location))).label("alt"),
+                    func.ST_Y(point_geom).label("lat"),
+                    func.ST_X(point_geom).label("lng"),
+                    func.ST_Z(point_geom).label("alt"),
                 )
                 .where(TripPointRow.trip_id == trip_uuid)
                 .order_by(TripPointRow.seq)
