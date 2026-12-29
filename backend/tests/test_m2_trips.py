@@ -599,3 +599,64 @@ def test_alembic_0003_migration_is_separate_from_0002() -> None:
     )
     assert "quest_evaluated_at" not in mig_0002
     assert "quest_eval_claimed_at" not in mig_0002
+
+
+def test_stale_evaluator_cannot_release_or_mark_newer_lease() -> None:
+    from app.domain.trip_service import InMemoryTripRepository
+
+    app = _make_app()
+    client = TestClient(app)
+    token, user_id = _signup_and_onboard(client, "fenced_lease_m2@example.com", "fencedlease")
+
+    trip_id = client.post(
+        "/v1/trips",
+        headers=_auth(token),
+        json={"title": "Fenced Lease Trip", "visibility": "private"},
+    ).json()["data"]["id"]
+    client.post(
+        f"/v1/trips/{trip_id}/points/batch",
+        headers=_auth(token),
+        json={
+            "client_batch_id": "fenced-lease-batch",
+            "points": [
+                {"seq": 0, "recorded_at": _ts(0), "lat": 38.7117, "lng": -9.1393},
+                {"seq": 1, "recorded_at": _ts(60), "lat": 38.7160, "lng": -9.1300},
+            ],
+        },
+    )
+
+    repo = InMemoryTripRepository(app.state.store)
+    t0 = datetime.now(UTC) - timedelta(seconds=65)
+    t65 = t0 + timedelta(seconds=65)
+    t67 = t0 + timedelta(seconds=67)
+
+    # Request A claims at t=0
+    claim_a = repo.finalize_trip(trip_id=trip_id, user_id=user_id, completed_at=t0)
+    assert claim_a.claimed_at == t0
+    assert len(claim_a.coordinates) == 2
+
+    # Request A stalls past 60s; Request B steals the lease at t=65
+    claim_b = repo.finalize_trip(trip_id=trip_id, user_id=user_id, completed_at=t65)
+    assert claim_b.already_published is True
+    assert claim_b.claimed_at == t65
+    assert len(claim_b.coordinates) == 2
+
+    # Request A fails at t=66 and attempts to release/mark with its stale claim token
+    repo.release_quest_evaluation_claim(trip_id=trip_id, claimed_at=t0)
+    repo.mark_quest_evaluated(trip_id=trip_id, evaluated_at=t65, claimed_at=t0)
+
+    # Request B's active lease must remain intact, blocking Request C at t=67
+    trip_after_stale = app.state.store.trips[trip_id]
+    assert trip_after_stale.quest_eval_claimed_at == t65
+    assert trip_after_stale.quest_evaluated_at is None
+
+    claim_c = repo.finalize_trip(trip_id=trip_id, user_id=user_id, completed_at=t67)
+    assert claim_c.already_published is True
+    assert claim_c.coordinates == []
+    assert claim_c.claimed_at is None
+
+    # Request B succeeds and marks evaluated using its matching claim token
+    repo.mark_quest_evaluated(trip_id=trip_id, evaluated_at=t67, claimed_at=t65)
+    trip_done = app.state.store.trips[trip_id]
+    assert trip_done.quest_evaluated_at == t67
+    assert trip_done.quest_eval_claimed_at is None

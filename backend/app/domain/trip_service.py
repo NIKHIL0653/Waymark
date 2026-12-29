@@ -145,6 +145,7 @@ class CompleteTripData:
     trip: Trip
     coordinates: list[Coordinate]
     already_published: bool
+    claimed_at: datetime | None = None
 
 
 class TripRepository(Protocol):
@@ -180,9 +181,11 @@ class TripRepository(Protocol):
         completed_at: datetime,
     ) -> CompleteTripData: ...
 
-    def mark_quest_evaluated(self, *, trip_id: str, evaluated_at: datetime) -> None: ...
+    def mark_quest_evaluated(
+        self, *, trip_id: str, evaluated_at: datetime, claimed_at: datetime
+    ) -> None: ...
 
-    def release_quest_evaluation_claim(self, *, trip_id: str) -> None: ...
+    def release_quest_evaluation_claim(self, *, trip_id: str, claimed_at: datetime) -> None: ...
 
     def list_public_feed(self, *, page: int, page_size: int) -> tuple[list[Trip], int]: ...
 
@@ -318,6 +321,7 @@ class InMemoryTripRepository:
                     trip=claimed,
                     coordinates=retry_coords,
                     already_published=True,
+                    claimed_at=completed_at,
                 )
 
             pts_map = self._store.trip_points_by_trip.get(trip_id, {})
@@ -360,20 +364,35 @@ class InMemoryTripRepository:
                 }
             )
             self._store.trips[trip_id] = published
-            return CompleteTripData(trip=published, coordinates=coords, already_published=False)
+            return CompleteTripData(
+                trip=published,
+                coordinates=coords,
+                already_published=False,
+                claimed_at=completed_at,
+            )
 
-    def mark_quest_evaluated(self, *, trip_id: str, evaluated_at: datetime) -> None:
+    def mark_quest_evaluated(
+        self, *, trip_id: str, evaluated_at: datetime, claimed_at: datetime
+    ) -> None:
         with self._store.lock:
             trip = self._store.trips.get(trip_id)
-            if trip is not None and trip.quest_evaluated_at is None:
+            if (
+                trip is not None
+                and trip.quest_evaluated_at is None
+                and trip.quest_eval_claimed_at == claimed_at
+            ):
                 self._store.trips[trip_id] = trip.model_copy(
                     update={"quest_evaluated_at": evaluated_at, "quest_eval_claimed_at": None}
                 )
 
-    def release_quest_evaluation_claim(self, *, trip_id: str) -> None:
+    def release_quest_evaluation_claim(self, *, trip_id: str, claimed_at: datetime) -> None:
         with self._store.lock:
             trip = self._store.trips.get(trip_id)
-            if trip is not None and trip.quest_evaluated_at is None:
+            if (
+                trip is not None
+                and trip.quest_evaluated_at is None
+                and trip.quest_eval_claimed_at == claimed_at
+            ):
                 self._store.trips[trip_id] = trip.model_copy(
                     update={"quest_eval_claimed_at": None}
                 )
@@ -607,6 +626,7 @@ class PostGISTripRepository:
                     trip=_row_to_trip(trip),
                     coordinates=retry_coords,
                     already_published=True,
+                    claimed_at=completed_at,
                 )
 
             pts_rows = session.execute(
@@ -707,9 +727,16 @@ class PostGISTripRepository:
             trip.status = "published"
             trip.quest_eval_claimed_at = completed_at
             session.flush()
-            return CompleteTripData(trip=_row_to_trip(trip), coordinates=coords, already_published=False)
+            return CompleteTripData(
+                trip=_row_to_trip(trip),
+                coordinates=coords,
+                already_published=False,
+                claimed_at=completed_at,
+            )
 
-    def mark_quest_evaluated(self, *, trip_id: str, evaluated_at: datetime) -> None:
+    def mark_quest_evaluated(
+        self, *, trip_id: str, evaluated_at: datetime, claimed_at: datetime
+    ) -> None:
         from sqlalchemy import update
 
         from app.infra.database import session_scope
@@ -722,11 +749,15 @@ class PostGISTripRepository:
         with session_scope(self._session_factory) as session:
             session.execute(
                 update(TripRow)
-                .where(TripRow.id == trip_uuid, TripRow.quest_evaluated_at.is_(None))
+                .where(
+                    TripRow.id == trip_uuid,
+                    TripRow.quest_evaluated_at.is_(None),
+                    TripRow.quest_eval_claimed_at == claimed_at,
+                )
                 .values(quest_evaluated_at=evaluated_at, quest_eval_claimed_at=None)
             )
 
-    def release_quest_evaluation_claim(self, *, trip_id: str) -> None:
+    def release_quest_evaluation_claim(self, *, trip_id: str, claimed_at: datetime) -> None:
         from sqlalchemy import update
 
         from app.infra.database import session_scope
@@ -739,7 +770,11 @@ class PostGISTripRepository:
         with session_scope(self._session_factory) as session:
             session.execute(
                 update(TripRow)
-                .where(TripRow.id == trip_uuid, TripRow.quest_evaluated_at.is_(None))
+                .where(
+                    TripRow.id == trip_uuid,
+                    TripRow.quest_evaluated_at.is_(None),
+                    TripRow.quest_eval_claimed_at == claimed_at,
+                )
                 .values(quest_eval_claimed_at=None)
             )
 
@@ -850,7 +885,8 @@ class TripService:
             completed_at=_utcnow(),
         )
         eval_result = EvaluationResult(user_id=user_id, trip_id=trip_id)
-        if finalized.coordinates:
+        if finalized.coordinates and finalized.claimed_at is not None:
+            claimed_at = finalized.claimed_at
             evaluated_at = finalized.trip.ended_at or _utcnow()
             try:
                 eval_result = self._quest_eval.evaluate_linestring(
@@ -861,9 +897,11 @@ class TripService:
                     now=evaluated_at,
                 )
             except Exception:
-                self._repo.release_quest_evaluation_claim(trip_id=trip_id)
+                self._repo.release_quest_evaluation_claim(trip_id=trip_id, claimed_at=claimed_at)
                 raise
-            self._repo.mark_quest_evaluated(trip_id=trip_id, evaluated_at=evaluated_at)
+            self._repo.mark_quest_evaluated(
+                trip_id=trip_id, evaluated_at=evaluated_at, claimed_at=claimed_at
+            )
         newly_awarded_badges = self._resolve_badges(eval_result.newly_awarded_badge_ids)
         return {
             "trip": self._serialize_detail(finalized.trip, viewer_id=user_id),

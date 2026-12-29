@@ -282,18 +282,37 @@ def test_postgis_trip_repository_roundtrip() -> None:
             )
         assert exc_info2.value.code == "trip_not_recording"
 
+        assert finalized.claimed_at is not None
+
         # Active lease blocks concurrent re-evaluation until released or expired
         retry_locked = repo.finalize_trip(trip_id=trip.id, user_id=owner_id, completed_at=now)
         assert retry_locked.already_published is True
         assert retry_locked.coordinates == []
+        assert retry_locked.claimed_at is None
 
-        # Releasing the claim lets the next retry re-claim and return coordinates
-        repo.release_quest_evaluation_claim(trip_id=trip.id)
+        # Stale claim token must NOT release or mark the active lease
+        stale_claim = now - timedelta(seconds=120)
+        repo.release_quest_evaluation_claim(trip_id=trip.id, claimed_at=stale_claim)
+        still_locked = repo.finalize_trip(trip_id=trip.id, user_id=owner_id, completed_at=now)
+        assert still_locked.already_published is True
+        assert still_locked.coordinates == []
+
+        # Releasing with the matching claim lets the next retry re-claim and return coordinates
+        repo.release_quest_evaluation_claim(trip_id=trip.id, claimed_at=finalized.claimed_at)
         retry_pending = repo.finalize_trip(trip_id=trip.id, user_id=owner_id, completed_at=now)
         assert retry_pending.already_published is True
         assert len(retry_pending.coordinates) == 10
+        assert retry_pending.claimed_at is not None
 
-        repo.mark_quest_evaluated(trip_id=trip.id, evaluated_at=now)
+        # Stale mark must NOT mark the trip as evaluated
+        repo.mark_quest_evaluated(trip_id=trip.id, evaluated_at=now, claimed_at=stale_claim)
+        after_stale_mark = repo.get_trip(trip.id)
+        assert after_stale_mark is not None
+        assert after_stale_mark.quest_evaluated_at is None
+
+        repo.mark_quest_evaluated(
+            trip_id=trip.id, evaluated_at=now, claimed_at=retry_pending.claimed_at
+        )
         retry_done = repo.finalize_trip(trip_id=trip.id, user_id=owner_id, completed_at=now)
         assert retry_done.already_published is True
         assert retry_done.coordinates == []
