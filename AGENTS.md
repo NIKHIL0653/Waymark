@@ -44,4 +44,5 @@ Enforceable rules for all coding agents working in this repository.
   cd backend && uv run ruff check . && uv run --extra dev mypy app && uv run pytest -v
   cd mobile && npx tsc --noEmit
   ```
+- Whenever a task modifies migrations, SQLAlchemy models, or PostGIS queries, run pytest with `DATABASE_URL` set to a local/test PostGIS instance using the same extras as CI (`uv run --extra dev --extra gcp pytest -v`) and explicitly report if `test_postgres_integration.py` was skipped instead of passed.
 - Update `CHANGELOG.md` under `[Unreleased]` for user-facing changes.

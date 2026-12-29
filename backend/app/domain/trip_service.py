@@ -582,7 +582,7 @@ class PostGISTripRepository:
         from app.infra.database import session_scope
         from app.infra.db_models import TripPointRow, TripRow
 
-        point_geom = cast(TripPointRow.location, Geometry)
+        point_geom = cast(TripPointRow.location, Geometry("POINTZ", srid=4326))
 
         try:
             trip_uuid = uuid.UUID(trip_id)
