@@ -176,3 +176,39 @@ test('M5.5: shouldKeepPoint enforces 25m accuracy cap and rejects multipath spee
   };
   assert.equal(shouldKeepPoint(start, validWalk), true);
 });
+
+// P1 #1: BoardScreen filters completed trips to current user and surfaces errors
+test('M5.5 P1 #1: BoardScreen filters own trips, uses feed_polyline, and surfaces tripsError', () => {
+  const boardSrc = readMobileFile('src/screens/BoardScreen.tsx');
+  assert.match(boardSrc, /items\.filter\(\(t\) => t\.author_handle === profile\.handle\)/);
+  assert.match(boardSrc, /setTripsError\(/);
+  assert.match(boardSrc, /<ErrorBanner message=\{tripsError\} onRetry=\{loadCompletedTrips\} \/>/);
+  assert.doesNotMatch(boardSrc, /trip\.detail_polyline/);
+});
+
+// P1 #2: Generated OpenAPI types include trip DTOs and domain.ts aliases them
+test('M5.5 P1 #2: domain.ts aliases regenerated OpenAPI trip DTOs', () => {
+  const domainSrc = readMobileFile('src/types/domain.ts');
+  const genSrc = readMobileFile('src/types/api.generated.ts');
+  assert.match(domainSrc, /export type TripFeedItemDto = ApiSchemas\['TripFeedItemDto'\];/);
+  assert.match(domainSrc, /export type TripDetailDto = ApiSchemas\['TripDetailDto'\];/);
+  assert.match(domainSrc, /export type TripCompleteResponseDto = ApiSchemas\['TripCompleteResponse'\];/);
+  assert.match(domainSrc, /export type TripFeedResponseDto = ApiSchemas\['PaginatedTripsFeedResponse'\];/);
+  assert.match(genSrc, /PaginatedTripsFeedResponse:/);
+  assert.match(genSrc, /TripFeedItemDto:/);
+  assert.match(genSrc, /TripDetailDto:/);
+  assert.match(genSrc, /duration_seconds\?: number \| null;/);
+});
+
+// P1 #3: TripDetailModal formats duration_seconds instead of ended_bucket
+test('M5.5 P1 #3: TripDetailModal formats duration_seconds and never uses ended_bucket as duration', () => {
+  const detailSrc = readMobileFile('src/screens/TripDetailModal.tsx');
+  assert.match(detailSrc, /formatDurationSeconds\(durationSeconds\)/);
+  assert.doesNotMatch(detailSrc, /durationLabel\s*=\s*trip\?\.ended_bucket/);
+});
+
+// P1 #4: ShareStudioModal disables draw animation to avoid captureRef race
+test('M5.5 P1 #4: ShareStudioModal renders ShareCardTemplate with animated={false}', () => {
+  const studioSrc = readMobileFile('src/components/share/ShareStudioModal.tsx');
+  assert.match(studioSrc, /<ShareCardTemplate[\s\S]*?animated=\{false\}/);
+});

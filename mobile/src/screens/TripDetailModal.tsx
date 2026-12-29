@@ -17,12 +17,24 @@ import { useApp } from '@/context/AppContext';
 import { apiRequest } from '@/services/api';
 import { triggerLightHaptic } from '@/services/shareStudio';
 import { theme } from '@/theme/tokens';
-import type { TripDetailDto } from '@/types/domain';
+import type { TripDetailDto, TripFeedItemDto } from '@/types/domain';
+
+function formatDurationSeconds(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
+    return '—';
+  }
+  const totalMinutes = Math.round(seconds / 60);
+  if (totalMinutes < 1) return '< 1m';
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (hours === 0) return `${mins}m`;
+  return `${hours}h ${String(mins).padStart(2, '0')}m`;
+}
 
 export interface TripDetailModalProps {
   visible: boolean;
   tripId: string | null;
-  initialTrip?: TripDetailDto | null;
+  initialTrip?: TripDetailDto | TripFeedItemDto | null;
   onClose: () => void;
 }
 
@@ -33,7 +45,7 @@ export function TripDetailModal({
   onClose,
 }: TripDetailModalProps): React.ReactElement {
   const { token } = useApp();
-  const [trip, setTrip] = useState<TripDetailDto | null>(initialTrip);
+  const [trip, setTrip] = useState<TripDetailDto | TripFeedItemDto | null>(initialTrip);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
@@ -62,8 +74,12 @@ export function TripDetailModal({
 
   const distanceLabel = trip ? `${(trip.distance_m / 1000).toFixed(2)} km` : '0.00 km';
   const elevationLabel = trip ? `${Math.round(trip.elevation_gain_m)} m` : '0 m';
-  const durationLabel = trip?.ended_bucket ? trip.ended_bucket : 'Recorded';
-  const polyline = trip?.detail_polyline ?? trip?.feed_polyline ?? null;
+  const durationSeconds = trip && 'duration_seconds' in trip ? trip.duration_seconds : null;
+  const durationLabel = formatDurationSeconds(durationSeconds);
+  const polyline =
+    trip && 'detail_polyline' in trip && trip.detail_polyline
+      ? trip.detail_polyline
+      : (trip?.feed_polyline ?? null);
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>

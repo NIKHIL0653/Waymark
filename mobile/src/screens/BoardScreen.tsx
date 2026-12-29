@@ -29,7 +29,7 @@ import { TripDetailModal } from '@/screens/TripDetailModal';
 import { haversineKm } from '@/screens/CheckInModal';
 import { triggerLightHaptic } from '@/services/shareStudio';
 import { theme } from '@/theme/tokens';
-import type { TripDetailDto, TripFeedResponseDto } from '@/types/domain';
+import type { TripFeedItemDto, TripFeedResponseDto } from '@/types/domain';
 
 type ProfileTab = 'progress' | 'activities' | 'gallery' | 'more';
 
@@ -120,15 +120,23 @@ export function BoardScreen(): React.ReactElement {
   const [deleting, setDeleting] = useState(false);
   const [followingCount, setFollowingCount] = useState<number>(0);
   const [followingError, setFollowingError] = useState<string | null>(null);
-  const [completedTrips, setCompletedTrips] = useState<TripDetailDto[]>([]);
-  const [selectedTrip, setSelectedTrip] = useState<TripDetailDto | null>(null);
+  const [completedTrips, setCompletedTrips] = useState<TripFeedItemDto[]>([]);
+  const [tripsError, setTripsError] = useState<string | null>(null);
+  const [selectedTrip, setSelectedTrip] = useState<TripFeedItemDto | null>(null);
 
   const loadCompletedTrips = () => {
     if (!token || demoMode) return;
+    setTripsError(null);
     apiRequest<TripFeedResponseDto>('/v1/trips/feed?scope=following&limit=20', { token })
-      .then((feed) => setCompletedTrips(feed.items ?? []))
-      .catch(() => {
-        // Activities tab still shows quest check-ins if trips endpoint is temporarily unreachable.
+      .then((feed) => {
+        const items = feed.items ?? [];
+        const own = profile?.handle
+          ? items.filter((t) => t.author_handle === profile.handle)
+          : [];
+        setCompletedTrips(own);
+      })
+      .catch((err) => {
+        setTripsError(err instanceof Error ? err.message : 'Could not load completed trips.');
       });
   };
 
@@ -340,7 +348,7 @@ export function BoardScreen(): React.ReactElement {
 
         {/* Tab 2: Activities */}
         {subTab === 'activities' ? (
-          myPosts.length === 0 && completedTrips.length === 0 ? (
+          myPosts.length === 0 && completedTrips.length === 0 && !tripsError ? (
             <View style={styles.emptyWrap}>
               <Text style={styles.emptyTitle}>No activities yet</Text>
               <Text style={styles.emptySub}>
@@ -349,6 +357,11 @@ export function BoardScreen(): React.ReactElement {
             </View>
           ) : (
             <View style={styles.flatBody}>
+              {tripsError ? (
+                <View style={styles.padX}>
+                  <ErrorBanner message={tripsError} onRetry={loadCompletedTrips} />
+                </View>
+              ) : null}
               {completedTrips.map((trip, idx) => (
                 <Pressable
                   key={`trip-${trip.id}`}
@@ -378,9 +391,9 @@ export function BoardScreen(): React.ReactElement {
                         </View>
                       </View>
                     </View>
-                    {trip.feed_polyline || trip.detail_polyline ? (
+                    {trip.feed_polyline ? (
                       <RoutePolyline
-                        encodedPolyline={trip.feed_polyline ?? trip.detail_polyline}
+                        encodedPolyline={trip.feed_polyline}
                         strokeColor={theme.colors.accent}
                         height={180}
                         accessibilityLabel={`Route preview for ${trip.title}`}

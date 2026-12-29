@@ -22,6 +22,7 @@ from app.api.v1.schemas import (
     MysteryNoteRequest,
     OAuthLoginRequest,
     OnboardingRequest,
+    PaginatedTripsFeedResponse,
     PasswordResetRequest,
     RefreshTokenRequest,
     RelicStampRequest,
@@ -29,6 +30,8 @@ from app.api.v1.schemas import (
     SignupRequest,
     SpotNominationRequest,
     TripCommentCreateRequest,
+    TripCompleteResponse,
+    TripDetailDto,
     TripPointBatchRequest,
 )
 from app.core.errors import AuthenticationError, DomainError
@@ -764,7 +767,7 @@ def upload_trip_points_batch(
     )
 
 
-@router.post("/trips/{trip_id}/complete", response_model=ApiEnvelope)
+@router.post("/trips/{trip_id}/complete", response_model=ApiEnvelope[TripCompleteResponse])
 def complete_trip(
     trip_id: str,
     request: Request,
@@ -773,7 +776,7 @@ def complete_trip(
     return _ok(request, _trip_service(request).complete_trip(user_id=user_id, trip_id=trip_id))
 
 
-@router.get("/trips/feed", response_model=ApiEnvelope)
+@router.get("/trips/feed", response_model=ApiEnvelope[PaginatedTripsFeedResponse])
 def get_trips_feed(
     request: Request,
     scope: str = Query(default="discover", pattern="^(following|discover)$"),
@@ -866,7 +869,7 @@ def delete_trip_comment(
     )
 
 
-@router.get("/trips/{trip_id}", response_model=ApiEnvelope)
+@router.get("/trips/{trip_id}", response_model=ApiEnvelope[TripDetailDto])
 def get_trip_detail(
     trip_id: str,
     request: Request,

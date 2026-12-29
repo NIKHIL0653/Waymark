@@ -215,38 +215,7 @@ export interface TripPointBatchResponseDto {
   total_points: number;
 }
 
-export interface TripDetailDto {
-  id: string;
-  author_handle?: string | null;
-  author_name: string;
-  author_avatar_preset: string;
-  title: string;
-  description?: string | null;
-  visibility: TripVisibility;
-  status: TripStatus;
-  detail_polyline?: string | null;
-  feed_polyline?: string | null;
-  distance_m: number;
-  elevation_gain_m: number;
-  like_count: number;
-  comment_count: number;
-  started_bucket: string;
-  ended_bucket?: string | null;
-}
-
-export interface TripCompleteResponseDto {
-  trip: TripDetailDto;
-  already_published: boolean;
-  newly_completed_quest_ids: string[];
-  newly_awarded_badges: BadgeModel[];
-  xp_earned: number;
-}
-
-export interface TripFeedResponseDto {
-  items: TripDetailDto[];
-  total?: number;
-  page?: number;
-  page_size?: number;
-  has_next?: boolean;
-  next_cursor?: string | null;
-}
+export type TripFeedItemDto = ApiSchemas['TripFeedItemDto'];
+export type TripDetailDto = ApiSchemas['TripDetailDto'];
+export type TripCompleteResponseDto = ApiSchemas['TripCompleteResponse'];
+export type TripFeedResponseDto = ApiSchemas['PaginatedTripsFeedResponse'];

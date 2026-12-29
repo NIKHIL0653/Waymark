@@ -192,6 +192,11 @@ class PrivacySanitizer:
         is_owner: bool = False,
     ) -> dict[str, Any]:
         """Detail payload: returns detail_polyline; never exposes raw points or route_geom."""
+        duration_seconds: int | None = None
+        if trip.ended_at is not None and trip.started_at is not None:
+            raw_seconds = (trip.ended_at - trip.started_at).total_seconds()
+            if raw_seconds >= 0:
+                duration_seconds = int(round(raw_seconds / 60.0) * 60)
         payload: dict[str, Any] = {
             "id": trip.id,
             "author_handle": author_handle,
@@ -209,6 +214,7 @@ class PrivacySanitizer:
             "comment_count": trip.comment_count,
             "started_bucket": bucket_relative_time(trip.started_at),
             "ended_bucket": bucket_relative_time(trip.ended_at) if trip.ended_at else None,
+            "duration_seconds": duration_seconds,
         }
         return _strip_forbidden(payload)
 

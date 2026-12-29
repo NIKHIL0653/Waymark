@@ -196,7 +196,7 @@ export function ShareStudioModal({
               badgeLabel={badgeLabel}
               encodedPolyline={encodedPolyline}
               points={points}
-              animated={!sharing}
+              animated={false}
             />
           </ScrollView>
 

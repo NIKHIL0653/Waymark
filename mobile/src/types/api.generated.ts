@@ -1014,6 +1014,87 @@ export interface components {
             /** Request Id */
             request_id: string;
         };
+        /** ApiEnvelope[PaginatedTripsFeedResponse] */
+        ApiEnvelope_PaginatedTripsFeedResponse_: {
+            /** Ok */
+            ok: boolean;
+            data?: components["schemas"]["PaginatedTripsFeedResponse"] | null;
+            /** Error */
+            error?: {
+                [key: string]: string;
+            } | null;
+            /** Request Id */
+            request_id: string;
+        };
+        /** ApiEnvelope[TripCompleteResponse] */
+        ApiEnvelope_TripCompleteResponse_: {
+            /** Ok */
+            ok: boolean;
+            data?: components["schemas"]["TripCompleteResponse"] | null;
+            /** Error */
+            error?: {
+                [key: string]: string;
+            } | null;
+            /** Request Id */
+            request_id: string;
+        };
+        /** ApiEnvelope[TripDetailDto] */
+        ApiEnvelope_TripDetailDto_: {
+            /** Ok */
+            ok: boolean;
+            data?: components["schemas"]["TripDetailDto"] | null;
+            /** Error */
+            error?: {
+                [key: string]: string;
+            } | null;
+            /** Request Id */
+            request_id: string;
+        };
+        /** BadgeDto */
+        BadgeDto: {
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Quest Id */
+            quest_id?: string | null;
+            /** Name */
+            name: string;
+            /** Subtitle */
+            subtitle: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Icon */
+            icon: string;
+            /**
+             * Rarity
+             * @enum {string}
+             */
+            rarity: "common" | "rare" | "summit" | "seasonal";
+            /**
+             * Tier
+             * @enum {string}
+             */
+            tier: "bronze" | "silver" | "gold" | "obsidian";
+            /** Emblem Key */
+            emblem_key: string;
+            /** Asset Key */
+            asset_key?: string | null;
+            /** Design Metadata Json */
+            design_metadata_json?: {
+                [key: string]: unknown;
+            };
+            /** Accent Color */
+            accent_color: string;
+            /**
+             * Track
+             * @enum {string}
+             */
+            track: "expedition" | "city_micro" | "seasonal" | "anywhere";
+        };
         /** CheckInIntentRequest */
         CheckInIntentRequest: {
             /** Quest Id */
@@ -1224,6 +1305,32 @@ export interface components {
             /** Avatar Base64 */
             avatar_base64?: string | null;
         };
+        /** PaginatedTripsFeedResponse */
+        PaginatedTripsFeedResponse: {
+            /** Items */
+            items: components["schemas"]["TripFeedItemDto"][];
+            /** Total */
+            total: number;
+            /**
+             * Page
+             * @default 1
+             */
+            page: number;
+            /**
+             * Page Size
+             * @default 20
+             */
+            page_size: number;
+            /**
+             * Limit
+             * @default 20
+             */
+            limit: number;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Has Next */
+            has_next: boolean;
+        };
         /** PasswordResetRequest */
         PasswordResetRequest: {
             /** Email */
@@ -1296,6 +1403,105 @@ export interface components {
         TripCommentCreateRequest: {
             /** Body */
             body: string;
+        };
+        /** TripCompleteResponse */
+        TripCompleteResponse: {
+            trip: components["schemas"]["TripDetailDto"];
+            /** Already Published */
+            already_published: boolean;
+            /** Newly Completed Quest Ids */
+            newly_completed_quest_ids: string[];
+            /** Newly Awarded Badges */
+            newly_awarded_badges: components["schemas"]["BadgeDto"][];
+            /** Xp Earned */
+            xp_earned: number;
+        };
+        /** TripDetailDto */
+        TripDetailDto: {
+            /** Id */
+            id: string;
+            /** Author Handle */
+            author_handle?: string | null;
+            /** Author Name */
+            author_name: string;
+            /** Author Avatar Preset */
+            author_avatar_preset: string;
+            /** Title */
+            title: string;
+            /** Description */
+            description?: string | null;
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "private" | "followers" | "public";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "recording" | "processing" | "published";
+            /** Detail Polyline */
+            detail_polyline?: string | null;
+            /** Feed Polyline */
+            feed_polyline?: string | null;
+            /** Distance M */
+            distance_m: number;
+            /** Elevation Gain M */
+            elevation_gain_m: number;
+            /** Like Count */
+            like_count: number;
+            /** Comment Count */
+            comment_count: number;
+            /** Started Bucket */
+            started_bucket: string;
+            /** Ended Bucket */
+            ended_bucket?: string | null;
+            /** Duration Seconds */
+            duration_seconds?: number | null;
+        };
+        /** TripFeedItemDto */
+        TripFeedItemDto: {
+            /** Id */
+            id: string;
+            /** Author Handle */
+            author_handle?: string | null;
+            /** Author Name */
+            author_name: string;
+            /** Author Avatar Preset */
+            author_avatar_preset: string;
+            /** Title */
+            title: string;
+            /** Description */
+            description?: string | null;
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "private" | "followers" | "public";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "recording" | "processing" | "published";
+            /** Feed Polyline */
+            feed_polyline?: string | null;
+            /** Distance M */
+            distance_m: number;
+            /** Elevation Gain M */
+            elevation_gain_m: number;
+            /** Like Count */
+            like_count: number;
+            /** Comment Count */
+            comment_count: number;
+            /**
+             * Viewer Has Liked
+             * @default false
+             */
+            viewer_has_liked: boolean;
+            /** Started Bucket */
+            started_bucket: string;
+            /** Ended Bucket */
+            ended_bucket?: string | null;
         };
         /** TripPointBatchRequest */
         TripPointBatchRequest: {
@@ -3091,7 +3297,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiEnvelope"];
+                    "application/json": components["schemas"]["ApiEnvelope_TripCompleteResponse_"];
                 };
             };
             /** @description Validation Error */
@@ -3128,7 +3334,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiEnvelope"];
+                    "application/json": components["schemas"]["ApiEnvelope_PaginatedTripsFeedResponse_"];
                 };
             };
             /** @description Validation Error */
@@ -3333,7 +3539,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiEnvelope"];
+                    "application/json": components["schemas"]["ApiEnvelope_TripDetailDto_"];
                 };
             };
             /** @description Validation Error */

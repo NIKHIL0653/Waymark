@@ -37,7 +37,7 @@ import { StoryViewerModal } from '@/screens/StoryViewerModal';
 import { TripDetailModal } from '@/screens/TripDetailModal';
 import { UserSearchModal } from '@/screens/UserSearchModal';
 import { triggerLightHaptic } from '@/services/shareStudio';
-import { PulsePostModel, TripDetailDto, TripFeedResponseDto } from '@/types/domain';
+import { PulsePostModel, TripFeedItemDto, TripFeedResponseDto } from '@/types/domain';
 import { theme } from '@/theme/tokens';
 
 function isRealPhoto(url: string | null): url is string {
@@ -62,9 +62,9 @@ export function PulseScreen({
   const [storyViewerOpen, setStoryViewerOpen] = useState(false);
   const [storyIndex, setStoryIndex] = useState(0);
   const [followedHandles, setFollowedHandles] = useState<string[]>([]);
-  const [recentTrips, setRecentTrips] = useState<TripDetailDto[]>([]);
+  const [recentTrips, setRecentTrips] = useState<TripFeedItemDto[]>([]);
   const [tripsError, setTripsError] = useState<string | null>(null);
-  const [selectedTrip, setSelectedTrip] = useState<TripDetailDto | null>(null);
+  const [selectedTrip, setSelectedTrip] = useState<TripFeedItemDto | null>(null);
 
   const loadRecentTrips = async () => {
     if (!token || demoMode) return;
@@ -274,7 +274,7 @@ export function PulseScreen({
                     accessibilityLabel={`Open trip ${trip.title}`}
                   >
                     <RoutePolyline
-                      encodedPolyline={trip.feed_polyline ?? trip.detail_polyline}
+                      encodedPolyline={trip.feed_polyline}
                       height={92}
                       strokeColor={theme.colors.accent}
                       strokeWidth={3}

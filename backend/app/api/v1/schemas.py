@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, Field
 
@@ -20,9 +20,12 @@ MAX_BASE64_IMAGE_CHARS = 3_000_000
 Base64ImageStr = Annotated[str, Field(max_length=MAX_BASE64_IMAGE_CHARS)]
 
 
-class ApiEnvelope(BaseModel):
+T = TypeVar("T")
+
+
+class ApiEnvelope(BaseModel, Generic[T]):
     ok: bool
-    data: Any | None = None
+    data: T | None = None
     error: dict[str, str] | None = None
     request_id: str
 
@@ -325,6 +328,7 @@ class TripDetailDto(BaseModel):
     comment_count: int
     started_bucket: str
     ended_bucket: str | None = None
+    duration_seconds: int | None = None
 
 
 class TripCompleteResponse(BaseModel):

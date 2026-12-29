@@ -213,6 +213,8 @@ def test_polyline_simplification_length_and_elevation_threshold() -> None:
     assert trip["feed_polyline"]
     assert trip["detail_polyline"]
     assert len(trip["feed_polyline"]) < len(trip["detail_polyline"])
+    assert "duration_seconds" in trip
+    assert trip["duration_seconds"] is None or trip["duration_seconds"] % 60 == 0
 
 
 def test_complete_triggers_quest_badge_idempotently() -> None:
@@ -258,6 +260,42 @@ def test_complete_triggers_quest_badge_idempotently() -> None:
     assert body2["already_published"] is True
     assert body2["newly_completed_quest_ids"] == []
     assert body2["newly_awarded_badges"] == []
+
+
+def test_sanitize_trip_detail_duration_seconds_bucketed() -> None:
+    from app.domain.models import Trip
+    from app.domain.privacy import PrivacySanitizer
+
+    base = datetime(2026, 12, 29, 10, 0, 0, tzinfo=UTC)
+    trip = Trip(
+        id="t-dur-1",
+        user_id="u-1",
+        title="Duration Test",
+        visibility="public",
+        status="published",
+        started_at=base,
+        ended_at=base + timedelta(seconds=125),
+    )
+    sanitized = PrivacySanitizer.sanitize_trip_detail(
+        trip, author_handle="runner", author_name="Runner", is_owner=True
+    )
+    assert sanitized["duration_seconds"] == 120
+
+    unended = trip.model_copy(update={"ended_at": None})
+    assert (
+        PrivacySanitizer.sanitize_trip_detail(
+            unended, author_handle="runner", author_name="Runner"
+        )["duration_seconds"]
+        is None
+    )
+
+    inverted = trip.model_copy(update={"ended_at": base - timedelta(seconds=60)})
+    assert (
+        PrivacySanitizer.sanitize_trip_detail(
+            inverted, author_handle="runner", author_name="Runner"
+        )["duration_seconds"]
+        is None
+    )
 
 
 def test_feed_privacy_and_visibility_rules() -> None:
