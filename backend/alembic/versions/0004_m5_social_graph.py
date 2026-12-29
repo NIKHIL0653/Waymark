@@ -149,9 +149,32 @@ def upgrade() -> None:
             );
 
         DROP POLICY IF EXISTS likes_actor_write ON app.likes;
-        CREATE POLICY likes_actor_write ON app.likes
-            FOR ALL USING (user_id::text = app.current_actor_id())
-            WITH CHECK (user_id::text = app.current_actor_id());
+        DROP POLICY IF EXISTS likes_actor_insert ON app.likes;
+        CREATE POLICY likes_actor_insert ON app.likes
+            FOR INSERT WITH CHECK (
+                user_id::text = app.current_actor_id()
+                AND EXISTS (
+                    SELECT 1 FROM app.trips t
+                    WHERE t.id = trip_id
+                    AND (
+                        t.user_id::text = app.current_actor_id()
+                        OR (t.visibility = 'public' AND t.status = 'published')
+                        OR (
+                            t.visibility = 'followers'
+                            AND t.status = 'published'
+                            AND EXISTS (
+                                SELECT 1 FROM app.follows f
+                                WHERE f.follower_id::text = app.current_actor_id()
+                                AND f.followee_id = t.user_id
+                            )
+                        )
+                    )
+                )
+            );
+
+        DROP POLICY IF EXISTS likes_actor_delete ON app.likes;
+        CREATE POLICY likes_actor_delete ON app.likes
+            FOR DELETE USING (user_id::text = app.current_actor_id());
 
         DROP POLICY IF EXISTS trip_comments_select_visible ON app.trip_comments;
         CREATE POLICY trip_comments_select_visible ON app.trip_comments
@@ -216,6 +239,8 @@ def downgrade() -> None:
     op.execute("DROP POLICY IF EXISTS trip_comments_update_author_or_owner ON app.trip_comments")
     op.execute("DROP POLICY IF EXISTS trip_comments_insert_actor ON app.trip_comments")
     op.execute("DROP POLICY IF EXISTS trip_comments_select_visible ON app.trip_comments")
+    op.execute("DROP POLICY IF EXISTS likes_actor_delete ON app.likes")
+    op.execute("DROP POLICY IF EXISTS likes_actor_insert ON app.likes")
     op.execute("DROP POLICY IF EXISTS likes_actor_write ON app.likes")
     op.execute("DROP POLICY IF EXISTS likes_select_visible ON app.likes")
     op.execute("DROP POLICY IF EXISTS follows_actor_write ON app.follows")

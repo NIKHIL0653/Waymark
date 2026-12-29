@@ -331,6 +331,22 @@ def test_migration_0004_rls_and_safe_downgrade() -> None:
     assert "EXISTS (" in likes_policy
     assert "FROM app.trips t" in likes_policy
 
+    # likes_actor_write (FOR ALL) must not exist; use scoped INSERT and DELETE policies instead.
+    assert "CREATE POLICY likes_actor_write ON app.likes" not in sql
+    likes_insert_policy = sql.split("CREATE POLICY likes_actor_insert ON app.likes")[1].split(";")[
+        0
+    ]
+    assert "FOR INSERT WITH CHECK" in likes_insert_policy
+    assert "user_id::text = app.current_actor_id()" in likes_insert_policy
+    assert "EXISTS (" in likes_insert_policy
+    assert "FROM app.trips t" in likes_insert_policy
+
+    likes_delete_policy = sql.split("CREATE POLICY likes_actor_delete ON app.likes")[1].split(";")[
+        0
+    ]
+    assert "FOR DELETE USING" in likes_delete_policy
+    assert "user_id::text = app.current_actor_id()" in likes_delete_policy
+
     # trip_comments_insert_actor must scope INSERT to visible trips.
     insert_policy = sql.split("CREATE POLICY trip_comments_insert_actor ON app.trip_comments")[1].split(
         ";"
@@ -338,7 +354,9 @@ def test_migration_0004_rls_and_safe_downgrade() -> None:
     assert "EXISTS (" in insert_policy
     assert "FROM app.trips t" in insert_policy
 
-    # downgrade() must not drop pre-existing app.follows table.
+    # downgrade() must drop the new likes policies and not drop pre-existing app.follows table.
     downgrade_block = sql.split("def downgrade() -> None:")[1]
+    assert "DROP POLICY IF EXISTS likes_actor_insert ON app.likes" in downgrade_block
+    assert "DROP POLICY IF EXISTS likes_actor_delete ON app.likes" in downgrade_block
     assert "DROP TABLE IF EXISTS app.follows" not in downgrade_block
 
