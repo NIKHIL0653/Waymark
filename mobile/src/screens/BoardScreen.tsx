@@ -127,13 +127,9 @@ export function BoardScreen(): React.ReactElement {
   const loadCompletedTrips = () => {
     if (!token || demoMode) return;
     setTripsError(null);
-    apiRequest<TripFeedResponseDto>('/v1/trips/feed?scope=following&limit=20', { token })
+    apiRequest<TripFeedResponseDto>('/v1/trips/feed?scope=mine&limit=20', { token })
       .then((feed) => {
-        const items = feed.items ?? [];
-        const own = profile?.handle
-          ? items.filter((t) => t.author_handle === profile.handle)
-          : [];
-        setCompletedTrips(own);
+        setCompletedTrips(feed.items ?? []);
       })
       .catch((err) => {
         setTripsError(err instanceof Error ? err.message : 'Could not load completed trips.');

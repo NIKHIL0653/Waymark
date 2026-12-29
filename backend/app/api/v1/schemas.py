@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any, Generic, Literal, TypeVar
+from typing import Annotated, Any, Generic, Literal
 
 from pydantic import BaseModel, Field
+from typing_extensions import TypeVar
 
 from app.domain.models import (
     AccessType,
@@ -20,7 +21,7 @@ MAX_BASE64_IMAGE_CHARS = 3_000_000
 Base64ImageStr = Annotated[str, Field(max_length=MAX_BASE64_IMAGE_CHARS)]
 
 
-T = TypeVar("T")
+T = TypeVar("T", default=Any)
 
 
 class ApiEnvelope(BaseModel, Generic[T]):

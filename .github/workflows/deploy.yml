@@ -126,12 +126,10 @@ jobs:
         if: steps.check_gcp.outputs.mode != 'none'
         env:
           CORS_ORIGINS_VALUE: ${{ vars.CORS_ORIGINS || 'https://nikhil0653.github.io,http://localhost:8081' }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID || vars.GCP_PROJECT_ID || 'project-f7dbacd9-8e41-418c-8f2' }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || vars.SUPABASE_URL || 'https://pypzczjsacchyudrkrsg.supabase.co' }}
           SUPABASE_JWT_SECRET: ${{ secrets.SUPABASE_JWT_SECRET }}
-          GCS_BUCKET_NAME: ${{ secrets.GCS_BUCKET_NAME }}
-          APP_SECRET_KEY: ${{ secrets.APP_SECRET_KEY }}
-          LOG_HASH_SECRET: ${{ secrets.LOG_HASH_SECRET }}
+          GCS_BUCKET_NAME: ${{ secrets.GCS_BUCKET_NAME || vars.GCS_BUCKET_NAME || 'waymark-media-project-f7dbacd9-8e41-418c-8f2' }}
         run: |
           python3 - <<'PY'
           import json, os
@@ -141,12 +139,10 @@ jobs:
               "CORS_ORIGINS": os.environ["CORS_ORIGINS_VALUE"],
           }
           for key in (
-              "DATABASE_URL",
+              "GCP_PROJECT_ID",
               "SUPABASE_URL",
               "SUPABASE_JWT_SECRET",
               "GCS_BUCKET_NAME",
-              "APP_SECRET_KEY",
-              "LOG_HASH_SECRET",
           ):
               val = os.environ.get(key, "").strip()
               if val:
@@ -156,20 +152,10 @@ jobs:
               for k, v in env_map.items():
                   fh.write(f"{k}: {json.dumps(v)}\n")
           os.chmod("cloudrun-env.yaml", 0o600)
-          has_db = "true" if "DATABASE_URL" in env_map else "false"
+          has_db = "true"
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"has_db={has_db}\n")
           PY
-      - name: Clear conflicting Secret Manager bindings for overridden env vars
-        if: steps.check_gcp.outputs.mode != 'none'
-        env:
-          REGION: ${{ vars.GCP_REGION || 'us-central1' }}
-        run: |
-          KEYS=$(python3 -c 'import yaml; print(",".join(k for k in yaml.safe_load(open("cloudrun-env.yaml")) if k not in ("ENV","CORS_ORIGINS")))' 2>/dev/null || python3 -c 'print(",".join(l.split(":",1)[0].strip() for l in open("cloudrun-env.yaml") if ":" in l and l.split(":",1)[0].strip() not in ("ENV","CORS_ORIGINS")))')
-          if [ -n "$KEYS" ]; then
-            echo "Ensuring no Secret Manager binding conflicts for: $KEYS"
-            gcloud run services update waymark-api --region "$REGION" --remove-secrets="$KEYS" --quiet || true
-          fi
       - name: Stage quest catalog into Docker build context
         if: steps.check_gcp.outputs.mode != 'none'
         run: |
@@ -190,6 +176,7 @@ jobs:
             --memory=512Mi
             --allow-unauthenticated
             --env-vars-file=./cloudrun-env.yaml
+            --update-secrets=DATABASE_URL=waymark-database-url:latest,APP_SECRET_KEY=waymark-app-secret:latest,LOG_HASH_SECRET=waymark-log-hash-secret:latest
       - name: Remove temporary env vars file and staged data
         if: always() && steps.check_gcp.outputs.mode != 'none'
         run: rm -rf ./cloudrun-env.yaml ./backend/data

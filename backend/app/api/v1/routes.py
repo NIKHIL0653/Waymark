@@ -779,7 +779,7 @@ def complete_trip(
 @router.get("/trips/feed", response_model=ApiEnvelope[PaginatedTripsFeedResponse])
 def get_trips_feed(
     request: Request,
-    scope: str = Query(default="discover", pattern="^(following|discover)$"),
+    scope: str = Query(default="discover", pattern="^(following|discover|mine)$"),
     cursor: str | None = Query(default=None, max_length=256),
     limit: int | None = Query(default=None, ge=1, le=50),
     page: int = Query(default=1, ge=1),

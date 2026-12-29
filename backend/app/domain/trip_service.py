@@ -499,7 +499,10 @@ class InMemoryTripRepository:
                     continue
                 if t.user_id in blocked_ids:
                     continue
-                if scope == "following":
+                if scope == "mine":
+                    if viewer_id is None or t.user_id != viewer_id:
+                        continue
+                elif scope == "following":
                     if viewer_id is None:
                         continue
                     is_own = t.user_id == viewer_id
@@ -1036,7 +1039,11 @@ class PostGISTripRepository:
             if blocked_ids:
                 blocked_uuids = [uuid.UUID(b) for b in blocked_ids]
                 filters.append(TripRow.user_id.notin_(blocked_uuids))
-            if scope == "following":
+            if scope == "mine":
+                if viewer_id is None:
+                    return [], 0, False
+                filters.append(TripRow.user_id == uuid.UUID(viewer_id))
+            elif scope == "following":
                 if viewer_id is None:
                     return [], 0, False
                 viewer_uuid = uuid.UUID(viewer_id)

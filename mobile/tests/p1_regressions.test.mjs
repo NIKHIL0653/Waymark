@@ -177,10 +177,11 @@ test('M5.5: shouldKeepPoint enforces 25m accuracy cap and rejects multipath spee
   assert.equal(shouldKeepPoint(start, validWalk), true);
 });
 
-// P1 #1: BoardScreen filters completed trips to current user and surfaces errors
-test('M5.5 P1 #1: BoardScreen filters own trips, uses feed_polyline, and surfaces tripsError', () => {
+// P1 #1/#2/#3: BoardScreen uses server-side scope=mine without client-side handle filtering
+test('M5.5 P1 #1: BoardScreen uses scope=mine, uses feed_polyline, and surfaces tripsError', () => {
   const boardSrc = readMobileFile('src/screens/BoardScreen.tsx');
-  assert.match(boardSrc, /items\.filter\(\(t\) => t\.author_handle === profile\.handle\)/);
+  assert.match(boardSrc, /\/v1\/trips\/feed\?scope=mine&limit=20/);
+  assert.doesNotMatch(boardSrc, /items\.filter\(\(t\) => t\.author_handle === profile\.handle\)/);
   assert.match(boardSrc, /setTripsError\(/);
   assert.match(boardSrc, /<ErrorBanner message=\{tripsError\} onRetry=\{loadCompletedTrips\} \/>/);
   assert.doesNotMatch(boardSrc, /trip\.detail_polyline/);

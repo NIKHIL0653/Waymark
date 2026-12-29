@@ -736,3 +736,70 @@ def test_stale_evaluator_cannot_release_or_mark_newer_lease() -> None:
     trip_done = app.state.store.trips[trip_id]
     assert trip_done.quest_evaluated_at == t67
     assert trip_done.quest_eval_claimed_at is None
+
+
+def test_feed_scope_mine_returns_only_own_published_trips_beyond_following_limit() -> None:
+    app = _make_app()
+    client = TestClient(app)
+    me_tok, _ = _signup_and_onboard(client, "mine_me@example.com", "mineme")
+    other_tok, _ = _signup_and_onboard(client, "mine_other@example.com", "mineother")
+
+    # Follow active user
+    assert client.post("/v1/users/mineother/follow", headers=_auth(me_tok)).status_code == 200
+
+    def _publish(tok: str, title: str, visibility: str, batch_id: str, offset_s: int) -> str:
+        tid = client.post(
+            "/v1/trips",
+            headers=_auth(tok),
+            json={"title": title, "visibility": visibility},
+        ).json()["data"]["id"]
+        client.post(
+            f"/v1/trips/{tid}/points/batch",
+            headers=_auth(tok),
+            json={
+                "client_batch_id": batch_id,
+                "points": [
+                    {
+                        "seq": 0,
+                        "recorded_at": _ts(offset_s),
+                        "lat": 38.7100,
+                        "lng": -9.1393,
+                    },
+                    {
+                        "seq": 1,
+                        "recorded_at": _ts(offset_s + 60),
+                        "lat": 38.7120,
+                        "lng": -9.1380,
+                    },
+                ],
+            },
+        )
+        res = client.post(f"/v1/trips/{tid}/complete", headers=_auth(tok))
+        assert res.status_code == 200
+        return tid
+
+    # Create own private published trip and an unpublished recording trip
+    own_trip_id = _publish(me_tok, "My Older Private Trip", "private", "mine-own-1", 0)
+    draft_res = client.post(
+        "/v1/trips",
+        headers=_auth(me_tok),
+        json={"title": "My Draft Trip", "visibility": "public"},
+    )
+    assert draft_res.status_code == 200
+
+    # Followed user publishes 21 newer trips so scope=following&limit=20 evicts own trip
+    for idx in range(21):
+        _publish(other_tok, f"Other Trip {idx}", "public", f"mine-other-{idx}", 100 + idx * 10)
+
+    # Unauthenticated scope=mine returns empty list
+    anon_res = client.get("/v1/trips/feed?scope=mine&limit=20")
+    assert anon_res.status_code == 200
+    assert anon_res.json()["data"]["items"] == []
+    assert anon_res.json()["data"]["total"] == 0
+
+    # Authenticated scope=mine returns only own published trip (not drafts, not followed users')
+    mine_res = client.get("/v1/trips/feed?scope=mine&limit=20", headers=_auth(me_tok))
+    assert mine_res.status_code == 200
+    mine_data = mine_res.json()["data"]
+    assert mine_data["total"] == 1
+    assert [item["id"] for item in mine_data["items"]] == [own_trip_id]
