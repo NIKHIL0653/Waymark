@@ -1,0 +1,301 @@
+"""M2 tests: trips lifecycle, idempotent batches, polyline simplification, quest trigger, privacy."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+from fastapi.testclient import TestClient
+
+from app.core.config import Settings
+from app.domain.privacy import FORBIDDEN_PUBLIC_KEYS
+from app.main import create_app
+
+
+def _make_app():
+    return create_app(
+        Settings(
+            env="test",
+            app_secret_key="test-secret-key-for-waymark-m2-tests-1234",
+            log_hash_secret="test-log-hash-secret-for-waymark-m2-tests-1234",
+        )
+    )
+
+
+def _signup_and_onboard(client: TestClient, email: str, handle: str) -> tuple[str, str]:
+    signup = client.post(
+        "/v1/auth/signup",
+        json={"email": email, "password": "Password123!", "display_name": f"User {handle}"},
+    )
+    assert signup.status_code == 200
+    data = signup.json()["data"]
+    token: str = data["access_token"]
+    user_id: str = data["profile"]["id"]
+    onboard = client.post(
+        "/v1/profiles/onboarding",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "handle": handle,
+            "display_name": f"User {handle}",
+            "avatar_preset_id": "pine_compass",
+            "macro_region": "Lisbon, PT",
+            "terrain_pref": "both",
+            "bio": "",
+            "pulse_visibility": "public_buffered",
+        },
+    )
+    assert onboard.status_code == 200
+    return token, user_id
+
+
+def _auth(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _ts(offset_seconds: int) -> str:
+    return (datetime(2026, 12, 29, 8, 0, 0, tzinfo=UTC) + timedelta(seconds=offset_seconds)).isoformat()
+
+
+def test_batch_insert_and_duplicate_client_batch_id() -> None:
+    app = _make_app()
+    client = TestClient(app)
+    owner_tok, _ = _signup_and_onboard(client, "owner_m2@example.com", "ownerm2")
+    other_tok, _ = _signup_and_onboard(client, "other_m2@example.com", "otherm2")
+
+    create_res = client.post(
+        "/v1/trips",
+        headers=_auth(owner_tok),
+        json={"title": "Morning Loop", "visibility": "public"},
+    )
+    assert create_res.status_code == 200
+    trip = create_res.json()["data"]
+    assert trip["status"] == "recording"
+    trip_id = trip["id"]
+
+    # Non-owner cannot upload points
+    forbid_res = client.post(
+        f"/v1/trips/{trip_id}/points/batch",
+        headers=_auth(other_tok),
+        json={
+            "client_batch_id": "batch-unauth",
+            "points": [{"seq": 0, "recorded_at": _ts(0), "lat": 38.7117, "lng": -9.1393}],
+        },
+    )
+    assert forbid_res.status_code == 403
+
+    # First batch insert succeeds
+    batch_payload = {
+        "client_batch_id": "batch-001",
+        "points": [
+            {"seq": 0, "recorded_at": _ts(0), "lat": 38.7117, "lng": -9.1393, "elevation_m": 10.0},
+            {"seq": 1, "recorded_at": _ts(30), "lat": 38.7125, "lng": -9.1380, "elevation_m": 11.5},
+            {"seq": 2, "recorded_at": _ts(60), "lat": 38.7135, "lng": -9.1365, "elevation_m": 15.0},
+        ],
+    }
+    first = client.post(f"/v1/trips/{trip_id}/points/batch", headers=_auth(owner_tok), json=batch_payload)
+    assert first.status_code == 200
+    assert first.json()["data"]["inserted_count"] == 3
+    assert first.json()["data"]["duplicate"] is False
+    assert first.json()["data"]["total_points"] == 3
+
+    # Duplicate client_batch_id is idempotent
+    dup = client.post(f"/v1/trips/{trip_id}/points/batch", headers=_auth(owner_tok), json=batch_payload)
+    assert dup.status_code == 200
+    assert dup.json()["data"]["inserted_count"] == 0
+    assert dup.json()["data"]["duplicate"] is True
+    assert dup.json()["data"]["total_points"] == 3
+
+    # Reusing the same client_batch_id on another trip conflicts
+    second_trip = client.post(
+        "/v1/trips",
+        headers=_auth(owner_tok),
+        json={"title": "Second Trip", "visibility": "private"},
+    ).json()["data"]["id"]
+    conflict = client.post(
+        f"/v1/trips/{second_trip}/points/batch",
+        headers=_auth(owner_tok),
+        json=batch_payload,
+    )
+    assert conflict.status_code == 409
+
+
+def test_complete_guard_fewer_than_two_points() -> None:
+    app = _make_app()
+    client = TestClient(app)
+    token, _ = _signup_and_onboard(client, "guard_m2@example.com", "guardm2")
+
+    trip_id = client.post(
+        "/v1/trips",
+        headers=_auth(token),
+        json={"title": "Too Short", "visibility": "private"},
+    ).json()["data"]["id"]
+
+    # 0 points -> 400
+    res0 = client.post(f"/v1/trips/{trip_id}/complete", headers=_auth(token))
+    assert res0.status_code == 400
+    assert res0.json()["error"]["code"] == "insufficient_trip_points"
+
+    # 1 point -> 400
+    client.post(
+        f"/v1/trips/{trip_id}/points/batch",
+        headers=_auth(token),
+        json={
+            "client_batch_id": "single-pt-batch",
+            "points": [{"seq": 0, "recorded_at": _ts(0), "lat": 38.7117, "lng": -9.1393}],
+        },
+    )
+    res1 = client.post(f"/v1/trips/{trip_id}/complete", headers=_auth(token))
+    assert res1.status_code == 400
+    assert res1.json()["error"]["code"] == "insufficient_trip_points"
+
+
+def test_polyline_simplification_length_and_elevation_threshold() -> None:
+    app = _make_app()
+    client = TestClient(app)
+    token, _ = _signup_and_onboard(client, "poly_m2@example.com", "polym2")
+
+    trip_id = client.post(
+        "/v1/trips",
+        headers=_auth(token),
+        json={"title": "Zigzag Ridge", "visibility": "public"},
+    ).json()["data"]["id"]
+
+    # Create a zigzag with small oscillations (~0.0002 deg):
+    # kept by detail (0.00005), simplified away by feed (0.0005).
+    points = []
+    elevations = [100.0, 101.2, 102.0, 106.0, 107.5, 110.5, 109.0, 111.0, 111.5, 116.5]
+    # Positive deltas >= 2.0: (106-102=4.0), (110.5-107.5=3.0), (111-109=2.0), (116.5-111.5=5.0) => 14.0m
+    for idx, alt in enumerate(elevations):
+        lat = 38.70 + idx * 0.001
+        lng = -9.14 + (0.0002 if idx % 2 == 1 else -0.0002)
+        points.append(
+            {"seq": idx, "recorded_at": _ts(idx * 20), "lat": lat, "lng": lng, "elevation_m": alt}
+        )
+
+    client.post(
+        f"/v1/trips/{trip_id}/points/batch",
+        headers=_auth(token),
+        json={"client_batch_id": "poly-batch", "points": points},
+    )
+
+    comp = client.post(f"/v1/trips/{trip_id}/complete", headers=_auth(token))
+    assert comp.status_code == 200
+    trip = comp.json()["data"]["trip"]
+    assert trip["status"] == "published"
+    assert trip["distance_m"] > 500
+    assert trip["elevation_gain_m"] == 14.0
+    assert trip["feed_polyline"]
+    assert trip["detail_polyline"]
+    assert len(trip["feed_polyline"]) < len(trip["detail_polyline"])
+
+
+def test_complete_triggers_quest_badge_idempotently() -> None:
+    app = _make_app()
+    client = TestClient(app)
+    token, _ = _signup_and_onboard(client, "quest_m2@example.com", "questm2")
+
+    # Look up Lisbon quest waypoints from data-driven API (zero hardcoded coords)
+    quest_res = client.get("/v1/quests/lisbon-golden-hour-loop")
+    assert quest_res.status_code == 200
+    quest = quest_res.json()["data"]
+    spots = sorted(quest["spots"], key=lambda s: s["order_index"])
+    assert len(spots) >= 2
+
+    trip_id = client.post(
+        "/v1/trips",
+        headers=_auth(token),
+        json={"title": "Lisbon Golden Run", "visibility": "public"},
+    ).json()["data"]["id"]
+
+    points = [
+        {"seq": idx, "recorded_at": _ts(idx * 60), "lat": s["lat"], "lng": s["lng"], "elevation_m": 20.0}
+        for idx, s in enumerate(spots)
+    ]
+    client.post(
+        f"/v1/trips/{trip_id}/points/batch",
+        headers=_auth(token),
+        json={"client_batch_id": "quest-batch", "points": points},
+    )
+
+    first_complete = client.post(f"/v1/trips/{trip_id}/complete", headers=_auth(token))
+    assert first_complete.status_code == 200
+    body = first_complete.json()["data"]
+    assert body["already_published"] is False
+    assert quest["slug"] in body["newly_completed_quest_ids"]
+    assert len(body["newly_awarded_badges"]) >= 1
+    assert body["newly_awarded_badges"][0]["slug"] == quest["badge"]["slug"]
+
+    # Completing again is idempotent and does not re-award badges
+    second_complete = client.post(f"/v1/trips/{trip_id}/complete", headers=_auth(token))
+    assert second_complete.status_code == 200
+    body2 = second_complete.json()["data"]
+    assert body2["already_published"] is True
+    assert body2["newly_completed_quest_ids"] == []
+    assert body2["newly_awarded_badges"] == []
+
+
+def test_feed_privacy_and_visibility_rules() -> None:
+    app = _make_app()
+    client = TestClient(app)
+    owner_tok, _ = _signup_and_onboard(client, "priv_owner@example.com", "privowner")
+    follower_tok, _ = _signup_and_onboard(client, "priv_follow@example.com", "privfollow")
+    stranger_tok, _ = _signup_and_onboard(client, "priv_stranger@example.com", "privstranger")
+
+    # Follow owner
+    fres = client.post("/v1/users/privowner/follow", headers=_auth(follower_tok))
+    assert fres.status_code == 200
+
+    def _create_and_publish(title: str, visibility: str, batch_id: str) -> str:
+        tid = client.post(
+            "/v1/trips",
+            headers=_auth(owner_tok),
+            json={"title": title, "visibility": visibility},
+        ).json()["data"]["id"]
+        client.post(
+            f"/v1/trips/{tid}/points/batch",
+            headers=_auth(owner_tok),
+            json={
+                "client_batch_id": batch_id,
+                "points": [
+                    {"seq": 0, "recorded_at": _ts(0), "lat": 38.7117, "lng": -9.1393},
+                    {"seq": 1, "recorded_at": _ts(60), "lat": 38.7160, "lng": -9.1300},
+                ],
+            },
+        )
+        res = client.post(f"/v1/trips/{tid}/complete", headers=_auth(owner_tok))
+        assert res.status_code == 200
+        return tid
+
+    public_id = _create_and_publish("Public Trail", "public", "b-pub")
+    followers_id = _create_and_publish("Followers Trail", "followers", "b-fol")
+    private_id = _create_and_publish("Private Trail", "private", "b-pri")
+
+    # Unauthenticated feed only shows public published trip with feed_polyline ONLY
+    feed_res = client.get("/v1/trips/feed?page=1&page_size=10")
+    assert feed_res.status_code == 200
+    feed_data = feed_res.json()["data"]
+    assert feed_data["total"] == 1
+    item = feed_data["items"][0]
+    assert item["id"] == public_id
+    assert item["feed_polyline"]
+    assert "detail_polyline" not in item
+    assert "route_geom" not in item
+    assert "points" not in item
+    assert "user_id" not in item
+    assert "started_at" not in item
+    assert "ended_at" not in item
+    assert FORBIDDEN_PUBLIC_KEYS.isdisjoint(item.keys())
+
+    # Detail visibility checks
+    assert client.get(f"/v1/trips/{public_id}").status_code == 200
+    pub_detail = client.get(f"/v1/trips/{public_id}").json()["data"]
+    assert pub_detail["detail_polyline"]
+    assert "route_geom" not in pub_detail
+    assert "points" not in pub_detail
+
+    assert client.get(f"/v1/trips/{followers_id}", headers=_auth(follower_tok)).status_code == 200
+    assert client.get(f"/v1/trips/{followers_id}", headers=_auth(stranger_tok)).status_code == 403
+    assert client.get(f"/v1/trips/{followers_id}").status_code == 403
+
+    assert client.get(f"/v1/trips/{private_id}", headers=_auth(owner_tok)).status_code == 200
+    assert client.get(f"/v1/trips/{private_id}", headers=_auth(follower_tok)).status_code == 403
+    assert client.get(f"/v1/trips/{private_id}", headers=_auth(stranger_tok)).status_code == 403

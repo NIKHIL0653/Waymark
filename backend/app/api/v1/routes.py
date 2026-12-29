@@ -13,6 +13,7 @@ from app.api.v1.schemas import (
     CommentCreateRequest,
     CompleteCheckInRequest,
     CreatePartyRequest,
+    CreateTripRequest,
     EmailOtpSendRequest,
     EmailOtpVerifyRequest,
     JoinPartyRequest,
@@ -26,6 +27,7 @@ from app.api.v1.schemas import (
     ReportCreateRequest,
     SignupRequest,
     SpotNominationRequest,
+    TripPointBatchRequest,
 )
 from app.core.errors import AuthenticationError, DomainError
 from app.domain.constants import AVATAR_PRESETS, MACRO_REGIONS
@@ -46,6 +48,7 @@ from app.domain.services import (
     QuestService,
 )
 from app.domain.social_services import SocialService
+from app.domain.trip_service import TripPointInputData, TripService
 
 router = APIRouter(prefix="/v1", tags=["v1"])
 
@@ -96,6 +99,10 @@ def _league_service(request: Request) -> LeagueService:
 
 def _social_service(request: Request) -> SocialService:
     return cast(SocialService, request.app.state.social_service)
+
+
+def _trip_service(request: Request) -> TripService:
+    return cast(TripService, request.app.state.trip_service)
 
 
 def require_user_id(
@@ -690,3 +697,82 @@ def stamp_relic(
 @router.get("/leagues/me", response_model=ApiEnvelope)
 def get_my_league(request: Request, user_id: str = Depends(require_user_id)) -> ApiEnvelope:
     return _ok(request, _league_service(request).get_my_league(user_id))
+
+
+# --- M2 Routes: Offline-First Trips & Simplified Polylines ---
+
+
+@router.post("/trips", response_model=ApiEnvelope)
+def create_trip(
+    body: CreateTripRequest,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(
+        request,
+        _trip_service(request).create_trip(
+            user_id=user_id,
+            title=body.title,
+            description=body.description,
+            visibility=body.visibility,
+        ),
+    )
+
+
+@router.post("/trips/{trip_id}/points/batch", response_model=ApiEnvelope)
+def upload_trip_points_batch(
+    trip_id: str,
+    body: TripPointBatchRequest,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    points = [
+        TripPointInputData(
+            seq=p.seq,
+            recorded_at=p.recorded_at,
+            lat=p.lat,
+            lng=p.lng,
+            elevation_m=p.elevation_m,
+            accuracy_m=p.accuracy_m,
+            speed_mps=p.speed_mps,
+        )
+        for p in body.points
+    ]
+    return _ok(
+        request,
+        _trip_service(request).ingest_points_batch(
+            user_id=user_id,
+            trip_id=trip_id,
+            client_batch_id=body.client_batch_id,
+            points=points,
+        ),
+    )
+
+
+@router.post("/trips/{trip_id}/complete", response_model=ApiEnvelope)
+def complete_trip(
+    trip_id: str,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _trip_service(request).complete_trip(user_id=user_id, trip_id=trip_id))
+
+
+@router.get("/trips/feed", response_model=ApiEnvelope)
+def get_trips_feed(
+    request: Request,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=50),
+    user_id: str | None = Depends(optional_user_id),
+) -> ApiEnvelope:
+    del user_id
+    return _ok(request, _trip_service(request).list_feed(page=page, page_size=page_size))
+
+
+@router.get("/trips/{trip_id}", response_model=ApiEnvelope)
+def get_trip_detail(
+    trip_id: str,
+    request: Request,
+    user_id: str | None = Depends(optional_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _trip_service(request).get_trip_detail(trip_id=trip_id, viewer_id=user_id))

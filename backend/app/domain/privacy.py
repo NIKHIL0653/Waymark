@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.domain.constants import EARTH_RADIUS_METERS
-from app.domain.models import ActivityItem, PulsePost, UserProfile
+from app.domain.models import ActivityItem, PulsePost, Trip, UserProfile
 
 
 def haversine_meters(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
@@ -165,6 +165,64 @@ class PrivacySanitizer:
             "subtitle": item.subtitle,
             "points_delta": item.points_delta,
             "time_bucket": bucket_relative_time(item.created_at),
+        }
+        return _strip_forbidden(payload)
+
+    @staticmethod
+    def sanitize_trip_feed_item(
+        trip: Trip,
+        *,
+        author_handle: str | None,
+        author_name: str,
+        author_avatar_preset: str = "pine_compass",
+    ) -> dict[str, Any]:
+        """Public feed payload: returns feed_polyline ONLY (never raw points, route_geom, or detail_polyline)."""
+        payload: dict[str, Any] = {
+            "id": trip.id,
+            "author_handle": author_handle,
+            "author_name": author_name,
+            "author_avatar_preset": author_avatar_preset,
+            "title": trip.title,
+            "description": trip.description,
+            "visibility": trip.visibility,
+            "status": trip.status,
+            "feed_polyline": trip.feed_polyline,
+            "distance_m": round(trip.distance_m, 2),
+            "elevation_gain_m": round(trip.elevation_gain_m, 2),
+            "like_count": trip.like_count,
+            "comment_count": trip.comment_count,
+            "started_bucket": bucket_relative_time(trip.started_at),
+            "ended_bucket": bucket_relative_time(trip.ended_at) if trip.ended_at else None,
+        }
+        return _strip_forbidden(payload)
+
+    @staticmethod
+    def sanitize_trip_detail(
+        trip: Trip,
+        *,
+        author_handle: str | None,
+        author_name: str,
+        author_avatar_preset: str = "pine_compass",
+        is_owner: bool = False,
+    ) -> dict[str, Any]:
+        """Detail payload: returns detail_polyline; never exposes raw points or route_geom."""
+        payload: dict[str, Any] = {
+            "id": trip.id,
+            "author_handle": author_handle,
+            "author_name": author_name,
+            "author_avatar_preset": author_avatar_preset,
+            "title": trip.title,
+            "description": trip.description,
+            "visibility": trip.visibility,
+            "status": trip.status,
+            "detail_polyline": trip.detail_polyline,
+            "feed_polyline": trip.feed_polyline if is_owner else None,
+            "distance_m": round(trip.distance_m, 2),
+            "elevation_gain_m": round(trip.elevation_gain_m, 2),
+            "like_count": trip.like_count,
+            "comment_count": trip.comment_count,
+            "started_bucket": bucket_relative_time(trip.started_at),
+            "ended_bucket": bucket_relative_time(trip.ended_at) if trip.ended_at else None,
         }
         return _strip_forbidden(payload)
 

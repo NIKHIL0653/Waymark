@@ -32,6 +32,9 @@ from app.domain.models import (
     Spot,
     SpotNomination,
     TravelingRelic,
+    Trip,
+    TripPoint,
+    TripPointBatch,
     UserBadge,
     UserProfile,
 )
@@ -190,3 +193,6 @@ class InMemoryStore:
         self.league_seed: list[LeagueMember] = []
         self.pulse_posts: list[PulsePost] = []
         self.party_quests: list[PartyQuest] = []
+        self.trips: dict[str, Trip] = {}
+        self.trip_points_by_trip: dict[str, dict[int, TripPoint]] = {}
+        self.trip_point_batches: dict[str, TripPointBatch] = {}

@@ -39,6 +39,7 @@ from app.domain.services import (
     QuestService,
 )
 from app.domain.social_services import SocialService
+from app.domain.trip_service import InMemoryTripRepository, TripService
 from app.infra.rate_limit import InMemorySlidingWindowRateLimiter
 from app.infra.store import InMemoryStore
 
@@ -138,6 +139,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.quest_service = QuestService(store)
     app.state.quest_evaluation_service = QuestEvaluationService(
         InMemoryQuestEvaluationRepository(store)
+    )
+    app.state.trip_service = TripService(
+        InMemoryTripRepository(store),
+        store,
+        app.state.quest_evaluation_service,
     )
     app.state.check_in_service = CheckInService(store, cfg, media, object_store=object_store)
     app.state.pulse_service = PulseService(store, object_store=object_store)

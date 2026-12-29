@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
-from app.domain.models import AccessType, PulseVisibility, TerrainPref
+from app.domain.models import AccessType, PulseVisibility, TerrainPref, TripStatus, TripVisibility
 
 MAX_BASE64_IMAGE_CHARS = 3_000_000
 Base64ImageStr = Annotated[str, Field(max_length=MAX_BASE64_IMAGE_CHARS)]
@@ -207,3 +208,85 @@ class UserBadgeDto(BaseModel):
     earned_at_bucket: str
     points_awarded: int
     earned_via_trip_id: str | None = None
+
+
+class CreateTripRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+    visibility: TripVisibility = "private"
+
+
+class TripPointInput(BaseModel):
+    seq: int = Field(ge=0)
+    recorded_at: datetime
+    lat: float = Field(ge=-90.0, le=90.0)
+    lng: float = Field(ge=-180.0, le=180.0)
+    elevation_m: float = 0.0
+    accuracy_m: float | None = Field(default=None, ge=0.0)
+    speed_mps: float | None = Field(default=None, ge=0.0)
+
+
+class TripPointBatchRequest(BaseModel):
+    client_batch_id: str = Field(min_length=1, max_length=128)
+    points: list[TripPointInput] = Field(min_length=1, max_length=1000)
+
+
+class TripPointBatchResponse(BaseModel):
+    trip_id: str
+    client_batch_id: str
+    inserted_count: int
+    duplicate: bool
+    total_points: int
+
+
+class TripFeedItemDto(BaseModel):
+    id: str
+    author_handle: str | None = None
+    author_name: str
+    author_avatar_preset: str
+    title: str
+    description: str | None = None
+    visibility: TripVisibility
+    status: TripStatus
+    feed_polyline: str | None = None
+    distance_m: float
+    elevation_gain_m: float
+    like_count: int
+    comment_count: int
+    started_bucket: str
+    ended_bucket: str | None = None
+
+
+class TripDetailDto(BaseModel):
+    id: str
+    author_handle: str | None = None
+    author_name: str
+    author_avatar_preset: str
+    title: str
+    description: str | None = None
+    visibility: TripVisibility
+    status: TripStatus
+    detail_polyline: str | None = None
+    feed_polyline: str | None = None
+    distance_m: float
+    elevation_gain_m: float
+    like_count: int
+    comment_count: int
+    started_bucket: str
+    ended_bucket: str | None = None
+
+
+class TripCompleteResponse(BaseModel):
+    trip: TripDetailDto
+    already_published: bool
+    newly_completed_quest_ids: list[str]
+    newly_awarded_badges: list[BadgeDto]
+    xp_earned: int
+
+
+class PaginatedTripsFeedResponse(BaseModel):
+    items: list[TripFeedItemDto]
+    total: int
+    page: int
+    page_size: int
+    has_next: bool

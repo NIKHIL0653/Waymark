@@ -15,6 +15,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -241,3 +242,106 @@ class UserBadgeRow(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     earned_via_trip_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+
+
+class TripRow(Base):
+    """M2 trip lifecycle & PostGIS simplified polylines (`app.trips`)."""
+
+    __tablename__ = "trips"
+    __table_args__ = (
+        CheckConstraint(
+            "visibility IN ('private', 'followers', 'public')",
+            name="ck_trips_visibility",
+        ),
+        CheckConstraint(
+            "status IN ('recording', 'processing', 'published')",
+            name="ck_trips_status",
+        ),
+        CheckConstraint("distance_m >= 0", name="ck_trips_distance_nonneg"),
+        CheckConstraint("elevation_gain_m >= 0", name="ck_trips_elevation_gain_nonneg"),
+        CheckConstraint("like_count >= 0", name="ck_trips_like_count_nonneg"),
+        CheckConstraint("comment_count >= 0", name="ck_trips_comment_count_nonneg"),
+        Index("idx_trips_route_geom", "route_geom", postgresql_using="gist"),
+        Index("idx_trips_feed", "visibility", "status", "started_at"),
+        {"schema": "app"},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("app.users_profile.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    visibility: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="private", default="private"
+    )
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="recording", default="recording"
+    )
+    route_geom: Mapped[Any | None] = mapped_column(
+        Geography(geometry_type="LINESTRINGZ", srid=4326, spatial_index=False),
+        nullable=True,
+    )
+    feed_polyline: Mapped[str | None] = mapped_column(Text, nullable=True)
+    detail_polyline: Mapped[str | None] = mapped_column(Text, nullable=True)
+    distance_m: Mapped[float] = mapped_column(Float, nullable=False, server_default="0", default=0.0)
+    elevation_gain_m: Mapped[float] = mapped_column(Float, nullable=False, server_default="0", default=0.0)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    like_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)
+    comment_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)
+
+    points: Mapped[list[TripPointRow]] = relationship(
+        back_populates="trip",
+        cascade="all, delete-orphan",
+        order_by="TripPointRow.seq",
+    )
+    batches: Mapped[list[TripPointBatchRow]] = relationship(
+        back_populates="trip",
+        cascade="all, delete-orphan",
+    )
+
+
+class TripPointRow(Base):
+    """Raw GPS sample recorded during a trip (`app.trip_points`)."""
+
+    __tablename__ = "trip_points"
+    __table_args__ = (
+        UniqueConstraint("trip_id", "seq", name="uq_trip_points_trip_seq"),
+        Index("idx_trip_points_location", "location", postgresql_using="gist"),
+        {"schema": "app"},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    trip_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("app.trips.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    location: Mapped[Any] = mapped_column(
+        Geography(geometry_type="POINTZ", srid=4326, spatial_index=False),
+        nullable=False,
+    )
+    accuracy_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    speed_mps: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    trip: Mapped[TripRow] = relationship(back_populates="points")
+
+
+class TripPointBatchRow(Base):
+    """Idempotency ledger for offline GPS batch uploads (`app.trip_point_batches`)."""
+
+    __tablename__ = "trip_point_batches"
+    __table_args__ = ({"schema": "app"},)
+
+    client_batch_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    trip_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("app.trips.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    trip: Mapped[TripRow] = relationship(back_populates="batches")

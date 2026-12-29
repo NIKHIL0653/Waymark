@@ -13,6 +13,8 @@ QuestTrack = Literal["expedition", "city_micro", "seasonal", "anywhere"]
 QuestDifficulty = Literal["easy", "moderate", "hard", "extreme"]
 BadgeTier = Literal["bronze", "silver", "gold", "obsidian"]
 AccessType = Literal["Public Outdoor", "Public Indoor", "Ticketed Public"]
+TripVisibility = Literal["private", "followers", "public"]
+TripStatus = Literal["recording", "processing", "published"]
 
 
 class AuthAccount(BaseModel):
@@ -321,3 +323,38 @@ class LeagueMember(BaseModel):
     region: str
     points: int
     is_me: bool = False
+
+
+class TripPoint(BaseModel):
+    id: str
+    trip_id: str
+    seq: int = Field(ge=0)
+    recorded_at: datetime
+    lat: float = Field(ge=-90.0, le=90.0)
+    lng: float = Field(ge=-180.0, le=180.0)
+    elevation_m: float = 0.0
+    accuracy_m: float | None = Field(default=None, ge=0.0)
+    speed_mps: float | None = Field(default=None, ge=0.0)
+
+
+class TripPointBatch(BaseModel):
+    client_batch_id: str
+    trip_id: str
+    received_at: datetime
+
+
+class Trip(BaseModel):
+    id: str
+    user_id: str
+    title: str
+    description: str | None = None
+    visibility: TripVisibility = "private"
+    status: TripStatus = "recording"
+    feed_polyline: str | None = None
+    detail_polyline: str | None = None
+    distance_m: float = 0.0
+    elevation_gain_m: float = 0.0
+    started_at: datetime
+    ended_at: datetime | None = None
+    like_count: int = 0
+    comment_count: int = 0
