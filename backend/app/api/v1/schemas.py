@@ -128,3 +128,82 @@ class SpotNominationRequest(BaseModel):
 
 class RelicStampRequest(BaseModel):
     note: str = Field(min_length=2, max_length=120)
+
+
+class BadgeDto(BaseModel):
+    id: str
+    slug: str
+    quest_id: str | None = None
+    name: str
+    subtitle: str
+    description: str = ""
+    icon: str
+    rarity: Literal["common", "rare", "summit", "seasonal"]
+    tier: Literal["bronze", "silver", "gold", "obsidian"]
+    emblem_key: str
+    asset_key: str | None = None
+    design_metadata_json: dict[str, Any] = Field(default_factory=dict)
+    accent_color: str
+    track: Literal["expedition", "city_micro", "seasonal", "anywhere"]
+
+
+class WaypointDto(BaseModel):
+    id: str
+    slug: str
+    name: str
+    region: str
+    lat: float
+    lng: float
+    radius_meters: int
+    order_index: int
+    requires_photo: bool
+    elevation_meters: int
+    points: int
+    access_type: str
+    recommended_hours: str
+    safety_note: str
+    cleared: bool
+    badge: BadgeDto
+
+
+class QuestSummaryDto(BaseModel):
+    id: str
+    slug: str
+    title: str
+    subtitle: str
+    description: str
+    region: str
+    track: Literal["expedition", "city_micro", "seasonal", "anywhere"]
+    difficulty: Literal["easy", "moderate", "hard", "extreme"]
+    min_waypoints_required: int
+    is_ordered: bool
+    is_active: bool
+    xp_reward: int
+    allow_coop: bool
+    estimated_time: str
+    accent_color: str
+    badge: BadgeDto
+    cleared_spots: int
+    total_spots: int
+    bookmarked: bool
+    distance_km: float | None = None
+    spots: list[WaypointDto]
+
+
+class PaginatedQuestsResponse(BaseModel):
+    items: list[QuestSummaryDto]
+    total: int
+    page: int
+    page_size: int
+    has_next: bool
+
+
+class UserBadgeDto(BaseModel):
+    id: str
+    user_id: str
+    badge: BadgeDto
+    quest_id: str
+    spot_id: str
+    earned_at_bucket: str
+    points_awarded: int
+    earned_via_trip_id: str | None = None

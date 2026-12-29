@@ -165,15 +165,15 @@ export function BoardScreen(): React.ReactElement {
   if (!profile) return <></>;
   const latestBadge = badges[0]?.badge ?? null;
 
-  const earnedBadges: BadgeProps[] = quests
-    .filter((q) => q.total_spots > 0 && q.cleared_spots >= q.total_spots)
-    .map((q) => ({
-      name: q.badge.name,
-      tier: resolveBadgeTier(q.badge.rarity, q.difficulty),
-      emblem: resolveBadgeEmblem(q.badge.icon),
-      state: 'earned',
-      progress: 1,
-    }));
+  // Single source of truth: both Progress KPI and More Trophy Case read from /v1/users/me/badges.
+  const earnedBadges: BadgeProps[] = badges.map((ub) => ({
+    name: ub.badge.name,
+    tier: resolveBadgeTier(ub.badge.tier ?? ub.badge.rarity),
+    emblem: resolveBadgeEmblem(ub.badge.emblem_key ?? ub.badge.icon),
+    assetKey: ub.badge.asset_key ?? null,
+    state: 'earned',
+    progress: 1,
+  }));
 
   const activeQuest = quests[0];
 
@@ -425,7 +425,7 @@ export function BoardScreen(): React.ReactElement {
               </>
             ) : null}
 
-            {/* Trophy Case (earned quest completion badges only) */}
+            {/* Trophy Case (backed by /v1/users/me/badges — matches Progress tab count) */}
             <View style={styles.paddedSection}>
               <View style={styles.rowBetween}>
                 <Text style={styles.sectionHeading}>Trophy Case</Text>

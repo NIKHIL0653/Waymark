@@ -22,23 +22,36 @@ export type EmailOtpVerifyRequestDto = ApiSchemas['EmailOtpVerifyRequest'];
 export type OAuthLoginRequestDto = ApiSchemas['OAuthLoginRequest'];
 export type RefreshTokenRequestDto = ApiSchemas['RefreshTokenRequest'];
 
+export type BadgeTier = 'bronze' | 'silver' | 'gold' | 'obsidian';
+export type QuestDifficulty = 'easy' | 'moderate' | 'hard' | 'extreme';
+
 export interface BadgeModel {
   id: string;
+  slug?: string;
+  quest_id?: string | null;
   name: string;
   subtitle: string;
+  description?: string;
   icon: string;
   rarity: 'common' | 'rare' | 'summit' | 'seasonal';
+  tier?: BadgeTier;
+  emblem_key?: string;
+  asset_key?: string | null;
+  design_metadata_json?: Record<string, unknown>;
   accent_color: string;
   track: QuestTrack;
 }
 
 export interface SpotModel {
   id: string;
+  slug?: string;
   name: string;
   region: string;
   lat?: number;
   lng?: number;
   radius_meters: number;
+  order_index?: number;
+  requires_photo?: boolean;
   elevation_meters: number;
   points: number;
   access_type: string;
@@ -50,11 +63,18 @@ export interface SpotModel {
 
 export interface QuestModel {
   id: string;
+  slug?: string;
   title: string;
   subtitle: string;
+  description?: string;
   region: string;
   track: QuestTrack;
-  difficulty: 'Easy' | 'Moderate' | 'Challenging';
+  difficulty: QuestDifficulty | 'Easy' | 'Moderate' | 'Challenging';
+  min_waypoints_required?: number;
+  is_ordered?: boolean;
+  is_active?: boolean;
+  xp_reward?: number;
+  allow_coop?: boolean;
   estimated_time: string;
   accent_color: string;
   badge: BadgeModel;
@@ -63,6 +83,14 @@ export interface QuestModel {
   bookmarked: boolean;
   distance_km?: number | null;
   spots: SpotModel[];
+}
+
+export interface PaginatedQuestsResponse {
+  items: QuestModel[];
+  total: number;
+  page: number;
+  page_size: number;
+  has_next: boolean;
 }
 
 export interface ProfilePublic {
@@ -90,6 +118,7 @@ export interface UserBadgeModel {
   spot_id: string;
   earned_at_bucket: string;
   points_awarded: number;
+  earned_via_trip_id?: string | null;
 }
 
 export interface GallerySnapModel {

@@ -1,15 +1,19 @@
-"""Thread-safe in-memory repository seeded with realistic Waymark data."""
+"""Thread-safe in-memory repository loaded from data/quests/ (zero hardcoded quests/badges)."""
 
 from __future__ import annotations
 
 import threading
-from datetime import UTC, datetime
+from pathlib import Path
+from typing import cast
 
+from app.cli.seed_quests import BadgeSeedSpec, load_quest_packs
 from app.domain.models import (
+    AccessType,
     ActivityItem,
     AuditLogEntry,
     AuthAccount,
     Badge,
+    BadgeTier,
     CheckInNonce,
     CheckInRecord,
     CommentRecord,
@@ -21,6 +25,8 @@ from app.domain.models import (
     PartyQuest,
     PulsePost,
     Quest,
+    QuestDifficulty,
+    QuestTrack,
     RefreshTokenRecord,
     ReportRecord,
     Spot,
@@ -30,166 +36,139 @@ from app.domain.models import (
     UserProfile,
 )
 
-
-def _utcnow() -> datetime:
-    return datetime.now(UTC)
-
-
-def _build_seed_badges() -> dict[str, Badge]:
-    items = [
-        Badge(
-            id="bdg_triund",
-            name="Triund Ridge",
-            subtitle="2,850m Summit Stamp",
-            icon="mountain",
-            rarity="summit",
-            accent_color="#E5A93C",
-            track="expedition",
-        ),
-        Badge(
-            id="bdg_pine_pass",
-            name="Pine Switchbacks",
-            subtitle="Alpine Forest Checkpoint",
-            icon="trees",
-            rarity="rare",
-            accent_color="#2AA876",
-            track="expedition",
-        ),
-        Badge(
-            id="bdg_golden_cafe",
-            name="First Roast",
-            subtitle="City Micro-Quest Pin",
-            icon="coffee",
-            rarity="common",
-            accent_color="#E5A93C",
-            track="city_micro",
-        ),
-        Badge(
-            id="bdg_sunset_pier",
-            name="Golden Overlook",
-            subtitle="Coastal Sunset Stamp",
-            icon="sunset",
-            rarity="rare",
-            accent_color="#F08A5D",
-            track="city_micro",
-        ),
-        Badge(
-            id="bdg_solstice",
-            name="Solstice Dawn",
-            subtitle="Limited Seasonal Drop",
-            icon="sun",
-            rarity="seasonal",
-            accent_color="#A78BFA",
-            track="seasonal",
-        ),
-        Badge(
-            id="bdg_anywhere_spark",
-            name="First Footstep",
-            subtitle="Global Day-1 Pin",
-            icon="compass",
-            rarity="common",
-            accent_color="#2AA876",
-            track="anywhere",
-        ),
-        Badge(
-            id="bdg_squad_clear",
-            name="Party Trailblazer",
-            subtitle="Co-op Async Relay Clear",
-            icon="users",
-            rarity="rare",
-            accent_color="#38BDF8",
-            track="expedition",
-        ),
-        Badge(
-            id="bdg_neighbourhood",
-            name="Neighbourhood Explorer",
-            subtitle="Local Quest Verified",
-            icon="map-pin",
-            rarity="rare",
-            accent_color="#5B4BD5",
-            track="city_micro",
-        ),
-        Badge(
-            id="bdg_kirana",
-            name="Kirana Regular",
-            subtitle="Sanjay Kirana Store Check-in",
-            icon="compass",
-            rarity="common",
-            accent_color="#8B7BEA",
-            track="city_micro",
-        ),
-        Badge(
-            id="bdg_sminka",
-            name="Fresh Cut",
-            subtitle="Sminka Salon Check-in",
-            icon="sparkles",
-            rarity="common",
-            accent_color="#5B4BD5",
-            track="city_micro",
-        ),
-    ]
-    return {b.id: b for b in items}
+_TIER_TO_LEGACY_RARITY: dict[str, str] = {
+    "bronze": "common",
+    "silver": "rare",
+    "gold": "summit",
+    "obsidian": "seasonal",
+}
 
 
-def _build_seed_quests() -> dict[str, Quest]:
-    q_neighbourhood = Quest(
-        id="q_neighbourhood",
-        title="Neighbourhood Quest",
-        subtitle="Visit Sanjay Kirana Store and Sminka on Picnic Garden Rd. Add photos for +15% bonus points.",
-        region="Picnic Garden, Kolkata, IN",
-        track="city_micro",
-        difficulty="Easy",
-        estimated_time="15–30 mins",
-        accent_color="#5B4BD5",
-        badge_id="bdg_neighbourhood",
-        spots=[
-            Spot(
-                id="sp_sanjay_kirana",
-                quest_id="q_neighbourhood",
-                name="Sanjay Kirana Store",
-                region="Picnic Garden, Kolkata, IN",
-                lat=22.527571,
-                lng=88.388681,
-                radius_meters=15,
-                elevation_meters=9,
-                points=100,
-                access_type="Public Outdoor",
-                recommended_hours="07:00–22:00",
-                safety_note="Public storefront on Picnic Garden Rd, opposite Sugam Habitat.",
-                badge_id="bdg_kirana",
-            ),
-            Spot(
-                id="sp_sminka",
-                quest_id="q_neighbourhood",
-                name="Sminka",
-                region="Picnic Garden, Kolkata, IN",
-                lat=22.52762,
-                lng=88.38848,
-                radius_meters=15,
-                elevation_meters=9,
-                points=100,
-                access_type="Public Indoor",
-                recommended_hours="09:00–21:00",
-                safety_note="Sminka Family Salon right beside Sanjay Kirana Store.",
-                badge_id="bdg_sminka",
-            ),
-        ],
+def _default_data_dir() -> Path:
+    return Path(__file__).resolve().parents[3] / "data" / "quests"
+
+
+def _badge_from_spec(spec: BadgeSeedSpec, *, quest_id: str | None = None) -> Badge:
+    meta = spec.design_metadata_json or {}
+    accent = str(meta.get("accent_color", "#5848CC"))
+    track_raw = str(meta.get("track", "city_micro"))
+    track: QuestTrack = (
+        cast(QuestTrack, track_raw)
+        if track_raw in {"expedition", "city_micro", "seasonal", "anywhere"}
+        else "city_micro"
+    )
+    tier: BadgeTier = (
+        cast(BadgeTier, spec.tier)
+        if spec.tier in {"bronze", "silver", "gold", "obsidian"}
+        else "bronze"
+    )
+    legacy_rarity = _TIER_TO_LEGACY_RARITY.get(tier, "common")
+    return Badge(
+        id=spec.slug,
+        slug=spec.slug,
+        quest_id=quest_id,
+        name=spec.name,
+        subtitle=spec.description,
+        icon=spec.emblem_key,
+        rarity=legacy_rarity,  # type: ignore[arg-type]
+        tier=tier,
+        emblem_key=spec.emblem_key,
+        asset_key=spec.asset_key,
+        design_metadata_json=dict(meta),
+        accent_color=accent,
+        track=track,
     )
 
-    return {q_neighbourhood.id: q_neighbourhood}
+
+def _load_catalog_from_disk(data_dir: Path | None = None) -> tuple[dict[str, Quest], dict[str, Badge]]:
+    target = data_dir or _default_data_dir()
+    if not target.exists():
+        return {}, {}
+    packs = load_quest_packs(target)
+    badges: dict[str, Badge] = {}
+    quests: dict[str, Quest] = {}
+    for pack in packs:
+        for b_spec in pack.badges:
+            b = _badge_from_spec(b_spec)
+            badges[b.slug] = b
+        for q_spec in pack.quests:
+            qb = _badge_from_spec(q_spec.badge, quest_id=q_spec.slug)
+            badges[qb.slug] = qb
+            track: QuestTrack = (
+                cast(QuestTrack, q_spec.track)
+                if q_spec.track in {"expedition", "city_micro", "seasonal", "anywhere"}
+                else "city_micro"
+            )
+            difficulty: QuestDifficulty = (
+                cast(QuestDifficulty, q_spec.difficulty)
+                if q_spec.difficulty in {"easy", "moderate", "hard", "extreme"}
+                else "easy"
+            )
+            rules = dict(q_spec.rules_json or {})
+            spots: list[Spot] = []
+            for wp in q_spec.waypoints:
+                badge_ref = wp.badge_slug if wp.badge_slug and wp.badge_slug in badges else qb.slug
+                access_raw = wp.access_type
+                access_type: AccessType = (
+                    cast(AccessType, access_raw)
+                    if access_raw in {"Public Outdoor", "Public Indoor", "Ticketed Public"}
+                    else "Public Outdoor"
+                )
+                spots.append(
+                    Spot(
+                        id=wp.slug,
+                        slug=wp.slug,
+                        quest_id=q_spec.slug,
+                        name=wp.name,
+                        region=q_spec.region,
+                        lat=wp.lat,
+                        lng=wp.lng,
+                        radius_meters=wp.radius_meters,
+                        order_index=wp.order_index,
+                        requires_photo=wp.requires_photo,
+                        elevation_meters=wp.elevation_meters,
+                        points=wp.points,
+                        access_type=access_type,
+                        recommended_hours=wp.recommended_hours,
+                        safety_note=wp.safety_note,
+                        badge_id=badge_ref,
+                    )
+                )
+            quests[q_spec.slug] = Quest(
+                id=q_spec.slug,
+                slug=q_spec.slug,
+                title=q_spec.title,
+                subtitle=q_spec.description,
+                region=q_spec.region,
+                track=track,
+                difficulty=difficulty,
+                min_waypoints_required=q_spec.min_waypoints_required,
+                is_ordered=q_spec.is_ordered,
+                is_active=q_spec.is_active,
+                valid_from=q_spec.valid_from,
+                valid_until=q_spec.valid_until,
+                xp_reward=q_spec.resolved_xp_reward(),
+                allow_coop=q_spec.allow_coop,
+                rules_json=rules,
+                estimated_time=str(rules.get("estimated_time", "30-60 mins")),
+                accent_color=str(rules.get("accent_color", "#5848CC")),
+                badge_id=qb.slug,
+                spots=spots,
+            )
+    return quests, badges
 
 
 class InMemoryStore:
-    """Thread-safe repository storing users, quests, check-ins, snaps, and social feed."""
-    # shortcut: in-memory state resets on restart and is single-process; swap to Cloud SQL Postgres/PostGIS adapter (app/infra/postgres.py) before external users.
+    """Thread-safe repository storing users, data-driven quests, check-ins, snaps, and social feed."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, data_dir: Path | None = None) -> None:
         self.lock = threading.RLock()
         self.accounts_by_email: dict[str, AuthAccount] = {}
         self.profiles_by_id: dict[str, UserProfile] = {}
         self.handle_to_user_id: dict[str, str] = {}
-        self.badges: dict[str, Badge] = _build_seed_badges()
-        self.quests: dict[str, Quest] = _build_seed_quests()
+        quests, badges = _load_catalog_from_disk(data_dir)
+        self.badges: dict[str, Badge] = badges
+        self.quests: dict[str, Quest] = quests
         self.nonces: dict[str, CheckInNonce] = {}
         self.email_otps: dict[str, EmailOtpRecord] = {}
         self.refresh_tokens: dict[str, RefreshTokenRecord] = {}
@@ -209,7 +188,5 @@ class InMemoryStore:
         self.nominations: list[SpotNomination] = []
         self.relics: list[TravelingRelic] = []
         self.league_seed: list[LeagueMember] = []
-
         self.pulse_posts: list[PulsePost] = []
-
         self.party_quests: list[PartyQuest] = []

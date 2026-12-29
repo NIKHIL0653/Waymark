@@ -290,6 +290,40 @@ def delete_my_account(request: Request, user_id: str = Depends(require_user_id))
     return _ok(request, {"deleted": True})
 
 
+@router.get("/quests/nearby", response_model=ApiEnvelope)
+def list_quests_nearby(
+    request: Request,
+    track: Annotated[QuestTrack | None, Query()] = None,
+    lat: float | None = Query(default=None, ge=-90.0, le=90.0),
+    lng: float | None = Query(default=None, ge=-180.0, le=180.0),
+    radius_km: float | None = Query(default=50.0, ge=1.0, le=20000.0),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=50),
+    user_id: str | None = Depends(optional_user_id),
+) -> ApiEnvelope:
+    return _ok(
+        request,
+        _quest_service(request).list_nearby_paginated(
+            user_id=user_id,
+            track=track,
+            lat=lat,
+            lng=lng,
+            radius_km=radius_km,
+            page=page,
+            page_size=page_size,
+        ),
+    )
+
+
+@router.get("/quests/{slug}", response_model=ApiEnvelope)
+def get_quest_by_slug(
+    slug: str,
+    request: Request,
+    user_id: str | None = Depends(optional_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _quest_service(request).get_by_slug(slug, user_id=user_id))
+
+
 @router.get("/quests", response_model=ApiEnvelope)
 def list_quests(
     request: Request,
@@ -408,6 +442,14 @@ def reset_password(body: PasswordResetRequest, request: Request) -> ApiEnvelope:
         request_id=request.state.request_id,
     )
     return _ok(request, {"password_reset": True})
+
+
+@router.get("/users/me/badges", response_model=ApiEnvelope)
+def list_my_badges(
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _quest_service(request).list_user_badges(user_id))
 
 
 @router.get("/users/me/following", response_model=ApiEnvelope)

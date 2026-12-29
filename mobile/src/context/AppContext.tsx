@@ -1,7 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
-import { SEED_QUESTS } from '@/data/seed';
 import { ApiError, apiRequest, pingBackend, setTokenRefreshHandler } from '@/services/api';
 import {
   isSupabaseAuthConfigured,
@@ -22,6 +21,7 @@ import {
   CheckInIntentRequestDto,
   GallerySnapModel,
   OnboardingRequestDto,
+  PaginatedQuestsResponse,
   PartyMode,
   PartyQuestModel,
   ProfilePublic,
@@ -236,9 +236,12 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
             setSyncError('Could not reach the Waymark server. Check your connection and retry.');
           } else {
             try {
-              const [board, quests, pulse, stories] = await Promise.all([
+              const [board, nearbyQuests, myBadges, pulse, stories] = await Promise.all([
                 apiRequest<BoardResponse>('/v1/me/board', { token: hydratedToken }),
-                apiRequest<QuestModel[]>('/v1/quests', { token: hydratedToken }),
+                apiRequest<PaginatedQuestsResponse>('/v1/quests/nearby?page=1&page_size=50', {
+                  token: hydratedToken,
+                }),
+                apiRequest<UserBadgeModel[]>('/v1/users/me/badges', { token: hydratedToken }),
                 apiRequest<PulsePostModel[]>('/v1/pulse', { token: hydratedToken }),
                 apiRequest<PulsePostModel[]>('/v1/pulse/stories', { token: hydratedToken }),
               ]);
@@ -248,10 +251,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
                   ...prev,
                   profile: board.profile,
                   onboardingCompleted: board.onboarding_completed,
-                  badges: board.badges,
+                  badges: myBadges,
                   gallery: board.gallery,
                   activity: board.activity,
-                  quests,
+                  quests: nearbyQuests.items,
                   pulse,
                   stories,
                 }));
@@ -279,9 +282,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const refreshFromBackend = useCallback(
     async (token: string, fallbackState: PersistedState) => {
-      const [board, quests, pulse, stories, parties] = await Promise.all([
+      const [board, nearbyQuests, myBadges, pulse, stories, parties] = await Promise.all([
         apiRequest<BoardResponse>('/v1/me/board', { token }),
-        apiRequest<QuestModel[]>('/v1/quests', { token }),
+        apiRequest<PaginatedQuestsResponse>('/v1/quests/nearby?page=1&page_size=50', { token }),
+        apiRequest<UserBadgeModel[]>('/v1/users/me/badges', { token }),
         apiRequest<PulsePostModel[]>('/v1/pulse', { token }),
         apiRequest<PulsePostModel[]>('/v1/pulse/stories', { token }),
         apiRequest<PartyQuestModel[]>('/v1/parties', { token }),
@@ -293,10 +297,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         demoMode: false,
         profile: board.profile,
         onboardingCompleted: board.onboarding_completed,
-        badges: board.badges,
+        badges: myBadges,
         gallery: board.gallery,
         activity: board.activity,
-        quests,
+        quests: nearbyQuests.items,
         pulse,
         stories,
         parties,
@@ -559,7 +563,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       await persist({
         ...DEFAULT_STATE,
         demoMode: true,
-        quests: SEED_QUESTS,
+        quests: [],
         profile: localProfile,
         onboardingCompleted: false,
         activity: [

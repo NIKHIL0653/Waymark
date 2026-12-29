@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef } from 'react';
 import {
   Animated,
+  Image,
   Platform,
   StyleSheet,
   Text,
@@ -22,7 +23,7 @@ import { theme } from '@/theme/tokens';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 
-export type BadgeTier = 'starter' | 'explorer' | 'summit' | 'monster';
+export type BadgeTier = 'bronze' | 'silver' | 'gold' | 'obsidian' | 'starter' | 'explorer' | 'summit' | 'monster';
 export type BadgeEmblem =
   | 'summit'
   | 'switchbacks'
@@ -35,13 +36,17 @@ export type BadgeState = 'earned' | 'locked' | 'unlocking';
 export type BadgeSize = 64 | 96 | 120;
 
 export const TIER_COLORS: Record<BadgeTier, string> = {
+  bronze: '#B4693D',
+  silver: '#6B7280',
+  gold: '#D97706',
+  obsidian: '#111827',
   starter: '#8B7BEA',
-  explorer: '#5B4BD5',
+  explorer: '#5848CC',
   summit: '#E08A1E',
   monster: '#D6453D',
 };
 
-/** Single source of truth mapping backend badge icon/rarity to visual SVG emblem & tier. */
+/** Single source of truth mapping backend badge emblem_key/icon to visual SVG emblem. */
 export function resolveBadgeEmblem(icon: string): BadgeEmblem {
   const n = icon.toLowerCase();
   if (n.includes('mountain') || n.includes('summit') || n.includes('peak')) return 'summit';
@@ -53,17 +58,23 @@ export function resolveBadgeEmblem(icon: string): BadgeEmblem {
   return 'footprint';
 }
 
-export function resolveBadgeTier(rarity: string, difficulty?: string): BadgeTier {
-  if (rarity === 'summit' || difficulty === 'Challenging') return 'monster';
-  if (rarity === 'rare' || difficulty === 'Moderate') return 'summit';
-  if (rarity === 'seasonal') return 'explorer';
-  return 'starter';
+export function resolveBadgeTier(rarityOrTier: string, difficulty?: string): BadgeTier {
+  const key = rarityOrTier.toLowerCase();
+  if (key === 'bronze' || key === 'silver' || key === 'gold' || key === 'obsidian') {
+    return key;
+  }
+  const diff = (difficulty ?? '').toLowerCase();
+  if (key === 'summit' || diff === 'extreme' || diff === 'challenging') return 'obsidian';
+  if (key === 'rare' || diff === 'hard') return 'gold';
+  if (key === 'seasonal' || diff === 'moderate') return 'silver';
+  return 'bronze';
 }
 
 export interface BadgeProps {
   name: string;
   tier: BadgeTier;
   emblem: BadgeEmblem;
+  assetKey?: string | null;
   state: BadgeState;
   progress?: number;
   progressLabel?: string;
@@ -170,6 +181,7 @@ export function Badge({
   name,
   tier,
   emblem,
+  assetKey,
   state,
   progress = 0,
   progressLabel,
@@ -181,7 +193,7 @@ export function Badge({
   const reduced = useReduceMotion();
   const tierColor = TIER_COLORS[tier];
   const clampedProgress = Math.max(0, Math.min(1, progress));
-  const isMonster = tier === 'monster';
+  const isMonster = tier === 'monster' || tier === 'obsidian';
   const isLocked = state === 'locked';
   const isUnlocking = state === 'unlocking';
 
@@ -404,8 +416,10 @@ export function Badge({
             />
           ) : null}
 
-          {/* Layer 4: 24-unit emblem scaled 2x and centered */}
-          <G transform="translate(36, 36) scale(2)">{renderEmblem(emblem, emblemStroke)}</G>
+          {/* Layer 4: optional asset_key override or reusable 24-unit emblem scaled 2x */}
+          {!assetKey ? (
+            <G transform="translate(36, 36) scale(2)">{renderEmblem(emblem, emblemStroke)}</G>
+          ) : null}
 
           {/* Top-right 14px lock glyph when locked */}
           {isLocked ? (
@@ -467,6 +481,19 @@ export function Badge({
             </>
           ) : null}
         </Svg>
+        {assetKey ? (
+          <Image
+            source={{ uri: assetKey }}
+            style={{
+              position: 'absolute',
+              width: Math.round(size * 0.44),
+              height: Math.round(size * 0.44),
+              borderRadius: Math.round(size * 0.08),
+              opacity: isLocked ? 0.35 : 1,
+            }}
+            resizeMode="contain"
+          />
+        ) : null}
       </Animated.View>
 
       {showLabel ? (
@@ -479,67 +506,19 @@ export function Badge({
 }
 
 /**
- * Sample set of 6 badges for the Profile screen.
- */
-export const PROFILE_SAMPLE_BADGES: ReadonlyArray<BadgeProps> = [
-  {
-    name: 'Triund Ridge',
-    tier: 'monster',
-    emblem: 'summit',
-    state: 'locked',
-    progress: 1 / 3,
-    progressLabel: '1/3',
-  },
-  {
-    name: 'Pine Switchbacks',
-    tier: 'summit',
-    emblem: 'switchbacks',
-    state: 'locked',
-    progress: 0,
-    progressLabel: '0/3',
-  },
-  {
-    name: 'Gallu Devi Trailhead',
-    tier: 'starter',
-    emblem: 'trailhead',
-    state: 'earned',
-  },
-  {
-    name: 'First Footstep',
-    tier: 'starter',
-    emblem: 'footprint',
-    state: 'earned',
-  },
-  {
-    name: 'Squad Up',
-    tier: 'explorer',
-    emblem: 'squad',
-    state: 'locked',
-    progress: 0.5,
-    progressLabel: '50%',
-  },
-  {
-    name: 'Heat Streak',
-    tier: 'explorer',
-    emblem: 'streak',
-    state: 'earned',
-  },
-];
-
-/**
  * BadgeGrid: 3 columns on mobile with 16px gaps.
  */
 export function BadgeGrid({
-  badges = PROFILE_SAMPLE_BADGES,
+  badges,
   size = 96,
 }: {
-  badges?: ReadonlyArray<BadgeProps>;
+  badges: ReadonlyArray<BadgeProps>;
   size?: BadgeSize;
 }): React.ReactElement {
   return (
     <View style={styles.grid}>
       {badges.map((badge) => (
-        <View key={badge.name} style={styles.gridCell}>
+        <View key={`${badge.name}_${badge.tier}_${badge.state}`} style={styles.gridCell}>
           <Badge {...badge} size={size} />
         </View>
       ))}

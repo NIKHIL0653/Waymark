@@ -69,7 +69,7 @@ def test_cross_user_feed_and_24h_story_expiry() -> None:
     intent = client.post(
         "/v1/check-ins/intent",
         headers={"Authorization": f"Bearer {token_a}"},
-        json={"quest_id": "q_neighbourhood", "spot_id": "sp_sanjay_kirana"},
+        json={"quest_id": "lisbon-golden-hour-loop", "spot_id": "wp-lisbon-roaster"},
     )
     assert intent.status_code == 200
     done = client.post(
@@ -77,8 +77,8 @@ def test_cross_user_feed_and_24h_story_expiry() -> None:
         headers={"Authorization": f"Bearer {token_a}"},
         json={
             "nonce": intent.json()["data"]["nonce"],
-            "quest_id": "q_neighbourhood",
-            "spot_id": "sp_sanjay_kirana",
+            "quest_id": "lisbon-golden-hour-loop",
+            "spot_id": "wp-lisbon-roaster",
             "simulate_at_spot": True,
             "caption": "Fresh morning check-in",
             "publish_to_pulse": True,

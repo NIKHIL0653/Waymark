@@ -1,0 +1,289 @@
+{
+  "version": "1.0",
+  "quests": [
+    {
+      "slug": "lisbon-golden-hour-loop",
+      "title": "Lisbon Golden Hour Loop",
+      "description": "Unordered city loop linking an old-quarter coffee roaster, sunset terrace, and riverfront arch.",
+      "region": "Lisbon, PT",
+      "track": "city_micro",
+      "difficulty": "easy",
+      "min_waypoints_required": 2,
+      "is_ordered": false,
+      "is_active": true,
+      "valid_from": null,
+      "valid_until": null,
+      "xp_reward": 50,
+      "allow_coop": true,
+      "rules_json": {
+        "estimated_time": "45-75 mins",
+        "accent_color": "#5848CC"
+      },
+      "waypoints": [
+        {
+          "slug": "wp-lisbon-roaster",
+          "name": "Alfama Corner Roaster",
+          "lat": 38.7117,
+          "lng": -9.1393,
+          "radius_meters": 100,
+          "order_index": 0,
+          "requires_photo": false,
+          "elevation_meters": 35,
+          "points": 50,
+          "access_type": "Public Indoor",
+          "recommended_hours": "08:00-19:00",
+          "safety_note": "Public cafe entrance along cobblestone street.",
+          "badge_slug": "bdg-first-roast"
+        },
+        {
+          "slug": "wp-lisbon-miradouro",
+          "name": "Miradouro Sunset Terrace",
+          "lat": 38.7155,
+          "lng": -9.1304,
+          "radius_meters": 100,
+          "order_index": 1,
+          "requires_photo": false,
+          "elevation_meters": 92,
+          "points": 75,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "06:00-22:00",
+          "safety_note": "Well-lit public overlook with guardrails.",
+          "badge_slug": "bdg-golden-overlook"
+        },
+        {
+          "slug": "wp-lisbon-praca",
+          "name": "Tagus Riverfront Arch",
+          "lat": 38.7078,
+          "lng": -9.1366,
+          "radius_meters": 120,
+          "order_index": 2,
+          "requires_photo": false,
+          "elevation_meters": 8,
+          "points": 60,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "Daylight / Evening",
+          "safety_note": "Open civic square; watch pedestrian crossings.",
+          "badge_slug": "bdg-golden-overlook"
+        }
+      ],
+      "badge": {
+        "slug": "bdg-lisbon-loop",
+        "name": "Lisbon Golden Hour",
+        "description": "Completed the Lisbon Golden Hour city loop.",
+        "tier": "bronze",
+        "emblem_key": "sunrise",
+        "asset_key": null,
+        "design_metadata_json": {
+          "accent_color": "#5848CC",
+          "track": "city_micro"
+        }
+      }
+    },
+    {
+      "slug": "triund-ridge-ascent",
+      "title": "Triund Ridge Ascent",
+      "description": "Ordered alpine ascent from Gallu Devi trailhead through Magic View ridge to Triund summit meadow.",
+      "region": "Himachal Pradesh, IN",
+      "track": "expedition",
+      "difficulty": "moderate",
+      "min_waypoints_required": 3,
+      "is_ordered": true,
+      "is_active": true,
+      "valid_from": null,
+      "valid_until": null,
+      "xp_reward": 150,
+      "allow_coop": true,
+      "rules_json": {
+        "estimated_time": "4-6 hrs",
+        "accent_color": "#5848CC"
+      },
+      "waypoints": [
+        {
+          "slug": "wp-gallu-trailhead",
+          "name": "Gallu Devi Trailhead Gate",
+          "lat": 32.2533,
+          "lng": 76.3326,
+          "radius_meters": 120,
+          "order_index": 0,
+          "requires_photo": false,
+          "elevation_meters": 2090,
+          "points": 100,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "Daylight Only",
+          "safety_note": "Start before 11:00 AM and carry water.",
+          "badge_slug": "bdg-trailhead-start"
+        },
+        {
+          "slug": "wp-magic-view-rest",
+          "name": "Magic View Ridge Rest",
+          "lat": 32.2571,
+          "lng": 76.3422,
+          "radius_meters": 120,
+          "order_index": 1,
+          "requires_photo": false,
+          "elevation_meters": 2450,
+          "points": 150,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "Daylight Only",
+          "safety_note": "Stay clear of cliff edges during wind gusts.",
+          "badge_slug": "bdg-pine-switchbacks"
+        },
+        {
+          "slug": "wp-triund-summit",
+          "name": "Triund Summit Overlook",
+          "lat": 32.2602,
+          "lng": 76.3511,
+          "radius_meters": 150,
+          "order_index": 2,
+          "requires_photo": true,
+          "elevation_meters": 2850,
+          "points": 250,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "Daylight Only",
+          "safety_note": "Open ridge meadow. Carry a warm layer.",
+          "badge_slug": "bdg-triund-summit"
+        }
+      ],
+      "badge": {
+        "slug": "bdg-triund-summit",
+        "name": "Triund Ridge",
+        "description": "Cleared the ordered alpine ascent to Triund Summit.",
+        "tier": "silver",
+        "emblem_key": "summit",
+        "asset_key": null,
+        "design_metadata_json": {
+          "accent_color": "#5848CC",
+          "track": "expedition"
+        }
+      }
+    },
+    {
+      "slug": "kolkata-heritage-circuit",
+      "title": "Kolkata Heritage Circuit",
+      "description": "Challenging endurance walk connecting South Kolkata parks and historic waterfront landmarks.",
+      "region": "Kolkata, IN",
+      "track": "expedition",
+      "difficulty": "hard",
+      "min_waypoints_required": 3,
+      "is_ordered": false,
+      "is_active": true,
+      "valid_from": null,
+      "valid_until": null,
+      "xp_reward": 300,
+      "allow_coop": true,
+      "rules_json": {
+        "estimated_time": "3-5 hrs",
+        "accent_color": "#5848CC"
+      },
+      "waypoints": [
+        {
+          "slug": "wp-rabindra-sarobar",
+          "name": "Rabindra Sarobar Promenade",
+          "lat": 22.5126,
+          "lng": 88.3612,
+          "radius_meters": 150,
+          "order_index": 0,
+          "requires_photo": false,
+          "elevation_meters": 9,
+          "points": 120,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "05:30-19:30",
+          "safety_note": "Stay on the paved lakeside walking loop.",
+          "badge_slug": "bdg-trailhead-start"
+        },
+        {
+          "slug": "wp-maidan-promenade",
+          "name": "Maidan South Gate",
+          "lat": 22.5448,
+          "lng": 88.3426,
+          "radius_meters": 150,
+          "order_index": 1,
+          "requires_photo": false,
+          "elevation_meters": 10,
+          "points": 150,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "Daylight Only",
+          "safety_note": "Use marked crosswalks entering the grounds.",
+          "badge_slug": "bdg-pine-switchbacks"
+        },
+        {
+          "slug": "wp-prinsep-ghat",
+          "name": "Prinsep Ghat Pavilion",
+          "lat": 22.5567,
+          "lng": 88.3324,
+          "radius_meters": 150,
+          "order_index": 2,
+          "requires_photo": true,
+          "elevation_meters": 8,
+          "points": 200,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "06:00-20:00",
+          "safety_note": "Keep back from river embankment stairs when wet.",
+          "badge_slug": "bdg-kolkata-heritage"
+        }
+      ],
+      "badge": {
+        "slug": "bdg-kolkata-heritage",
+        "name": "Heritage Strider",
+        "description": "Completed the Kolkata Heritage endurance circuit.",
+        "tier": "gold",
+        "emblem_key": "footprint",
+        "asset_key": null,
+        "design_metadata_json": {
+          "accent_color": "#5848CC",
+          "track": "expedition"
+        }
+      }
+    }
+  ],
+  "badges": [
+    {
+      "slug": "bdg-first-roast",
+      "name": "First Roast",
+      "description": "Checked in at a featured coffee roaster.",
+      "tier": "bronze",
+      "emblem_key": "footprint",
+      "asset_key": null,
+      "design_metadata_json": {
+        "accent_color": "#8B7BEA",
+        "track": "city_micro"
+      }
+    },
+    {
+      "slug": "bdg-golden-overlook",
+      "name": "Golden Overlook",
+      "description": "Visited a panoramic sunset terrace or waterfront.",
+      "tier": "silver",
+      "emblem_key": "sunrise",
+      "asset_key": null,
+      "design_metadata_json": {
+        "accent_color": "#5848CC",
+        "track": "city_micro"
+      }
+    },
+    {
+      "slug": "bdg-trailhead-start",
+      "name": "Trailhead Opener",
+      "description": "Started a multi-waypoint quest route.",
+      "tier": "bronze",
+      "emblem_key": "trailhead",
+      "asset_key": null,
+      "design_metadata_json": {
+        "accent_color": "#8B7BEA",
+        "track": "expedition"
+      }
+    },
+    {
+      "slug": "bdg-pine-switchbacks",
+      "name": "Switchback Strider",
+      "description": "Cleared a mid-route endurance checkpoint.",
+      "tier": "silver",
+      "emblem_key": "switchbacks",
+      "asset_key": null,
+      "design_metadata_json": {
+        "accent_color": "#5848CC",
+        "track": "expedition"
+      }
+    }
+  ]
+}

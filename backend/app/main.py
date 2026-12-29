@@ -26,6 +26,10 @@ from app.domain.phase2_services import (
     NominationService,
     RelicService,
 )
+from app.domain.quest_evaluation import (
+    InMemoryQuestEvaluationRepository,
+    QuestEvaluationService,
+)
 from app.domain.services import (
     AuthService,
     CheckInService,
@@ -132,6 +136,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
     app.state.profile_service = ProfileService(store, cfg, media, object_store=object_store)
     app.state.quest_service = QuestService(store)
+    app.state.quest_evaluation_service = QuestEvaluationService(
+        InMemoryQuestEvaluationRepository(store)
+    )
     app.state.check_in_service = CheckInService(store, cfg, media, object_store=object_store)
     app.state.pulse_service = PulseService(store, object_store=object_store)
     app.state.party_service = PartyService(store)

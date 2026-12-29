@@ -1,0 +1,208 @@
+"""M1 tests: nearby pagination, slug lookup, ordered vs unordered eval, idempotency, hooks, seeder."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app.cli.seed_quests import load_quest_packs, upsert_packs_in_memory
+from app.core.config import Settings
+from app.domain.quest_evaluation import (
+    EvaluationResult,
+    InMemoryQuestEvaluationRepository,
+    QuestEvaluationService,
+)
+from app.infra.store import InMemoryStore
+from app.main import create_app
+
+
+def _make_app():
+    return create_app(
+        Settings(
+            env="test",
+            app_secret_key="test-secret-key-for-waymark-m1-tests-1234",
+            log_hash_secret="test-log-hash-secret-for-waymark-m1-tests-1234",
+        )
+    )
+
+
+def _sample_pack_dir() -> Path:
+    return Path(__file__).resolve().parents[2] / "data" / "quests"
+
+
+def _signup_and_onboard(client: TestClient, email: str, handle: str) -> tuple[str, str]:
+    signup = client.post(
+        "/v1/auth/signup",
+        json={"email": email, "password": "Password123!", "display_name": "M1 Tester"},
+    )
+    assert signup.status_code == 200
+    data = signup.json()["data"]
+    token: str = data["access_token"]
+    user_id: str = data["profile"]["id"]
+    onboard = client.post(
+        "/v1/profiles/onboarding",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "handle": handle,
+            "display_name": "M1 Tester",
+            "avatar_preset_id": "pine_compass",
+            "macro_region": "Lisbon, PT",
+            "terrain_pref": "both",
+            "bio": "",
+            "pulse_visibility": "public_buffered",
+        },
+    )
+    assert onboard.status_code == 200
+    return token, user_id
+
+
+def test_seeder_idempotency_and_sample_pack() -> None:
+    packs = load_quest_packs(_sample_pack_dir())
+    assert len(packs) >= 1
+    total_quests = sum(len(p.quests) for p in packs)
+    assert total_quests == 3
+    assert any(q.is_ordered for p in packs for q in p.quests)
+
+    quests_map: dict = {}
+    badges_map: dict = {}
+    upsert_packs_in_memory(packs, quests_map, badges_map)
+    first_quest_count = len(quests_map)
+    first_badge_count = len(badges_map)
+
+    # Second run must be completely idempotent (upsert by slug)
+    upsert_packs_in_memory(packs, quests_map, badges_map)
+    assert len(quests_map) == first_quest_count
+    assert len(badges_map) == first_badge_count
+
+
+def test_quests_nearby_pagination_and_slug_endpoint() -> None:
+    app = _make_app()
+    client = TestClient(app)
+
+    # Nearby near Lisbon should find lisbon-golden-hour-loop only
+    res = client.get("/v1/quests/nearby?lat=38.7117&lng=-9.1393&radius_km=10&page=1&page_size=2")
+    assert res.status_code == 200
+    payload = res.json()["data"]
+    assert payload["total"] == 1
+    assert payload["page"] == 1
+    assert payload["has_next"] is False
+    assert payload["items"][0]["slug"] == "lisbon-golden-hour-loop"
+
+    # Unfiltered pagination splits 3 quests across 2 pages
+    page1 = client.get("/v1/quests/nearby?page=1&page_size=2").json()["data"]
+    page2 = client.get("/v1/quests/nearby?page=2&page_size=2").json()["data"]
+    assert page1["total"] == 3
+    assert len(page1["items"]) == 2
+    assert page1["has_next"] is True
+    assert len(page2["items"]) == 1
+    assert page2["has_next"] is False
+
+    # Slug detail lookup
+    detail = client.get("/v1/quests/triund-ridge-ascent")
+    assert detail.status_code == 200
+    quest = detail.json()["data"]
+    assert quest["slug"] == "triund-ridge-ascent"
+    assert quest["is_ordered"] is True
+    assert quest["difficulty"] == "moderate"
+    assert quest["xp_reward"] == 150
+    assert quest["badge"]["tier"] == "silver"
+    assert quest["badge"]["emblem_key"] == "summit"
+
+
+def test_ordered_quest_enforces_sequence() -> None:
+    store = InMemoryStore()
+    hook_results: list[EvaluationResult] = []
+
+    class RecordingHook:
+        def on_quest_evaluated(self, result: EvaluationResult) -> None:
+            hook_results.append(result)
+
+    service = QuestEvaluationService(InMemoryQuestEvaluationRepository(store), hooks=[RecordingHook()])
+    triund = store.quests["triund-ridge-ascent"]
+    wp0, wp1, wp2 = sorted(triund.spots, key=lambda s: s.order_index)
+
+    # Visiting wp2 (summit) out of order must NOT complete it
+    res_skip = service.evaluate_point(user_id="u1", lat=wp2.lat, lng=wp2.lng)
+    assert res_skip.newly_completed_waypoint_ids == []
+    assert res_skip.newly_awarded_badge_ids == []
+
+    # Visiting wp0 -> wp1 -> wp2 as a LineString completes all 3 and awards badge + XP
+    res_full = service.evaluate_linestring(
+        user_id="u1",
+        coordinates=[(wp0.lat, wp0.lng), (wp1.lat, wp1.lng), (wp2.lat, wp2.lng)],
+    )
+    assert len(res_full.newly_completed_waypoint_ids) == 3
+    assert "triund-ridge-ascent" in res_full.newly_completed_quest_ids
+    assert triund.badge_id in res_full.newly_awarded_badge_ids
+    assert res_full.xp_earned == 150
+    assert len(hook_results) == 2
+
+
+def test_unordered_quest_and_idempotent_resubmit() -> None:
+    store = InMemoryStore()
+    service = QuestEvaluationService(InMemoryQuestEvaluationRepository(store))
+    lisbon = store.quests["lisbon-golden-hour-loop"]
+    wp0, wp1, wp2 = sorted(lisbon.spots, key=lambda s: s.order_index)
+
+    # Unordered quest allows completing wp2 first, then wp0 (min_waypoints_required=2)
+    r1 = service.evaluate_point(user_id="u2", lat=wp2.lat, lng=wp2.lng)
+    assert r1.newly_completed_waypoint_ids == [wp2.id]
+    assert r1.newly_completed_quest_ids == []
+
+    r2 = service.evaluate_point(user_id="u2", lat=wp0.lat, lng=wp0.lng)
+    assert r2.newly_completed_waypoint_ids == [wp0.id]
+    assert r2.newly_completed_quest_ids == ["lisbon-golden-hour-loop"]
+    assert r2.newly_awarded_badge_ids == [lisbon.badge_id]
+
+    # Re-submitting exact same points is idempotent (no duplicate completions or badges)
+    r3 = service.evaluate_linestring(
+        user_id="u2",
+        coordinates=[(wp0.lat, wp0.lng), (wp1.lat, wp1.lng), (wp2.lat, wp2.lng)],
+    )
+    assert r3.newly_completed_quest_ids == []
+    assert r3.newly_awarded_badge_ids == []
+    assert r3.xp_earned == 0
+    assert sum(1 for b in store.user_badges if b.user_id == "u2") == 1
+
+
+def test_users_me_badges_endpoint_and_server_managed_xp() -> None:
+    app = _make_app()
+    client = TestClient(app)
+    token, user_id = _signup_and_onboard(client, "m1badges@example.com", "m1_badges_user")
+
+    # Initially empty badges
+    empty = client.get("/v1/users/me/badges", headers={"Authorization": f"Bearer {token}"})
+    assert empty.status_code == 200
+    assert empty.json()["data"] == []
+
+    # Complete Lisbon loop via QuestEvaluationService
+    lisbon = app.state.store.quests["lisbon-golden-hour-loop"]
+    wp0, wp1, _ = sorted(lisbon.spots, key=lambda s: s.order_index)
+    app.state.quest_evaluation_service.evaluate_linestring(
+        user_id=user_id,
+        coordinates=[(wp0.lat, wp0.lng), (wp1.lat, wp1.lng)],
+    )
+
+    badges_res = client.get("/v1/users/me/badges", headers={"Authorization": f"Bearer {token}"})
+    assert badges_res.status_code == 200
+    items = badges_res.json()["data"]
+    assert len(items) == 1
+    assert items[0]["badge"]["slug"] == lisbon.badge_id
+    assert items[0]["badge"]["tier"] == "bronze"
+
+    # OnboardingRequest must ignore client-supplied xp/level
+    re_onboard = client.post(
+        "/v1/profiles/onboarding",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "handle": "m1_badges_user",
+            "display_name": "M1 Tester",
+            "xp": 999999,
+            "level": 99,
+        },
+    )
+    assert re_onboard.status_code == 200
+    stored = app.state.store.profiles_by_id[user_id]
+    assert stored.xp == 0
+    assert stored.level == 1

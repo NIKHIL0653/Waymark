@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field
 TerrainPref = Literal["expedition", "city", "both"]
 PulseVisibility = Literal["public_buffered", "friends_only", "private"]
 QuestTrack = Literal["expedition", "city_micro", "seasonal", "anywhere"]
+QuestDifficulty = Literal["easy", "moderate", "hard", "extreme"]
+BadgeTier = Literal["bronze", "silver", "gold", "obsidian"]
 AccessType = Literal["Public Outdoor", "Public Indoor", "Ticketed Public"]
 
 
@@ -90,6 +92,9 @@ class UserProfile(BaseModel):
     show_exact_gps: Literal[False] = False
     total_points: int = 0
     explorer_level: int = 1
+    xp: int = 0
+    level: int = 1
+    country_code: str | None = None
     current_streak_weeks: int = 1
     onboarding_completed_at: datetime | None = None
     created_at: datetime
@@ -99,22 +104,31 @@ class UserProfile(BaseModel):
 
 class Badge(BaseModel):
     id: str
+    slug: str = ""
+    quest_id: str | None = None
     name: str
     subtitle: str
     icon: str
-    rarity: Literal["common", "rare", "summit", "seasonal"]
-    accent_color: str
-    track: QuestTrack
+    rarity: Literal["common", "rare", "summit", "seasonal"] = "common"
+    tier: BadgeTier = "bronze"
+    emblem_key: str = "footprint"
+    asset_key: str | None = None
+    design_metadata_json: dict[str, object] = Field(default_factory=dict)
+    accent_color: str = "#5848CC"
+    track: QuestTrack = "city_micro"
 
 
 class Spot(BaseModel):
     id: str
+    slug: str = ""
     quest_id: str
     name: str
     region: str
     lat: float
     lng: float
-    radius_meters: int = Field(default=100, ge=10, le=250)
+    radius_meters: int = Field(default=100, ge=10, le=5000)
+    order_index: int = Field(default=0, ge=0)
+    requires_photo: bool = False
     elevation_meters: int = 0
     points: int = 50
     access_type: AccessType = "Public Outdoor"
@@ -125,13 +139,22 @@ class Spot(BaseModel):
 
 class Quest(BaseModel):
     id: str
+    slug: str = ""
     title: str
     subtitle: str
     region: str
     track: QuestTrack
-    difficulty: Literal["Easy", "Moderate", "Challenging"]
-    estimated_time: str
-    accent_color: str
+    difficulty: Literal["Easy", "Moderate", "Challenging", "easy", "moderate", "hard", "extreme"] = "easy"
+    min_waypoints_required: int = Field(default=1, ge=1)
+    is_ordered: bool = False
+    is_active: bool = True
+    valid_from: datetime | None = None
+    valid_until: datetime | None = None
+    xp_reward: int = Field(default=50, ge=0)
+    allow_coop: bool = True
+    rules_json: dict[str, object] = Field(default_factory=dict)
+    estimated_time: str = "30-60 mins"
+    accent_color: str = "#5848CC"
     badge_id: str
     spots: list[Spot]
 

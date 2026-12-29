@@ -868,14 +868,22 @@ class QuestService:
                         continue
                 badge = self._store.badges[quest.badge_id]
                 cleared = sum(1 for s in quest.spots if s.id in cleared_spot_ids)
+                slug = quest.slug or quest.id
                 result.append(
                     {
                         "id": quest.id,
+                        "slug": slug,
                         "title": quest.title,
                         "subtitle": quest.subtitle,
+                        "description": quest.subtitle,
                         "region": quest.region,
                         "track": quest.track,
-                        "difficulty": quest.difficulty,
+                        "difficulty": quest.difficulty.lower(),
+                        "min_waypoints_required": quest.min_waypoints_required,
+                        "is_ordered": quest.is_ordered,
+                        "is_active": quest.is_active,
+                        "xp_reward": quest.xp_reward,
+                        "allow_coop": quest.allow_coop,
                         "estimated_time": quest.estimated_time,
                         "accent_color": quest.accent_color,
                         "badge": badge.model_dump(),
@@ -886,11 +894,14 @@ class QuestService:
                         "spots": [
                             {
                                 "id": s.id,
+                                "slug": s.slug or s.id,
                                 "name": s.name,
                                 "region": s.region,
                                 "lat": s.lat,
                                 "lng": s.lng,
                                 "radius_meters": s.radius_meters,
+                                "order_index": s.order_index,
+                                "requires_photo": s.requires_photo,
                                 "elevation_meters": s.elevation_meters,
                                 "points": s.points,
                                 "access_type": s.access_type,
@@ -899,11 +910,69 @@ class QuestService:
                                 "cleared": s.id in cleared_spot_ids,
                                 "badge": self._store.badges[s.badge_id].model_dump(),
                             }
-                            for s in quest.spots
+                            for s in sorted(quest.spots, key=lambda wp: wp.order_index)
                         ],
                     }
                 )
             return result
+
+    def list_nearby_paginated(
+        self,
+        *,
+        user_id: str | None = None,
+        track: QuestTrack | None = None,
+        lat: float | None = None,
+        lng: float | None = None,
+        radius_km: float | None = 50.0,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> dict[str, Any]:
+        all_items = self.list_quests(
+            user_id=user_id,
+            track=track,
+            lat=lat,
+            lng=lng,
+            radius_km=radius_km if (lat is not None and lng is not None) else None,
+        )
+        all_items.sort(key=lambda q: (q["distance_km"] is None, q["distance_km"] or 0.0, q["title"]))
+        total = len(all_items)
+        safe_page = max(1, page)
+        safe_size = max(1, min(page_size, 50))
+        start = (safe_page - 1) * safe_size
+        page_items = all_items[start : start + safe_size]
+        return {
+            "items": page_items,
+            "total": total,
+            "page": safe_page,
+            "page_size": safe_size,
+            "has_next": start + safe_size < total,
+        }
+
+    def get_by_slug(self, slug: str, *, user_id: str | None = None) -> dict[str, Any]:
+        target = slug.strip().lower()
+        items = self.list_quests(user_id=user_id, radius_km=None)
+        match = next(
+            (q for q in items if q["slug"].lower() == target or q["id"].lower() == target),
+            None,
+        )
+        if match is None:
+            raise NotFoundError("Quest not found.")
+        return match
+
+    def list_user_badges(self, user_id: str) -> list[dict[str, Any]]:
+        with self._store.lock:
+            return [
+                {
+                    **b.model_dump(),
+                    "badge": {
+                        **b.badge.model_dump(),
+                        "description": b.badge.subtitle,
+                    },
+                    "earned_via_trip_id": None,
+                }
+                for b in self._store.user_badges
+                if b.user_id == user_id
+            ]
 
 
 class CheckInService:
@@ -1148,7 +1217,7 @@ class CheckInService:
                     if any(c.user_id == user_id and c.spot_id == s.id for c in self._store.check_ins)
                 ]
                 cleared_count = len(visited_spot_objs)
-                is_quest_completed = cleared_count >= len(quest.spots)
+                is_quest_completed = cleared_count >= quest.min_waypoints_required
                 quest_badge = self._store.badges[quest.badge_id]
                 post_badge = quest_badge if is_quest_completed else badge
                 if is_quest_completed and not any(

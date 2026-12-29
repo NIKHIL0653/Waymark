@@ -245,8 +245,8 @@ export function QuestsScreen({
         {/* 2-Column Quest + Reward Badge Grid (exact Strava screenshot layout) */}
         <View style={styles.grid}>
           {filtered.map((quest) => {
-            const tier = mapRarityToTier(quest.badge.rarity, quest.difficulty);
-            const emblem = mapBadgeIconToEmblem(quest.badge.icon);
+            const tier = mapRarityToTier(quest.badge.tier ?? quest.badge.rarity, quest.difficulty);
+            const emblem = mapBadgeIconToEmblem(quest.badge.emblem_key ?? quest.badge.icon);
             const completed = quest.total_spots > 0 && quest.cleared_spots >= quest.total_spots;
             const started = quest.cleared_spots > 0 && !completed;
             const progressRatio = quest.total_spots > 0 ? quest.cleared_spots / quest.total_spots : 0;
@@ -260,6 +260,7 @@ export function QuestsScreen({
                 {/* Reward Badge Preview (what user receives upon completion) */}
                 <View style={styles.badgeTopRow}>
                   <Badge
+                    assetKey={quest.badge.asset_key ?? null}
                     name={quest.badge.name}
                     tier={tier}
                     emblem={emblem}
@@ -335,9 +336,10 @@ export function QuestsScreen({
               <View style={styles.grabber} />
               <View style={styles.sheetHeader}>
                 <Badge
+                  assetKey={selectedQuest.badge.asset_key ?? null}
                   name={selectedQuest.badge.name}
-                  tier={mapRarityToTier(selectedQuest.badge.rarity, selectedQuest.difficulty)}
-                  emblem={mapBadgeIconToEmblem(selectedQuest.badge.icon)}
+                  tier={mapRarityToTier(selectedQuest.badge.tier ?? selectedQuest.badge.rarity, selectedQuest.difficulty)}
+                  emblem={mapBadgeIconToEmblem(selectedQuest.badge.emblem_key ?? selectedQuest.badge.icon)}
                   state="earned"
                   size={64}
                 />
