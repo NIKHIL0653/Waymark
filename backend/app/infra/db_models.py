@@ -93,7 +93,10 @@ class QuestRow(Base):
         cascade="all, delete-orphan",
         order_by="QuestWaypointRow.order_index",
     )
-    badges: Mapped[list[BadgeRow]] = relationship(back_populates="quest")
+    badges: Mapped[list[BadgeRow]] = relationship(
+        back_populates="quest",
+        foreign_keys="[BadgeRow.quest_id]",
+    )
 
 
 class QuestWaypointRow(Base):
@@ -152,7 +155,10 @@ class BadgeRow(Base):
         JSONB, nullable=False, server_default="{}", default=dict
     )
 
-    quest: Mapped[QuestRow | None] = relationship(back_populates="badges")
+    quest: Mapped[QuestRow | None] = relationship(
+        back_populates="badges",
+        foreign_keys="[BadgeRow.quest_id]",
+    )
 
 
 class UserQuestProgressRow(Base):
