@@ -79,6 +79,9 @@ export async function getRecordingLocalTrip(ownerUserId?: string): Promise<Local
 export async function getTripsPendingSync(ownerUserId: string): Promise<LocalTripRow[]> {
   const matches = Array.from(trips.values()).filter((t) => {
     if (t.owner_user_id !== ownerUserId) return false;
+    if (t.status !== 'recording' && t.status !== 'paused' && t.status !== 'pending_complete') {
+      return false;
+    }
     if (t.status === 'pending_complete') return true;
     const pts = pointsByTrip.get(t.local_id) ?? [];
     return pts.some((p) => p.synced === 0);

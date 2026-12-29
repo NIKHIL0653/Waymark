@@ -157,6 +157,7 @@ export async function getTripsPendingSync(ownerUserId: string): Promise<LocalTri
     `SELECT DISTINCT t.* FROM local_trips t
      LEFT JOIN pending_points p ON p.local_trip_id = t.local_id AND p.synced = 0
      WHERE t.owner_user_id = ?
+       AND t.status IN ('recording', 'paused', 'pending_complete')
        AND (t.status = 'pending_complete' OR p.id IS NOT NULL)
      ORDER BY t.started_at_ms ASC`,
     [ownerUserId],

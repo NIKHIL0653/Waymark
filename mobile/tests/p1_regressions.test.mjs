@@ -239,3 +239,45 @@ test('M6 P1 #3: BoardScreen shares exportMyData() JSON payload with web download
   assert.match(boardSrc, /anchor\.download\s*=\s*'waymark-export\.json'/);
   assert.match(boardSrc, /URL\.revokeObjectURL\(url\)/);
 });
+
+// P1 #2: Discarded drafts must never be resurrected by getTripsPendingSync
+test('Review P1 #2: getTripsPendingSync excludes discarded/completed trips and discardLocalTripDraft does not swallow errors', () => {
+  const nativeStoreSrc = readMobileFile('src/services/gpsStore.native.ts');
+  const webStoreSrc = readMobileFile('src/services/gpsStore.web.ts');
+  const tripSyncSrc = readMobileFile('src/services/tripSync.ts');
+
+  assert.match(nativeStoreSrc, /AND t\.status IN \('recording', 'paused', 'pending_complete'\)/);
+  assert.match(
+    webStoreSrc,
+    /t\.status !== 'recording' && t\.status !== 'paused' && t\.status !== 'pending_complete'/,
+  );
+  assert.match(
+    tripSyncSrc,
+    /export async function discardLocalTripDraft[\s\S]*?await updateLocalTripStatus\(localTripId, 'discarded', \{[\s\S]*?\}\);/,
+  );
+  assert.doesNotMatch(
+    tripSyncSrc,
+    /export async function discardLocalTripDraft[\s\S]*?\.catch\(\(\) => \{\}\)/,
+  );
+});
+
+// P1 #3: 401 is not permanent and sync errors never pause an active recording trip
+test('Review P1 #3: isPermanentClientError excludes 401 and syncLocalTrip only pauses pending_complete drafts', () => {
+  const tripSyncSrc = readMobileFile('src/services/tripSync.ts');
+
+  assert.match(tripSyncSrc, /err\.status !== 401/);
+  assert.match(
+    tripSyncSrc,
+    /const latestTrip = await getLocalTrip\(localTripId\);\s*if \(latestTrip\?\.status === 'pending_complete'\) \{\s*await updateLocalTripStatus\(localTripId, 'paused'/,
+  );
+});
+
+// P1 #4: PostTripSheet removes unbacked Story toggle and aligns public visibility copy
+test('Review P1 #4: PostTripSheet removes unbacked shareAsStory switch and contradictory Stories copy', () => {
+  const sheetSrc = readMobileFile('src/components/share/PostTripSheet.tsx');
+
+  assert.doesNotMatch(sheetSrc, /shareAsStory/);
+  assert.doesNotMatch(sheetSrc, /Share to Status \/ Stories/);
+  assert.doesNotMatch(sheetSrc, /requires a backend migration/);
+  assert.doesNotMatch(sheetSrc, /on Feed and Stories/);
+});

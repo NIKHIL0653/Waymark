@@ -150,7 +150,13 @@ function isAcceptedSuccessStatus(status: number): boolean {
 function isPermanentClientError(err: unknown): boolean {
   if (err instanceof ApiError) {
     if (err.code === 'insufficient_trip_points') return true;
-    return err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
+    return (
+      err.status >= 400 &&
+      err.status < 500 &&
+      err.status !== 401 &&
+      err.status !== 408 &&
+      err.status !== 429
+    );
   }
   return false;
 }
@@ -160,7 +166,7 @@ export async function discardLocalTripDraft(localTripId: string): Promise<void> 
   await updateLocalTripStatus(localTripId, 'discarded', {
     endedAtMs: Date.now(),
     lastError: null,
-  }).catch(() => {});
+  });
   emitStatus({
     state: 'idle',
     unsyncedCount: 0,
@@ -370,10 +376,15 @@ export async function syncLocalTrip(
           backoffAttempt = attempt + 1;
           if (isPermanentClientError(err)) {
             permanentlyFailedTripIds.add(localTripId);
-            // Move stuck pending_complete drafts back to paused so auto-flush never loops on 4xx.
-            await updateLocalTripStatus(localTripId, 'paused', {
-              lastError: formatted.message,
-            });
+            // Move only stuck pending_complete drafts back to paused so active recordings keep capturing GPS.
+            const latestTrip = await getLocalTrip(localTripId);
+            if (latestTrip?.status === 'pending_complete') {
+              await updateLocalTripStatus(localTripId, 'paused', {
+                lastError: formatted.message,
+              });
+            } else {
+              await setLocalTripError(localTripId, formatted.message);
+            }
           } else {
             await setLocalTripError(localTripId, formatted.message);
           }

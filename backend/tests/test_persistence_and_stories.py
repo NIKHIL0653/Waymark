@@ -168,3 +168,71 @@ def test_stories_honor_blocks_and_owner_profile_returns_200() -> None:
     assert detail["followers_count"] == 0
     assert detail["following_count"] == 0
     assert detail["is_self"] is True
+
+
+def test_stories_hide_friends_only_from_anon_and_strangers() -> None:
+    client, store = _make_app_client()
+    token_owner = _signup_onboard(client, "fo_owner@example.com", "fo_owner", "FO Owner")
+    token_follower = _signup_onboard(client, "fo_follower@example.com", "fo_follower", "FO Follower")
+    token_stranger = _signup_onboard(client, "fo_stranger@example.com", "fo_stranger", "FO Stranger")
+    owner_id = store.handle_to_user_id["fo_owner"]
+
+    # Owner sets profile visibility to friends_only
+    store.profiles_by_id[owner_id] = store.profiles_by_id[owner_id].model_copy(
+        update={"pulse_visibility": "friends_only"}
+    )
+
+    # Create a global check-in story as owner
+    intent = client.post(
+        "/v1/check-ins/intent",
+        headers={"Authorization": f"Bearer {token_owner}"},
+        json={"quest_id": "lisbon-golden-hour-loop", "spot_id": "wp-lisbon-roaster"},
+    )
+    assert intent.status_code == 200
+    done = client.post(
+        "/v1/check-ins/complete",
+        headers={"Authorization": f"Bearer {token_owner}"},
+        json={
+            "nonce": intent.json()["data"]["nonce"],
+            "quest_id": "lisbon-golden-hour-loop",
+            "spot_id": "wp-lisbon-roaster",
+            "simulate_at_spot": True,
+            "caption": "Friends only story",
+            "publish_to_pulse": True,
+        },
+    )
+    assert done.status_code == 200
+
+    # Follower follows owner
+    follow_res = client.post(
+        "/v1/users/fo_owner/follow",
+        headers={"Authorization": f"Bearer {token_follower}"},
+    )
+    assert follow_res.status_code == 200
+
+    # Anon and non-following stranger must NOT see the story
+    anon_stories = client.get("/v1/pulse/stories")
+    assert anon_stories.status_code == 200
+    assert anon_stories.json()["data"] == []
+
+    stranger_stories = client.get(
+        "/v1/pulse/stories",
+        headers={"Authorization": f"Bearer {token_stranger}"},
+    )
+    assert stranger_stories.status_code == 200
+    assert stranger_stories.json()["data"] == []
+
+    # Follower and owner MUST see the story
+    follower_stories = client.get(
+        "/v1/pulse/stories",
+        headers={"Authorization": f"Bearer {token_follower}"},
+    )
+    assert follower_stories.status_code == 200
+    assert len(follower_stories.json()["data"]) == 1
+
+    owner_stories = client.get(
+        "/v1/pulse/stories",
+        headers={"Authorization": f"Bearer {token_owner}"},
+    )
+    assert owner_stories.status_code == 200
+    assert len(owner_stories.json()["data"]) == 1

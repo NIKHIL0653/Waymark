@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Award, CheckCircle2, Globe, Lock, Share2, Users, X } from 'lucide-react-native';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
@@ -27,7 +27,7 @@ const VISIBILITY_CHOICES: ReadonlyArray<{
   {
     value: 'public',
     label: 'Everyone',
-    helper: 'Visible to everyone on Feed and Stories.',
+    helper: 'Visible to everyone on Waymark Feed.',
   },
 ];
 
@@ -54,14 +54,12 @@ export function PostTripSheet({
   const [visibility, setVisibility] = useState<TripVisibility>(
     tripResult?.trip.visibility ?? 'private',
   );
-  const [shareAsStory, setShareAsStory] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!visible || !tripResult) return;
     setVisibility(tripResult.trip.visibility ?? 'private');
-    setShareAsStory(false);
     setSaveError(null);
   }, [tripResult, visible]);
 
@@ -92,12 +90,8 @@ export function PostTripSheet({
           visibility === 'private'
             ? 'Visible only to you.'
             : visibility === 'followers'
-              ? shareAsStory
-                ? 'Visible to your followers. Story sharing requires a backend migration to persist for trips.'
-                : 'Visible to your followers. Hidden from public feeds.'
-              : shareAsStory
-                ? 'Visible to everyone on Feed. Story sharing requires a backend migration to persist for trips.'
-                : 'Visible to everyone on Feed and Stories.',
+              ? 'Visible to your followers. Hidden from public feeds.'
+              : 'Visible to everyone on Waymark Feed.',
       });
       onClose();
     } catch (err) {
@@ -233,25 +227,6 @@ export function PostTripSheet({
                 {VISIBILITY_CHOICES.find((opt) => opt.value === visibility)?.helper ?? ''}
               </AppText>
             </View>
-
-            {visibility !== 'private' ? (
-              <View style={styles.storyToggleRow}>
-                <View style={styles.storyToggleCopy}>
-                  <AppText variant="body" style={styles.storyToggleTitle}>
-                    Share to Status / Stories
-                  </AppText>
-                  <AppText variant="caption" color="secondary">
-                    Show your last activity on the 24h feed strip. Off by default.
-                  </AppText>
-                </View>
-                <Switch
-                  value={shareAsStory}
-                  onValueChange={setShareAsStory}
-                  trackColor={{ false: theme.colors.border, true: theme.colors.accent }}
-                  thumbColor={theme.colors.canvas}
-                />
-              </View>
-            ) : null}
 
             {saveError ? (
               <ErrorBanner message={saveError} onRetry={() => void handleSaveVisibility()} />
@@ -441,23 +416,5 @@ const styles = StyleSheet.create({
   visibilityLabelActive: {
     fontFamily: theme.font.sansSemibold,
     color: theme.colors.accentDark,
-  },
-  storyToggleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: theme.spacing[3],
-    paddingTop: theme.spacing[2],
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: theme.colors.border,
-  },
-  storyToggleCopy: {
-    flex: 1,
-    gap: 2,
-  },
-  storyToggleTitle: {
-    fontFamily: theme.font.sansSemibold,
-    color: theme.colors.textPrimary,
-    fontSize: 14,
   },
 });

@@ -1724,6 +1724,12 @@ class PulseService:
                     and (user_id is None or post.user_id != user_id)
                 ):
                     continue
+                if (
+                    owner_profile is not None
+                    and owner_profile.pulse_visibility == "friends_only"
+                    and (user_id is None or (post.user_id != user_id and post.user_id not in following))
+                ):
+                    continue
                 if post.feed_scope == "following" and (
                     user_id is None or (post.user_id != user_id and post.user_id not in following)
                 ):
