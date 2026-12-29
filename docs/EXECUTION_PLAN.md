@@ -85,20 +85,21 @@ Badges are composed from two independent layers plus an optional custom art over
 
 ---
 
-## 4. Milestones
+## 4. Milestones (v3.0 Status)
 
-| Milestone | Scope | Key Deliverables |
-|---|---|---|
-| **M0.5** | Design System | Finalize `tokens.ts`, Strava-style light mode palette (`#FFFFFF`, `#F8F9FA`/`#F3F4F6`, `#E5E7EB`, `#111827`/`#6B7280`, `#5848CC`), `tabular-nums`, and reusable `components/ui/` primitives. |
-| **M1** | Quests & Badges | Data-driven quests/waypoints/badges in PostgreSQL/PostGIS, idempotent seeding from `data/quests/`, 2-layer composable badge rendering, `QuestEvaluationService`, plus v1.1/v1.2 schema hooks below. |
-| **M2** | Trips & Polylines | Trip lifecycle persistence, PostGIS track simplification (`ST_SimplifyPreserveTopology` + `ST_AsEncodedPolyline`), lightweight SVG polyline cards in scrolling lists. |
-| **M3** | Offline GPS | Offline-first SQLite GPS batch recording, idempotent batch sync endpoint, retry/backoff handling, and resilient active-tracking state. |
-| **M4** | Presigned Media | Direct client-to-storage presigned uploads (zero bytes through FastAPI RAM), async-safe media metadata/EXIF verification, gallery integration. |
-| **M5** | Social | Feed/pulse interactions, comments, stories, user search, privacy-sanitized public views via `PrivacySanitizer`. |
-| **M5.5** | Share Studio | Composable share cards (`ShareCardModal.tsx`) featuring simplified SVG route polyline, key `tabular-nums` stats, badge display, and Indigo Purple brand accents. |
-| **M6** | Profiles & Safety | 4 profile sub-tabs (`Progress`, `Activities`, `Gallery`, `More`), weekly streak dots, 12-week activity chart, privacy controls, `Export my data`, and `Delete account`. |
-| **M7** | Push & Polish | Push notification dispatch, persisted `notifications` table, loading/empty/error states, accessibility and performance polish, verification gates green. |
-| **M8A–C** | Deploy & Launch | **M8A:** Production infra/migrations/RLS & secrets hardening; **M8B:** Cloud Run + EAS build/CI/CD pipeline & canary smoke checks; **M8C:** Launch readiness, monitoring, and rollout. |
+| Milestone | Status | Scope | Key Deliverables |
+|---|---|---|---|
+| **M0.5** | **Done** | Design System | Finalize `tokens.ts`, Strava-style light mode palette (`#FFFFFF`, `#F8F9FA`/`#F3F4F6`, `#E5E7EB`, `#111827`/`#6B7280`, `#5848CC`), `tabular-nums`, and reusable `components/ui/` primitives. |
+| **M1** | **Done** | Quests & Badges | Data-driven quests/waypoints/badges in PostgreSQL/PostGIS, idempotent seeding from `data/quests/`, 2-layer composable badge rendering, `QuestEvaluationService`, plus v1.1/v1.2 schema hooks below. |
+| **M2** | **Done** | Trips & Polylines | Trip lifecycle persistence, PostGIS track storage + encoded polylines, lightweight SVG polyline / map preview cards. |
+| **M3** | **Done** | Offline GPS | Offline-first SQLite GPS batch recording, idempotent batch sync endpoint, retry/backoff handling, and resilient active-tracking state. |
+| **M4** | **Done** | Presigned Media | Direct client-to-storage presigned uploads (zero bytes through FastAPI RAM), async-safe media metadata/EXIF verification, gallery integration. |
+| **M5** | **Done** | Social | Feed/pulse interactions, comments, stories, user search, privacy-sanitized public views via `PrivacySanitizer`. |
+| **M5.5** | **Done** | Share Studio | Composable share cards (`ShareStudioModal.tsx`) featuring route polyline, key `tabular-nums` stats, badge display, transparent Sticker PNG, and Indigo Purple brand accents. |
+| **M6** | **Done** | Profiles & Safety | 4 profile sub-tabs (`Progress`, `Activities`, `Gallery`, `More`), weekly streak dots, 12-week activity chart, privacy controls, `Export my data`, and `Delete account`. |
+| **M6.5** | **Active** | Stabilization & Anti-Loop Harness | Fix 6 confirmed live Cloud Run bugs (`insufficient_trip_points` loop, GCS `cloud-platform` scope, owner profile 404, Home Stories strip, full polyline parity, Trip Detail visibility UX); add `scripts/verify_local.ps1`, `scripts/check_prod.ps1`, and [m6_5_strava_flows.md](./design-refs/m6_5_strava_flows.md). |
+| **M7** | Upcoming | Push & Polish | Push notification dispatch, persisted `notifications` table, loading/empty/error states, accessibility and performance polish, verification gates green. |
+| **M8A–C** | Upcoming | Deploy & Launch | **M8A:** Production infra/migrations/RLS & secrets hardening; **M8B:** Cloud Run + EAS build/CI/CD pipeline & canary smoke checks; **M8C:** Launch readiness, monitoring, and rollout. |
 
 ---
 

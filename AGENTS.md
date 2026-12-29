@@ -46,3 +46,18 @@ Enforceable rules for all coding agents working in this repository.
   ```
 - Whenever a task modifies migrations, SQLAlchemy models, or PostGIS queries, run pytest with `DATABASE_URL` set to a local/test PostGIS instance using the same extras as CI (`uv run --extra dev --extra gcp pytest -v`) and explicitly report if `test_postgres_integration.py` was skipped instead of passed.
 - Update `CHANGELOG.md` under `[Unreleased]` for user-facing changes.
+
+## 8. Anti-Loop Rules & Locked Live Infra Contract
+1. **Verify locally with one command before finishing:** run `powershell -ExecutionPolicy Bypass -File scripts/verify_local.ps1` (runs `ruff`, `mypy`, `pytest` with skipped PostGIS count, OpenAPI parity check, `tsc --noEmit`, regression tests, web export, and native-leak scan).
+2. **Use read-only prod diagnostics first:** run `powershell -ExecutionPolicy Bypass -File scripts/check_prod.ps1` when triaging live Cloud Run incidents (never prints secret values).
+3. **Never loop on terminal 4xx:** client retry loops must halt on non-retryable `400`, `404`, `422`, and `insufficient_trip_points`.
+4. **Full route parity:** `feed_polyline` and `detail_polyline` carry the exact recorded path across Feed, Profile → Activities, Stories Viewer, Trip Detail, and Share Studio.
+5. **Respect Pixlpin budget:** reuse saved `docs/design-refs/*.md` files before requesting any new MCP lookup.
+6. **Protect live deploy config:** never remove Secret Manager bindings or non-secret fallbacks in `.github/workflows/deploy.yml`, and never commit `.env` files or secrets.
+
+**Locked Live Infra Contract:**
+- API runtime: **Google Cloud Run** (`waymark-api`), configured with **`ENV`** (never `ENVIRONMENT`).
+- Database: **Supabase PostgreSQL Pooler** (`DATABASE_URL` stored in Secret Manager).
+- Secrets: **Google Secret Manager**.
+- Media storage: **Private GCS bucket** (`GCS_BUCKET_NAME`, signed V4 URLs via IAM `SignBlob` with `cloud-platform` scope).
+- Web frontend: **GitHub Pages** (`https://nikhil0653.github.io`).
