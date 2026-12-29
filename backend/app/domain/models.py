@@ -15,6 +15,7 @@ BadgeTier = Literal["bronze", "silver", "gold", "obsidian"]
 AccessType = Literal["Public Outdoor", "Public Indoor", "Ticketed Public"]
 TripVisibility = Literal["private", "followers", "public"]
 TripStatus = Literal["recording", "processing", "published"]
+MediaStatus = Literal["pending_upload", "processing", "ready", "failed"]
 
 
 class AuthAccount(BaseModel):
@@ -182,6 +183,20 @@ class GallerySnap(BaseModel):
     image_data_url: str
     exif_stripped: bool = True
     captured_at_bucket: str
+
+
+class MediaAsset(BaseModel):
+    id: str
+    owner_user_id: str
+    content_type: str
+    size_bytes: int = Field(ge=1)
+    raw_object_key: str
+    status: MediaStatus = "pending_upload"
+    variants: dict[str, str] = Field(default_factory=dict)
+    exif_stripped_at: datetime | None = None
+    error_code: str | None = None
+    created_at: datetime
+    updated_at: datetime
 
 
 class UserBadge(BaseModel):

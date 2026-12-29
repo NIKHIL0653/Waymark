@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { ApiError, apiRequest, pingBackend, setTokenRefreshHandler } from '@/services/api';
+import { MediaUploadState, uploadMediaPresigned } from '@/services/mediaUpload';
 import {
   isSupabaseAuthConfigured,
   supabaseRefresh,
@@ -111,6 +112,7 @@ interface AppContextValue extends PersistedState {
     routePoints?: [number, number][];
     publishToPulse: boolean;
     coords?: { lat: number; lng: number; accuracyMeters: number; isMockLocation: boolean };
+    onUploadStateChange?: (state: MediaUploadState) => void;
   }) => Promise<'verified' | 'queued'>;
   toggleKudos: (postId: string) => Promise<void>;
   toggleBookmark: (questId: string) => Promise<void>;
@@ -641,12 +643,24 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       routePoints?: [number, number][];
       publishToPulse: boolean;
       coords?: { lat: number; lng: number; accuracyMeters: number; isMockLocation: boolean };
+      onUploadStateChange?: (state: MediaUploadState) => void;
     }) => {
       const snaps = payload.snapDataUrls.slice(0, 3);
       const primarySnap = snaps[0] ?? null;
 
       if (state.token && !state.demoMode) {
         try {
+          const mediaIds: string[] = [];
+          if (snaps.length > 0) {
+            for (const snap of snaps) {
+              const uploaded = await uploadMediaPresigned(
+                snap,
+                state.token,
+                payload.onUploadStateChange,
+              );
+              mediaIds.push(uploaded.mediaId);
+            }
+          }
           const intentBody: CheckInIntentRequestDto = {
             quest_id: payload.questId,
             spot_id: payload.spotId,
@@ -671,13 +685,14 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
                 accuracy_meters: payload.coords?.accuracyMeters ?? 15,
                 is_mock_location: payload.coords?.isMockLocation ?? false,
                 simulate_at_spot: !payload.coords && __DEV__,
-                snap_base64_list: snaps,
+                media_ids: mediaIds,
                 route_points: payload.routePoints ?? [],
                 caption: payload.caption,
                 publish_to_pulse: payload.publishToPulse,
               },
             },
           );
+          payload.onUploadStateChange?.('ready');
           await refreshFromBackend(state.token, state);
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
           showToast({

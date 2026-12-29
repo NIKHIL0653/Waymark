@@ -20,6 +20,7 @@ from app.domain.models import (
     EmailOtpRecord,
     GallerySnap,
     LeagueMember,
+    MediaAsset,
     MysteryState,
     NotificationRecord,
     PartyQuest,
@@ -183,6 +184,7 @@ class InMemoryStore:
         self.check_ins: list[CheckInRecord] = []
         self.user_badges: list[UserBadge] = []
         self.gallery_snaps: list[GallerySnap] = []
+        self.media_assets: dict[str, MediaAsset] = {}
         self.activities: list[ActivityItem] = []
         self.audit_logs: list[AuditLogEntry] = []
         self.kudos_by_user: dict[str, set[str]] = {}

@@ -143,28 +143,32 @@ class SocialService:
                 title=f"{actor.display_name} commented on {post.spot_name}",
                 entity_id=post_id,
             )
-            return {
-                "id": record.id,
-                "post_id": record.post_id,
-                "author_handle": record.author_handle,
-                "author_name": record.author_name,
-                "body": record.body,
-                "time_bucket": bucket_relative_time(record.created_at),
-            }
+            return PrivacySanitizer.sanitize_comment(
+                {
+                    "id": record.id,
+                    "post_id": record.post_id,
+                    "author_handle": record.author_handle,
+                    "author_name": record.author_name,
+                    "body": record.body,
+                    "time_bucket": bucket_relative_time(record.created_at),
+                }
+            )
 
     def list_comments(self, post_id: str, actor_id: str | None = None) -> list[dict[str, Any]]:
         with self._store.lock:
             blocked = self._store.blocks_by_user.get(actor_id, set()) if actor_id else set()
             items = self._store.comments_by_post.get(post_id, [])
             return [
-                {
-                    "id": c.id,
-                    "post_id": c.post_id,
-                    "author_handle": c.author_handle,
-                    "author_name": c.author_name,
-                    "body": c.body,
-                    "time_bucket": bucket_relative_time(c.created_at),
-                }
+                PrivacySanitizer.sanitize_comment(
+                    {
+                        "id": c.id,
+                        "post_id": c.post_id,
+                        "author_handle": c.author_handle,
+                        "author_name": c.author_name,
+                        "body": c.body,
+                        "time_bucket": bucket_relative_time(c.created_at),
+                    }
+                )
                 for c in items
                 if c.deleted_at is None and c.user_id not in blocked
             ]

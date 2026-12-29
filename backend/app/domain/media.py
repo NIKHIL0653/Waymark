@@ -1,26 +1,102 @@
-"""Synchronous Pillow EXIF/XMP/IPTC GPS metadata stripper."""
+"""Media validation, Pillow EXIF/XMP/IPTC stripping, WebP variants, and presigned pipeline."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
 import io
+import uuid
+from datetime import UTC, datetime
+from typing import Any, Protocol
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from app.core.errors import MediaValidationError
+from app.core.errors import (
+    DomainError,
+    ForbiddenError,
+    MediaValidationError,
+    NotFoundError,
+)
+from app.core.logging import get_logger
+from app.domain.models import MediaAsset
+from app.infra.gcs import MediaObjectStore
+from app.infra.store import InMemoryStore
 
 MAX_IMAGE_PIXELS = 4096 * 4096
+MAX_PRESIGNED_BYTES = 15 * 1024 * 1024
 ALLOWED_IMAGE_FORMATS = frozenset({"JPEG", "PNG", "WEBP"})
+ALLOWED_PRESIGN_CONTENT_TYPES: dict[str, str] = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+}
+VARIANT_DIMENSIONS: dict[str, int] = {
+    "thumb": 320,
+    "feed": 1080,
+    "full": 2048,
+}
 Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 
 
-class MediaService:
-    """Re-encodes uploaded snaps from raw pixels into clean WebP with zero metadata."""
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
 
-    def __init__(self, max_bytes: int = 2 * 1024 * 1024, max_dimension: int = 1280) -> None:
+
+def _strip_exif_and_encode_webp(rgb: Image.Image, max_dimension: int) -> bytes:
+    """Resize a copy of an RGB image and encode clean metadata-free WebP bytes."""
+    resized = rgb.copy()
+    resized.thumbnail((max_dimension, max_dimension))
+    # Copy raw pixel data into a brand-new Image so zero EXIF/XMP/IPTC/ICC metadata survives.
+    clean = Image.new("RGB", resized.size)
+    clean.putdata(list(resized.getdata()))
+    output = io.BytesIO()
+    clean.save(output, format="WEBP", quality=82, method=4)
+    return output.getvalue()
+
+
+class MediaProcessor(Protocol):
+    """Queue-agnostic processor interface (BackgroundTasks now; ARQ/Celery later)."""
+
+    async def process_media(self, media_id: str, request_id: str = "") -> None: ...
+
+
+class MediaService:
+    """Handles presigned upload validation, metadata stripping, and WebP variant generation."""
+
+    def __init__(
+        self,
+        max_bytes: int = 2 * 1024 * 1024,
+        max_dimension: int = 1280,
+        max_presigned_bytes: int = MAX_PRESIGNED_BYTES,
+        presign_ttl_seconds: int = 300,
+        raw_prefix: str = "raw/",
+        processed_prefix: str = "processed/",
+    ) -> None:
         self._max_bytes = max_bytes
         self._max_dimension = max_dimension
+        self._max_presigned_bytes = max_presigned_bytes
+        self._presign_ttl_seconds = presign_ttl_seconds
+        self._raw_prefix = raw_prefix.rstrip("/") + "/"
+        self._processed_prefix = processed_prefix.rstrip("/") + "/"
+
+    @property
+    def processed_prefix(self) -> str:
+        return self._processed_prefix
+
+    def validate_presign_request(self, content_type: str, size_bytes: int) -> str:
+        normalized = content_type.strip().lower()
+        ext = ALLOWED_PRESIGN_CONTENT_TYPES.get(normalized)
+        if ext is None:
+            raise MediaValidationError(
+                "Unsupported content_type. Use image/jpeg, image/png, or image/webp."
+            )
+        if size_bytes <= 0:
+            raise MediaValidationError("Uploaded image size must be greater than 0 bytes.")
+        if size_bytes > self._max_presigned_bytes:
+            raise MediaValidationError(
+                f"Image exceeds max allowed size ({self._max_presigned_bytes // (1024 * 1024)} MB)."
+            )
+        return ext
 
     def strip_exif_to_webp_bytes(self, raw_bytes: bytes) -> bytes:
         if len(raw_bytes) == 0:
@@ -38,20 +114,36 @@ class MediaService:
                     raise MediaValidationError("Image dimensions exceed maximum allowed pixels.")
                 oriented = ImageOps.exif_transpose(src)
                 rgb = oriented.convert("RGB")
-                rgb.thumbnail((self._max_dimension, self._max_dimension))
+                return _strip_exif_and_encode_webp(rgb, self._max_dimension)
+        except (UnidentifiedImageError, Image.DecompressionBombError) as exc:
+            raise MediaValidationError("Unsupported or corrupted image format.") from exc
 
-                # Copy pixel data into a fresh Image instance so no EXIF/XMP/IPTC carries over.
-                clean = Image.new("RGB", rgb.size)
-                clean.putdata(list(rgb.getdata()))
+    def strip_exif_and_build_variants(self, raw_bytes: bytes) -> dict[str, bytes]:
+        """Strip all EXIF/XMP/IPTC metadata and generate thumb/feed/full WebP variants."""
+        if len(raw_bytes) == 0:
+            raise MediaValidationError("Uploaded image is empty.")
+        if len(raw_bytes) > self._max_presigned_bytes:
+            raise MediaValidationError(
+                f"Image exceeds max allowed size ({self._max_presigned_bytes // (1024 * 1024)} MB)."
+            )
 
-                output = io.BytesIO()
-                clean.save(output, format="WEBP", quality=82, method=4)
-                return output.getvalue()
+        try:
+            with Image.open(io.BytesIO(raw_bytes)) as src:
+                if src.format not in ALLOWED_IMAGE_FORMATS:
+                    raise MediaValidationError("Unsupported image format. Use JPEG, PNG, or WebP.")
+                if src.width * src.height > MAX_IMAGE_PIXELS:
+                    raise MediaValidationError("Image dimensions exceed maximum allowed pixels.")
+                oriented = ImageOps.exif_transpose(src)
+                rgb = oriented.convert("RGB")
+                return {
+                    variant: _strip_exif_and_encode_webp(rgb, max_dim)
+                    for variant, max_dim in VARIANT_DIMENSIONS.items()
+                }
         except (UnidentifiedImageError, Image.DecompressionBombError) as exc:
             raise MediaValidationError("Unsupported or corrupted image format.") from exc
 
     def finalize_data_url(self, image_base64: str) -> str:
-        """Accept a base64 payload (optionally data-URL prefixed) and return clean WebP data URL."""
+        """Deprecated: accept a base64 payload and return clean WebP data URL."""
         encoded = image_base64.strip()
         if "," in encoded and encoded.startswith("data:"):
             _, encoded = encoded.split(",", 1)
@@ -68,3 +160,219 @@ class MediaService:
     async def finalize(self, image_base64: str) -> str:
         """Async wrapper offloading CPU-bound Pillow EXIF stripping to a worker thread."""
         return await asyncio.to_thread(self.finalize_data_url, image_base64)
+
+    def create_presigned_upload(
+        self,
+        *,
+        store: InMemoryStore,
+        object_store: MediaObjectStore | None,
+        owner_user_id: str,
+        content_type: str,
+        size_bytes: int,
+    ) -> dict[str, Any]:
+        if object_store is None:
+            raise DomainError(
+                "Direct presigned media storage is not configured.",
+                code="media_storage_unconfigured",
+                status_code=503,
+            )
+        ext = self.validate_presign_request(content_type, size_bytes)
+        normalized_ct = content_type.strip().lower()
+        media_id = str(uuid.uuid4())
+        object_key = f"{self._raw_prefix}{owner_user_id}/{media_id}.{ext}"
+        upload_url = object_store.generate_presigned_put_url(
+            object_key=object_key,
+            content_type=normalized_ct,
+            expires_seconds=self._presign_ttl_seconds,
+        )
+        now = _utcnow()
+        asset = MediaAsset(
+            id=media_id,
+            owner_user_id=owner_user_id,
+            content_type=normalized_ct,
+            size_bytes=size_bytes,
+            raw_object_key=object_key,
+            status="pending_upload",
+            created_at=now,
+            updated_at=now,
+        )
+        with store.lock:
+            store.media_assets[media_id] = asset
+        return {
+            "media_id": media_id,
+            "upload_url": upload_url,
+            "object_key": object_key,
+            "expires_in": self._presign_ttl_seconds,
+        }
+
+    def initiate_finalize(
+        self,
+        *,
+        store: InMemoryStore,
+        object_store: MediaObjectStore | None,
+        owner_user_id: str,
+        media_id: str,
+    ) -> MediaAsset:
+        if object_store is None:
+            raise DomainError(
+                "Direct presigned media storage is not configured.",
+                code="media_storage_unconfigured",
+                status_code=503,
+            )
+        with store.lock:
+            asset = store.media_assets.get(media_id)
+            if asset is None:
+                raise NotFoundError("Media upload not found.")
+            if asset.owner_user_id != owner_user_id:
+                raise ForbiddenError("You do not have permission to finalize this media upload.")
+            if asset.status in {"processing", "ready"}:
+                return asset
+            raw_key = asset.raw_object_key
+
+        if not object_store.object_exists(raw_key):
+            raise MediaValidationError(
+                "Uploaded object not found in storage. Upload directly to upload_url first.",
+                code="media_object_missing",
+            )
+
+        now = _utcnow()
+        with store.lock:
+            current = store.media_assets.get(media_id)
+            if current is None:
+                raise NotFoundError("Media upload not found.")
+            updated = current.model_copy(
+                update={"status": "processing", "error_code": None, "updated_at": now}
+            )
+            store.media_assets[media_id] = updated
+            return updated
+
+    def get_media_asset_status(
+        self,
+        *,
+        store: InMemoryStore,
+        object_store: MediaObjectStore | None,
+        owner_user_id: str,
+        media_id: str,
+    ) -> dict[str, Any]:
+        with store.lock:
+            asset = store.media_assets.get(media_id)
+            if asset is None:
+                raise NotFoundError("Media asset not found.")
+            if asset.owner_user_id != owner_user_id:
+                raise ForbiddenError("You do not have permission to view this media asset.")
+            variant_urls: dict[str, str] = {}
+            if asset.status == "ready" and object_store is not None:
+                variant_urls = {
+                    name: object_store.get_signed_read_url(key)
+                    for name, key in asset.variants.items()
+                }
+            return {
+                "media_id": asset.id,
+                "status": asset.status,
+                "variant_urls": variant_urls,
+                "exif_stripped_at": (
+                    asset.exif_stripped_at.isoformat() if asset.exif_stripped_at else None
+                ),
+                "error_code": asset.error_code,
+            }
+
+
+class AsyncMediaProcessor:
+    """BackgroundTasks + asyncio.to_thread implementation of MediaProcessor."""
+
+    def __init__(
+        self,
+        *,
+        store: InMemoryStore,
+        media_service: MediaService,
+        object_store: MediaObjectStore | None,
+    ) -> None:
+        self._store = store
+        self._media = media_service
+        self._object_store = object_store
+        self._logger = get_logger("media_processor")
+
+    def _process_sync(self, media_id: str, request_id: str) -> None:
+        if self._object_store is None:
+            raise DomainError(
+                "Media storage is not configured.",
+                code="media_storage_unconfigured",
+                status_code=503,
+            )
+        with self._store.lock:
+            asset = self._store.media_assets.get(media_id)
+            if asset is None or asset.status == "ready":
+                return
+            raw_key = asset.raw_object_key
+            owner_id = asset.owner_user_id
+
+        raw_bytes = self._object_store.download_object(raw_key)
+        variant_bytes = self._media.strip_exif_and_build_variants(raw_bytes)
+        uploaded_keys: dict[str, str] = {}
+        try:
+            for variant_name, payload in variant_bytes.items():
+                key = f"{self._media.processed_prefix}{owner_id}/{media_id}/{variant_name}.webp"
+                self._object_store.upload_webp(key, payload)
+                uploaded_keys[variant_name] = key
+        except Exception:
+            for key in uploaded_keys.values():
+                try:
+                    self._object_store.delete_object(key)
+                except Exception as cleanup_exc:  # noqa: BLE001 - best-effort cleanup
+                    self._logger.warning(
+                        "media_variant_cleanup_failed",
+                        request_id=request_id,
+                        media_id=media_id,
+                        error_code=cleanup_exc.__class__.__name__,
+                        object_key=key,
+                    )
+            raise
+
+        # Delete raw unstripped file containing original EXIF metadata immediately after variants succeed.
+        self._object_store.delete_object(raw_key)
+
+        now = _utcnow()
+        with self._store.lock:
+            current = self._store.media_assets.get(media_id)
+            if current is None:
+                return
+            self._store.media_assets[media_id] = current.model_copy(
+                update={
+                    "status": "ready",
+                    "variants": uploaded_keys,
+                    "exif_stripped_at": now,
+                    "error_code": None,
+                    "updated_at": now,
+                }
+            )
+        self._logger.info(
+            "media_processed_ready",
+            request_id=request_id,
+            media_id=media_id,
+            variants=sorted(uploaded_keys.keys()),
+            exif_stripped=True,
+        )
+
+    async def process_media(self, media_id: str, request_id: str = "") -> None:
+        try:
+            await asyncio.to_thread(self._process_sync, media_id, request_id)
+        except Exception as exc:  # noqa: BLE001 - must mark failed and log structured JSON
+            error_code = getattr(exc, "code", None) or exc.__class__.__name__
+            now = _utcnow()
+            with self._store.lock:
+                current = self._store.media_assets.get(media_id)
+                if current is not None:
+                    self._store.media_assets[media_id] = current.model_copy(
+                        update={
+                            "status": "failed",
+                            "error_code": str(error_code),
+                            "updated_at": now,
+                        }
+                    )
+            self._logger.error(
+                "media_processing_failed",
+                request_id=request_id,
+                media_id=media_id,
+                error_code=str(error_code),
+                detail=str(exc),
+            )

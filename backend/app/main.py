@@ -19,7 +19,7 @@ from app.api.v1.routes import router as v1_router
 from app.core.config import Settings, get_settings
 from app.core.errors import DomainError
 from app.core.logging import configure_logging, get_logger, hash_user_id
-from app.domain.media import MediaService
+from app.domain.media import AsyncMediaProcessor, MediaService
 from app.domain.phase2_services import (
     LeagueService,
     MysteryBuddyService,
@@ -85,7 +85,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         sqlite_store = SQLitePersistence(cfg.sqlite_path)
         sqlite_store.load_into(store)
-    media = MediaService(max_bytes=cfg.max_media_bytes)
+    media = MediaService(
+        max_bytes=cfg.max_media_bytes,
+        max_presigned_bytes=cfg.max_presigned_media_bytes,
+        presign_ttl_seconds=cfg.media_presign_ttl_seconds,
+        raw_prefix=cfg.media_raw_prefix,
+        processed_prefix=cfg.media_processed_prefix,
+    )
     persist_lock = asyncio.Lock()
     rate_limiter = InMemorySlidingWindowRateLimiter(
         max_requests=cfg.rate_limit_requests,
@@ -135,6 +141,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "database_url_missing_in_production",
             detail="Set DATABASE_URL so state survives container restarts.",
         )
+    app.state.object_store = object_store
+    app.state.media_processor = AsyncMediaProcessor(
+        store=store,
+        media_service=media,
+        object_store=object_store,
+    )
     app.state.profile_service = ProfileService(store, cfg, media, object_store=object_store)
     app.state.quest_service = QuestService(store)
     app.state.quest_evaluation_service = QuestEvaluationService(

@@ -17,7 +17,7 @@ from app.domain.models import (
     RelicStamp,
     SpotNomination,
 )
-from app.domain.privacy import bucket_relative_time
+from app.domain.privacy import PrivacySanitizer, bucket_relative_time
 from app.infra.store import InMemoryStore
 
 RESTRICTED_KEYWORDS: tuple[str, ...] = (
@@ -225,7 +225,7 @@ class RelicService:
 
     def list_relics(self) -> list[dict[str, Any]]:
         with self._store.lock:
-            return [r.model_dump() for r in self._store.relics]
+            return [PrivacySanitizer.sanitize_relic(r.model_dump()) for r in self._store.relics]
 
     def stamp_relic(self, *, user_id: str, relic_id: str, note: str) -> dict[str, Any]:
         clean_note = note.strip()
@@ -252,7 +252,7 @@ class RelicService:
                 }
             )
             self._store.relics[idx] = updated
-            return updated.model_dump()
+            return PrivacySanitizer.sanitize_relic(updated.model_dump())
 
 
 class LeagueService:

@@ -33,6 +33,8 @@ FORBIDDEN_PUBLIC_KEYS: frozenset[str] = frozenset(
         "deleted_at",
         "password_hash",
         "email",
+        "raw_object_key",
+        "upload_url",
     }
 )
 
@@ -225,6 +227,27 @@ class PrivacySanitizer:
             "ended_bucket": bucket_relative_time(trip.ended_at) if trip.ended_at else None,
         }
         return _strip_forbidden(payload)
+
+
+    @staticmethod
+    def sanitize_gallery_snap(snap_payload: dict[str, Any]) -> dict[str, Any]:
+        """Ensure gallery snap payloads never leak raw keys, GPS, or exact timestamps."""
+        return _strip_forbidden(dict(snap_payload))
+
+    @staticmethod
+    def sanitize_comment(comment_payload: dict[str, Any]) -> dict[str, Any]:
+        """Ensure comment payloads never leak forbidden keys."""
+        return _strip_forbidden(dict(comment_payload))
+
+    @staticmethod
+    def sanitize_party(party_payload: dict[str, Any]) -> dict[str, Any]:
+        """Ensure party quest payloads never leak forbidden keys."""
+        return _strip_forbidden(dict(party_payload))
+
+    @staticmethod
+    def sanitize_relic(relic_payload: dict[str, Any]) -> dict[str, Any]:
+        """Ensure traveling relic payloads never leak forbidden keys."""
+        return _strip_forbidden(dict(relic_payload))
 
 
 def _strip_forbidden(payload: dict[str, Any]) -> dict[str, Any]:

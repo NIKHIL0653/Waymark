@@ -731,10 +731,12 @@ class ProfileService:
                     owned_badge_ids.add(quest.badge_id)
             badges = [b.model_dump() for b in self._store.user_badges if b.user_id == user_id]
             snaps = [
-                {
-                    **s.model_dump(),
-                    "image_data_url": _resolve_media_url(s.image_data_url, self._object_store),
-                }
+                PrivacySanitizer.sanitize_gallery_snap(
+                    {
+                        **s.model_dump(),
+                        "image_data_url": _resolve_media_url(s.image_data_url, self._object_store),
+                    }
+                )
                 for s in self._store.gallery_snaps
                 if s.user_id == user_id
             ]
@@ -760,10 +762,12 @@ class ProfileService:
                 raise NotFoundError("Explorer not found.")
             profile = self.get_me(owner_id)
             snaps = [
-                {
-                    **s.model_dump(),
-                    "image_data_url": _resolve_media_url(s.image_data_url, self._object_store),
-                }
+                PrivacySanitizer.sanitize_gallery_snap(
+                    {
+                        **s.model_dump(),
+                        "image_data_url": _resolve_media_url(s.image_data_url, self._object_store),
+                    }
+                )
                 for s in self._store.gallery_snaps
                 if s.user_id == owner_id
             ]
@@ -1071,6 +1075,7 @@ class CheckInService:
         simulate_at_spot: bool,
         snap_base64: str | None = None,
         snap_base64_list: list[str] | None = None,
+        media_ids: list[str] | None = None,
         route_points: list[list[float]] | None = None,
         caption: str,
         publish_to_pulse: bool,
@@ -1123,10 +1128,11 @@ class CheckInService:
                     code="waypoint_out_of_order",
                 )
 
+            candidate_media_ids = [m for m in (media_ids or []) if isinstance(m, str) and m.strip()][:3]
             candidate_snaps = [s for s in (snap_base64_list or []) if isinstance(s, str) and s.strip()]
             if not candidate_snaps and isinstance(snap_base64, str) and snap_base64.strip():
                 candidate_snaps = [snap_base64]
-            if getattr(spot, "requires_photo", False) and not candidate_snaps:
+            if getattr(spot, "requires_photo", False) and not candidate_snaps and not candidate_media_ids:
                 raise ValidationDomainError(
                     "A photo is required to complete this waypoint.",
                     code="photo_required",
@@ -1150,8 +1156,32 @@ class CheckInService:
         raw_snaps = candidate_snaps
         cleaned_snap_urls: list[str] = []
         uploaded_keys: list[str] = []
+
+        # Preferred M4 path: resolve presigned MediaAsset references (zero image bytes in FastAPI RAM).
+        if candidate_media_ids:
+            with self._store.lock:
+                for mid in candidate_media_ids:
+                    asset = self._store.media_assets.get(mid)
+                    if asset is None:
+                        raise NotFoundError(f"Media asset '{mid}' not found.")
+                    if asset.owner_user_id != user_id:
+                        raise ForbiddenError("You do not have permission to attach this media asset.")
+                    if asset.status == "failed":
+                        raise ValidationDomainError(
+                            "One of the uploaded photos failed processing.",
+                            code="media_processing_failed",
+                            status_code=400,
+                        )
+                    variant_key = (
+                        asset.variants.get("feed")
+                        or asset.variants.get("full")
+                        or asset.variants.get("thumb")
+                    )
+                    cleaned_snap_urls.append(variant_key or f"media:{mid}")
+
+        # Deprecated legacy base64 path (retained temporarily until all offline clients migrate).
         try:
-            for item in raw_snaps[:3]:
+            for item in raw_snaps[: max(0, 3 - len(cleaned_snap_urls))]:
                 data_url = self._media.finalize_data_url(item)
                 if self._object_store is not None:
                     raw_webp = base64.b64decode(data_url.split(",", 1)[1])
@@ -1164,8 +1194,6 @@ class CheckInService:
         except Exception:
             self._cleanup_uploaded_keys(uploaded_keys, request_id)
             raise
-        # TODO(M4): Server-side uploads can leave orphaned GCS objects if post-handler
-        # persistence fails with 503. Replaced by client presigned URL uploads in M4.
         primary_snap_url: str | None = cleaned_snap_urls[0] if cleaned_snap_urls else None
 
         try:
@@ -1474,7 +1502,7 @@ class PartyService:
 
     def list_parties(self) -> list[dict[str, Any]]:
         with self._store.lock:
-            return [p.model_dump() for p in self._store.party_quests]
+            return [PrivacySanitizer.sanitize_party(p.model_dump()) for p in self._store.party_quests]
 
     def create_party(self, *, user_id: str, title: str, quest_id: str, mode: str) -> dict[str, Any]:
         clean_title = title.strip()
@@ -1498,4 +1526,4 @@ class PartyService:
                 invite_code=f"WAYMARK-{secrets.token_hex(2).upper()}",
             )
             self._store.party_quests.insert(0, party)
-            return party.model_dump()
+            return PrivacySanitizer.sanitize_party(party.model_dump())

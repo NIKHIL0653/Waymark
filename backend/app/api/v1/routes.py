@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Annotated, Any, cast
 
-from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request, Response, status
 
 from app.api.v1.schemas import (
     ApiEnvelope,
@@ -18,6 +18,7 @@ from app.api.v1.schemas import (
     EmailOtpVerifyRequest,
     JoinPartyRequest,
     LoginRequest,
+    MediaPresignRequest,
     MysteryNoteRequest,
     OAuthLoginRequest,
     OnboardingRequest,
@@ -31,6 +32,7 @@ from app.api.v1.schemas import (
 )
 from app.core.errors import AuthenticationError, DomainError
 from app.domain.constants import AVATAR_PRESETS, MACRO_REGIONS
+from app.domain.media import MediaProcessor, MediaService
 from app.domain.models import QuestTrack
 from app.domain.phase2_services import (
     LeagueService,
@@ -103,6 +105,18 @@ def _social_service(request: Request) -> SocialService:
 
 def _trip_service(request: Request) -> TripService:
     return cast(TripService, request.app.state.trip_service)
+
+
+def _media_service(request: Request) -> MediaService:
+    return cast(MediaService, request.app.state.media)
+
+
+def _media_processor(request: Request) -> MediaProcessor:
+    return cast(MediaProcessor, request.app.state.media_processor)
+
+
+def _object_store(request: Request) -> Any:
+    return getattr(request.app.state, "object_store", None)
 
 
 def require_user_id(
@@ -386,8 +400,8 @@ async def complete_check_in(
         is_mock_location=body.is_mock_location,
         simulate_at_spot=body.simulate_at_spot,
         snap_base64=body.snap_base64,
-        # TODO(M4): Replace snap_base64_list with direct presigned upload object keys.
         snap_base64_list=body.snap_base64_list,
+        media_ids=body.media_ids,
         route_points=body.route_points,
         caption=body.caption,
         publish_to_pulse=body.publish_to_pulse,
@@ -776,3 +790,64 @@ def get_trip_detail(
     user_id: str | None = Depends(optional_user_id),
 ) -> ApiEnvelope:
     return _ok(request, _trip_service(request).get_trip_detail(trip_id=trip_id, viewer_id=user_id))
+
+
+# --- M4 Routes: Direct Presigned Media Pipeline ---
+
+
+@router.post("/media/presign", response_model=ApiEnvelope)
+def presign_media_upload(
+    body: MediaPresignRequest,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    payload = _media_service(request).create_presigned_upload(
+        store=request.app.state.store,
+        object_store=_object_store(request),
+        owner_user_id=user_id,
+        content_type=body.content_type,
+        size_bytes=body.size_bytes,
+    )
+    return _ok(request, payload)
+
+
+@router.post(
+    "/media/{media_id}/finalize",
+    response_model=ApiEnvelope,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def finalize_media_upload(
+    media_id: str,
+    background_tasks: BackgroundTasks,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    asset = await asyncio.to_thread(
+        _media_service(request).initiate_finalize,
+        store=request.app.state.store,
+        object_store=_object_store(request),
+        owner_user_id=user_id,
+        media_id=media_id,
+    )
+    if asset.status == "processing":
+        background_tasks.add_task(
+            _media_processor(request).process_media,
+            media_id,
+            getattr(request.state, "request_id", ""),
+        )
+    return _ok(request, {"media_id": asset.id, "status": asset.status})
+
+
+@router.get("/media/{media_id}", response_model=ApiEnvelope)
+def get_media_status(
+    media_id: str,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    payload = _media_service(request).get_media_asset_status(
+        store=request.app.state.store,
+        object_store=_object_store(request),
+        owner_user_id=user_id,
+        media_id=media_id,
+    )
+    return _ok(request, payload)

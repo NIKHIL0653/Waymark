@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (M4 — Direct Presigned Media Pipeline & Privacy Audit)
+- Added M4 presigned upload configuration (`max_presigned_media_bytes = 15 MB`, `media_presign_ttl_seconds = 300`, `media_raw_prefix`, `media_processed_prefix`) in `backend/app/core/config.py`.
+- Added `MediaStatus` and `MediaAsset` models in `backend/app/domain/models.py` and `media_assets` store map in `backend/app/infra/store.py`.
+- Added `MediaObjectStore` protocol and GCS methods (`generate_presigned_put_url`, `object_exists`, `download_object`) sharing `_iam_signing_kwargs` in `backend/app/infra/gcs.py`.
+- Extended `MediaService` and added `MediaProcessor` protocol + `AsyncMediaProcessor` (`BackgroundTasks` + `asyncio.to_thread`) in `backend/app/domain/media.py`: validates `image/jpeg`, `image/png`, `image/webp` up to 15 MB, strips ALL EXIF/XMP/IPTC metadata via fresh pixel copy, generates WebP variants (`thumb` 320px, `feed` 1080px, `full` 2048px), deletes raw unstripped object, sets `exif_stripped_at` when `ready`, and logs structured JSON while marking `failed` on error.
+- Added `POST /v1/media/presign`, `POST /v1/media/{media_id}/finalize` (`202 Accepted`), and `GET /v1/media/{media_id}` in `backend/app/api/v1/routes.py`, plus `media_ids` on `CompleteCheckInRequest` (deprecating `snap_base64` / `snap_base64_list`).
+- Tightened `PrivacySanitizer` (`backend/app/domain/privacy.py`) to forbid `raw_object_key` and `upload_url`, added `sanitize_gallery_snap`, `sanitize_comment`, `sanitize_party`, and `sanitize_relic`, and routed gallery snaps, comments, parties, and relics through `PrivacySanitizer`.
+- Added mobile direct presigned upload service (`mobile/src/services/mediaUpload.ts`) wired into `mobile/src/context/AppContext.tsx` and `mobile/src/screens/CheckInModal.tsx` with explicit `uploading` / `processing` / `error` UI states.
+- Added `backend/tests/test_m4_media_and_privacy.py` covering presign validation, `202` finalize + ownership/missing-object checks, real synthetic JPEG EXIF GPS stripping + 3 WebP variants + raw object deletion, failure handling, and `PrivacySanitizer` gating.
+
 ### Added (M3 — Offline-First Mobile GPS Tracking & Batch Sync)
 - Installed `expo-sqlite`, `expo-task-manager`, and `@react-native-community/netinfo` (Expo SDK 52 compatible) in `mobile/package.json`.
 - Updated `mobile/app.json` with iOS `NSLocationAlwaysAndWhenInUseUsageDescription`, `UIBackgroundModes: ["location"]`, Android `ACCESS_BACKGROUND_LOCATION`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION`, `expo-location` plugin background/foreground-service flags, and `expo-sqlite` plugin.

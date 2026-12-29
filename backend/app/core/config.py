@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     auth_rate_limit_requests: int = Field(default=20, ge=1)
 
     max_media_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)
+    max_presigned_media_bytes: int = Field(default=15 * 1024 * 1024, ge=1024)
+    media_presign_ttl_seconds: int = Field(default=300, ge=60, le=3600)
+    media_raw_prefix: str = "raw/"
+    media_processed_prefix: str = "processed/"
     check_in_nonce_ttl_seconds: int = Field(default=300, ge=30, le=900)
 
     # All-in-one cloud settings (Supabase Free Tier Postgres + Auth + optional GCS)

@@ -7,7 +7,14 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
-from app.domain.models import AccessType, PulseVisibility, TerrainPref, TripStatus, TripVisibility
+from app.domain.models import (
+    AccessType,
+    MediaStatus,
+    PulseVisibility,
+    TerrainPref,
+    TripStatus,
+    TripVisibility,
+)
 
 MAX_BASE64_IMAGE_CHARS = 3_000_000
 Base64ImageStr = Annotated[str, Field(max_length=MAX_BASE64_IMAGE_CHARS)]
@@ -102,8 +109,19 @@ class CompleteCheckInRequest(BaseModel):
     accuracy_meters: float = Field(default=12.0, ge=0.0, le=500.0)
     is_mock_location: bool = False
     simulate_at_spot: bool = False
-    snap_base64: str | None = Field(default=None, max_length=MAX_BASE64_IMAGE_CHARS)
-    snap_base64_list: list[Base64ImageStr] = Field(default_factory=list, max_length=3)
+    snap_base64: str | None = Field(
+        default=None,
+        max_length=MAX_BASE64_IMAGE_CHARS,
+        deprecated=True,
+        description="Deprecated: use POST /v1/media/presign + media_ids instead.",
+    )
+    snap_base64_list: list[Base64ImageStr] = Field(
+        default_factory=list,
+        max_length=3,
+        deprecated=True,
+        description="Deprecated: use POST /v1/media/presign + media_ids instead.",
+    )
+    media_ids: list[str] = Field(default_factory=list, max_length=3)
     route_points: list[list[float]] = Field(default_factory=list, max_length=250)
     caption: str = Field(default="", max_length=200)
     publish_to_pulse: bool = True
@@ -290,3 +308,28 @@ class PaginatedTripsFeedResponse(BaseModel):
     page: int
     page_size: int
     has_next: bool
+
+
+class MediaPresignRequest(BaseModel):
+    content_type: Literal["image/jpeg", "image/png", "image/webp"]
+    size_bytes: int = Field(ge=1, le=15 * 1024 * 1024)
+
+
+class MediaPresignResponse(BaseModel):
+    media_id: str
+    upload_url: str
+    object_key: str
+    expires_in: int
+
+
+class MediaFinalizeResponse(BaseModel):
+    media_id: str
+    status: MediaStatus
+
+
+class MediaStatusResponse(BaseModel):
+    media_id: str
+    status: MediaStatus
+    variant_urls: dict[str, str] = Field(default_factory=dict)
+    exif_stripped_at: str | None = None
+    error_code: str | None = None

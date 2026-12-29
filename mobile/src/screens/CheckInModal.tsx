@@ -50,6 +50,7 @@ import {
   TripSyncStatusSnapshot,
 } from '@/services/tripSync';
 import { startTripLocationTracking, stopTripLocationTracking } from '@/tasks/locationTask';
+import { MediaUploadState } from '@/services/mediaUpload';
 import { theme } from '@/theme/tokens';
 
 const MAX_SNAPS = 3;
@@ -233,6 +234,7 @@ export function CheckInModal({
   const [caption, setCaption] = useState('');
   const [publishToPulse, setPublishToPulse] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [uploadState, setUploadState] = useState<MediaUploadState>('idle');
   const [saveError, setSaveError] = useState<string | null>(null);
   const [exitPromptOpen, setExitPromptOpen] = useState(false);
   const [questPickerOpen, setQuestPickerOpen] = useState(false);
@@ -664,6 +666,7 @@ export function CheckInModal({
     const serializedRoute: [number, number][] = routePoints.slice(-200).map((p) => [p.lat, p.lng]);
 
     setSaveError(null);
+    setUploadState('idle');
     setSaving(true);
     try {
       const outcome = await checkInSpot({
@@ -675,6 +678,7 @@ export function CheckInModal({
         // Keep mid-quest checkpoint quiet; publish full combined post on quest completion
         publishToPulse: isFinalSpot ? publishToPulse : false,
         coords: effectiveCoords ?? undefined,
+        onUploadStateChange: setUploadState,
       });
       const earnedPts = activeSpot.points + (snaps.length > 0 ? Math.round(activeSpot.points * 0.15) : 0);
       setCaption('');
@@ -1114,6 +1118,14 @@ export function CheckInModal({
                 />
               </View>
 
+              {uploadState === 'uploading' || uploadState === 'processing' ? (
+                <Text style={styles.verifyText}>
+                  {uploadState === 'uploading'
+                    ? 'Uploading photo directly to secure storage...'
+                    : 'Stripping EXIF metadata & generating WebP variants...'}
+                </Text>
+              ) : null}
+
               {saveError ? (
                 <View style={styles.errorBanner}>
                   <Text style={styles.errorBannerText}>{saveError}</Text>
@@ -1121,7 +1133,13 @@ export function CheckInModal({
               ) : null}
 
               <Button
-                label="Save checkpoint"
+                label={
+                  uploadState === 'uploading'
+                    ? 'Uploading photo...'
+                    : uploadState === 'processing'
+                      ? 'Processing photo...'
+                      : 'Save checkpoint'
+                }
                 loading={saving}
                 onPress={() => void handleSave()}
               />
