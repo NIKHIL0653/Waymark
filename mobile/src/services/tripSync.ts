@@ -49,6 +49,7 @@ let activeAuthToken: string | null = null;
 let activeOwnerUserId: string | null = null;
 let isSyncing = false;
 let pendingFlushRequested = false;
+let pausedForAuth = false;
 const permanentlyFailedTripIds = new Set<string>();
 let isOnline =
   Platform.OS === 'web' && typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
@@ -87,6 +88,10 @@ export function configureTripSyncAuth(params: {
   token: string | null;
   ownerUserId: string | null;
 }): void {
+  if (params.token !== activeAuthToken) {
+    pausedForAuth = false;
+    backoffAttempt = 0;
+  }
   activeAuthToken = params.token;
   activeOwnerUserId = params.ownerUserId;
 }
@@ -145,6 +150,10 @@ function formatSyncError(err: unknown): { message: string; code: string | null }
 
 function isAcceptedSuccessStatus(status: number): boolean {
   return status === 200 || status === 201;
+}
+
+function isAuthError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 401;
 }
 
 function isPermanentClientError(err: unknown): boolean {
@@ -371,14 +380,27 @@ export async function syncLocalTrip(
         return { completed, completeResult, unsyncedCount: remaining };
       } catch (err) {
         const formatted = formatSyncError(err);
+        if (isAuthError(err)) {
+          terminatedWithError = true;
+          pausedForAuth = true;
+          await setLocalTripError(localTripId, formatted.message);
+          const remaining = await getUnsyncedCount(localTripId);
+          emitStatus({
+            state: 'error',
+            unsyncedCount: remaining,
+            lastError: formatted.message,
+            lastErrorCode: formatted.code,
+          });
+          return { completed: false, unsyncedCount: remaining };
+        }
         if (isPermanentClientError(err) || attempt >= MAX_BACKOFF_RETRIES) {
           terminatedWithError = true;
           backoffAttempt = attempt + 1;
           if (isPermanentClientError(err)) {
-            permanentlyFailedTripIds.add(localTripId);
             // Move only stuck pending_complete drafts back to paused so active recordings keep capturing GPS.
             const latestTrip = await getLocalTrip(localTripId);
             if (latestTrip?.status === 'pending_complete') {
+              permanentlyFailedTripIds.add(localTripId);
               await updateLocalTripStatus(localTripId, 'paused', {
                 lastError: formatted.message,
               });
@@ -417,7 +439,7 @@ export async function syncLocalTrip(
 export async function flushAllPendingTrips(options?: {
   onlyIfThresholdMet?: boolean;
 }): Promise<void> {
-  if (!activeOwnerUserId || !activeAuthToken || !isOnline || isSyncing) {
+  if (!activeOwnerUserId || !activeAuthToken || !isOnline || isSyncing || pausedForAuth) {
     return;
   }
   const trips = await getTripsPendingSync(activeOwnerUserId);

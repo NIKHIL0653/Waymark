@@ -1671,6 +1671,36 @@ class PulseService:
         self._store = store
         self._object_store = object_store
 
+    def _is_post_visible_to_viewer(
+        self,
+        post: PulsePost,
+        *,
+        user_id: str | None,
+        viewer_blocks: set[str],
+        following: set[str],
+    ) -> bool:
+        if user_id is not None and post.user_id != user_id:
+            owner_blocks = self._store.blocks_by_user.get(post.user_id, set())
+            if post.user_id in viewer_blocks or user_id in owner_blocks:
+                return False
+        owner_profile = self._store.profiles_by_id.get(post.user_id)
+        if (
+            owner_profile is not None
+            and owner_profile.pulse_visibility == "private"
+            and (user_id is None or post.user_id != user_id)
+        ):
+            return False
+        if (
+            owner_profile is not None
+            and owner_profile.pulse_visibility == "friends_only"
+            and (user_id is None or (post.user_id != user_id and post.user_id not in following))
+        ):
+            return False
+        return not (
+            post.feed_scope == "following"
+            and (user_id is None or (post.user_id != user_id and post.user_id not in following))
+        )
+
     def list_feed(
         self,
         *,
@@ -1683,8 +1713,18 @@ class PulseService:
         with self._store.lock:
             liked = self._store.kudos_by_user.get(user_id, set()) if user_id else set()
             bookmarked = self._store.bookmarks_by_user.get(user_id, set()) if user_id else set()
-            blocked = self._store.blocks_by_user.get(user_id, set()) if user_id else set()
-            posts = [p for p in self._store.pulse_posts if p.user_id not in blocked]
+            viewer_blocks = self._store.blocks_by_user.get(user_id, set()) if user_id else set()
+            following = self._store.follows_by_user.get(user_id, set()) if user_id else set()
+            posts = [
+                p
+                for p in self._store.pulse_posts
+                if self._is_post_visible_to_viewer(
+                    p,
+                    user_id=user_id,
+                    viewer_blocks=viewer_blocks,
+                    following=following,
+                )
+            ]
             if scope in {"following", "near_you"}:
                 posts = [p for p in posts if p.feed_scope == scope]
             if cursor:
@@ -1713,25 +1753,11 @@ class PulseService:
             for post in self._store.pulse_posts:
                 if post.created_at < cutoff:
                     continue
-                if user_id is not None and post.user_id != user_id:
-                    owner_blocks = self._store.blocks_by_user.get(post.user_id, set())
-                    if post.user_id in viewer_blocks or user_id in owner_blocks:
-                        continue
-                owner_profile = self._store.profiles_by_id.get(post.user_id)
-                if (
-                    owner_profile is not None
-                    and owner_profile.pulse_visibility == "private"
-                    and (user_id is None or post.user_id != user_id)
-                ):
-                    continue
-                if (
-                    owner_profile is not None
-                    and owner_profile.pulse_visibility == "friends_only"
-                    and (user_id is None or (post.user_id != user_id and post.user_id not in following))
-                ):
-                    continue
-                if post.feed_scope == "following" and (
-                    user_id is None or (post.user_id != user_id and post.user_id not in following)
+                if not self._is_post_visible_to_viewer(
+                    post,
+                    user_id=user_id,
+                    viewer_blocks=viewer_blocks,
+                    following=following,
                 ):
                     continue
                 if post.user_id not in latest_by_user:

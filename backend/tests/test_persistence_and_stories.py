@@ -236,3 +236,56 @@ def test_stories_hide_friends_only_from_anon_and_strangers() -> None:
     )
     assert owner_stories.status_code == 200
     assert len(owner_stories.json()["data"]) == 1
+
+    # /v1/pulse must enforce the exact same visibility rules as stories
+    anon_feed = client.get("/v1/pulse")
+    assert anon_feed.status_code == 200
+    assert anon_feed.json()["data"] == []
+
+    stranger_feed = client.get(
+        "/v1/pulse",
+        headers={"Authorization": f"Bearer {token_stranger}"},
+    )
+    assert stranger_feed.status_code == 200
+    assert stranger_feed.json()["data"] == []
+
+    follower_feed = client.get(
+        "/v1/pulse",
+        headers={"Authorization": f"Bearer {token_follower}"},
+    )
+    assert follower_feed.status_code == 200
+    assert len(follower_feed.json()["data"]) == 1
+
+    owner_feed = client.get(
+        "/v1/pulse",
+        headers={"Authorization": f"Bearer {token_owner}"},
+    )
+    assert owner_feed.status_code == 200
+    assert len(owner_feed.json()["data"]) == 1
+
+    # Owner blocks follower -> follower loses access in both feed and stories
+    block_res = client.post(
+        "/v1/users/fo_follower/block",
+        headers={"Authorization": f"Bearer {token_owner}"},
+    )
+    assert block_res.status_code == 200
+    assert client.get(
+        "/v1/pulse",
+        headers={"Authorization": f"Bearer {token_follower}"},
+    ).json()["data"] == []
+    assert client.get(
+        "/v1/pulse/stories",
+        headers={"Authorization": f"Bearer {token_follower}"},
+    ).json()["data"] == []
+
+    # Switching owner profile to private hides existing posts from non-owners in feed and stories
+    store.profiles_by_id[owner_id] = store.profiles_by_id[owner_id].model_copy(
+        update={"pulse_visibility": "private"}
+    )
+    assert client.get("/v1/pulse").json()["data"] == []
+    assert len(
+        client.get(
+            "/v1/pulse",
+            headers={"Authorization": f"Bearer {token_owner}"},
+        ).json()["data"]
+    ) == 1

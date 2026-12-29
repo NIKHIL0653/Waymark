@@ -241,10 +241,11 @@ test('M6 P1 #3: BoardScreen shares exportMyData() JSON payload with web download
 });
 
 // P1 #2: Discarded drafts must never be resurrected by getTripsPendingSync
-test('Review P1 #2: getTripsPendingSync excludes discarded/completed trips and discardLocalTripDraft does not swallow errors', () => {
+test('Review P1 #2: getTripsPendingSync excludes discarded/completed trips and CheckInModal handles discard errors', () => {
   const nativeStoreSrc = readMobileFile('src/services/gpsStore.native.ts');
   const webStoreSrc = readMobileFile('src/services/gpsStore.web.ts');
   const tripSyncSrc = readMobileFile('src/services/tripSync.ts');
+  const modalSrc = readMobileFile('src/screens/CheckInModal.tsx');
 
   assert.match(nativeStoreSrc, /AND t\.status IN \('recording', 'paused', 'pending_complete'\)/);
   assert.match(
@@ -259,16 +260,33 @@ test('Review P1 #2: getTripsPendingSync excludes discarded/completed trips and d
     tripSyncSrc,
     /export async function discardLocalTripDraft[\s\S]*?\.catch\(\(\) => \{\}\)/,
   );
+  assert.match(
+    modalSrc,
+    /const handleDiscardDraft = async \(\) => \{[\s\S]*?try \{[\s\S]*?await discardLocalTripDraft\(activeLocalTripId\);[\s\S]*?\} catch \(err\) \{[\s\S]*?setSaveError\(message\);[\s\S]*?return;/,
+  );
 });
 
-// P1 #3: 401 is not permanent and sync errors never pause an active recording trip
-test('Review P1 #3: isPermanentClientError excludes 401 and syncLocalTrip only pauses pending_complete drafts', () => {
+// P1 #3 & P2 #4: 401 pauses auth without backoff loop; permanent 4xx only quarantines pending_complete drafts
+test('Review P1 #3 / P2 #4: 401 pauses auth immediately without retry loop and recording trips are not quarantined', () => {
   const tripSyncSrc = readMobileFile('src/services/tripSync.ts');
 
+  assert.match(tripSyncSrc, /function isAuthError\(err: unknown\): boolean/);
   assert.match(tripSyncSrc, /err\.status !== 401/);
   assert.match(
     tripSyncSrc,
-    /const latestTrip = await getLocalTrip\(localTripId\);\s*if \(latestTrip\?\.status === 'pending_complete'\) \{\s*await updateLocalTripStatus\(localTripId, 'paused'/,
+    /if \(isAuthError\(err\)\) \{[\s\S]*?pausedForAuth = true;[\s\S]*?return \{ completed: false, unsyncedCount: remaining \};/,
+  );
+  assert.match(
+    tripSyncSrc,
+    /if \(!activeOwnerUserId \|\| !activeAuthToken \|\| !isOnline \|\| isSyncing \|\| pausedForAuth\)/,
+  );
+  assert.match(
+    tripSyncSrc,
+    /if \(params\.token !== activeAuthToken\) \{[\s\S]*?pausedForAuth = false;[\s\S]*?backoffAttempt = 0;/,
+  );
+  assert.match(
+    tripSyncSrc,
+    /const latestTrip = await getLocalTrip\(localTripId\);\s*if \(latestTrip\?\.status === 'pending_complete'\) \{\s*permanentlyFailedTripIds\.add\(localTripId\);\s*await updateLocalTripStatus\(localTripId, 'paused'/,
   );
 });
 

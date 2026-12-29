@@ -624,9 +624,21 @@ export function CheckInModal({
   const handleDiscardDraft = async () => {
     setDiscardShortPromptOpen(false);
     setExitPromptOpen(false);
-    await stopTripLocationTracking();
-    if (activeLocalTripId) {
-      await discardLocalTripDraft(activeLocalTripId);
+    try {
+      await stopTripLocationTracking();
+      if (activeLocalTripId) {
+        await discardLocalTripDraft(activeLocalTripId);
+      }
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to discard local trip draft.';
+      setSaveError(message);
+      showToast({
+        kind: 'error',
+        title: 'Could not discard draft',
+        description: message,
+      });
+      return;
     }
     setCaption('');
     setSaveError(null);
