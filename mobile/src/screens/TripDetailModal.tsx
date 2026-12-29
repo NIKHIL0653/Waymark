@@ -22,10 +22,22 @@ import { triggerLightHaptic } from '@/services/shareStudio';
 import { theme } from '@/theme/tokens';
 import type { TripDetailDto, TripFeedItemDto, TripVisibility } from '@/types/domain';
 
-const VISIBILITY_OPTIONS: ReadonlyArray<{ value: TripVisibility; label: string }> = [
-  { value: 'private', label: 'Only me' },
-  { value: 'followers', label: 'Followers' },
-  { value: 'public', label: 'Everyone' },
+const VISIBILITY_OPTIONS: ReadonlyArray<{
+  value: TripVisibility;
+  label: string;
+  helper: string;
+}> = [
+  { value: 'private', label: 'Only me', helper: 'Visible only to you.' },
+  {
+    value: 'followers',
+    label: 'Followers',
+    helper: 'Visible to your followers. Hidden from public feeds.',
+  },
+  {
+    value: 'public',
+    label: 'Everyone',
+    helper: 'Visible to everyone on Feed and Stories.',
+  },
 ];
 
 function formatDurationSeconds(seconds: number | null | undefined): string {
@@ -44,6 +56,7 @@ export interface TripDetailModalProps {
   visible: boolean;
   tripId: string | null;
   initialTrip?: TripDetailDto | TripFeedItemDto | null;
+  onVisibilityChanged?: (updated: TripDetailDto) => void;
   onClose: () => void;
 }
 
@@ -51,13 +64,15 @@ export function TripDetailModal({
   visible,
   tripId,
   initialTrip = null,
+  onVisibilityChanged,
   onClose,
 }: TripDetailModalProps): React.ReactElement {
-  const { token, profile } = useApp();
+  const { token, profile, refreshFeed } = useApp();
   const { showToast } = useToast();
   const [trip, setTrip] = useState<TripDetailDto | TripFeedItemDto | null>(initialTrip);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [visError, setVisError] = useState<string | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [updatingVis, setUpdatingVis] = useState(false);
   const [authorProfileHandle, setAuthorProfileHandle] = useState<string | null>(null);
@@ -71,7 +86,10 @@ export function TripDetailModal({
 
   const handleChangeVisibility = async (nextVisibility: TripVisibility) => {
     if (!trip || updatingVis || trip.visibility === nextVisibility) return;
+    const prevTrip = trip;
+    setVisError(null);
     setUpdatingVis(true);
+    setTrip({ ...trip, visibility: nextVisibility });
     try {
       const updated = await apiRequest<TripDetailDto>(
         `/v1/trips/${encodeURIComponent(trip.id)}`,
@@ -82,21 +100,26 @@ export function TripDetailModal({
         },
       );
       setTrip(updated);
+      onVisibilityChanged?.(updated);
+      void refreshFeed();
       showToast({
         kind: 'success',
         title: 'Visibility updated',
         description:
           nextVisibility === 'private'
-            ? 'Only you can see this trip.'
+            ? 'Visible only to you.'
             : nextVisibility === 'followers'
-              ? 'Shared with your followers.'
-              : 'Shared with everyone on Waymark.',
+              ? 'Visible to your followers. Hidden from public feeds.'
+              : 'Visible to everyone on Feed and Stories.',
       });
     } catch (err) {
+      setTrip(prevTrip);
+      const message = err instanceof Error ? err.message : 'Could not update visibility.';
+      setVisError(message);
       showToast({
         kind: 'error',
         title: 'Could not update visibility',
-        description: err instanceof Error ? err.message : 'Please try again.',
+        description: message,
       });
     } finally {
       setUpdatingVis(false);
@@ -254,9 +277,13 @@ export function TripDetailModal({
                             void triggerLightHaptic();
                             void handleChangeVisibility(opt.value);
                           }}
-                          style={[styles.visBtn, active && styles.visBtnActive]}
+                          style={[
+                            styles.visBtn,
+                            active && styles.visBtnActive,
+                            updatingVis && styles.visBtnDisabled,
+                          ]}
                           accessibilityRole="radio"
-                          accessibilityState={{ selected: active }}
+                          accessibilityState={{ selected: active, disabled: updatingVis }}
                         >
                           <Icon
                             size={14}
@@ -273,6 +300,10 @@ export function TripDetailModal({
                       );
                     })}
                   </View>
+                  <AppText variant="caption" color="secondary" style={styles.visHelper}>
+                    {VISIBILITY_OPTIONS.find((opt) => opt.value === trip.visibility)?.helper ?? ''}
+                  </AppText>
+                  {visError ? <ErrorBanner message={visError} /> : null}
                 </View>
               ) : null}
 
@@ -420,6 +451,12 @@ const styles = StyleSheet.create({
   visBtnActive: {
     backgroundColor: theme.colors.canvas,
     ...theme.shadow.card,
+  },
+  visBtnDisabled: {
+    opacity: 0.6,
+  },
+  visHelper: {
+    paddingHorizontal: theme.spacing[1],
   },
   visLabel: {
     fontFamily: theme.font.sansMedium,

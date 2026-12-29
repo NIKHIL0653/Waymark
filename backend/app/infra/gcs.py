@@ -66,7 +66,11 @@ class GCSMediaStore:
         if creds is not None and not hasattr(creds, "sign_bytes"):
             import google.auth.transport.requests
 
-            if not getattr(creds, "valid", False) or not getattr(creds, "token", None):
+            if (
+                not getattr(creds, "valid", False)
+                or getattr(creds, "expired", False)
+                or not getattr(creds, "token", None)
+            ):
                 creds.refresh(google.auth.transport.requests.Request())  # type: ignore[attr-defined]
             email = getattr(creds, "service_account_email", None) or getattr(
                 client_creds, "service_account_email", None

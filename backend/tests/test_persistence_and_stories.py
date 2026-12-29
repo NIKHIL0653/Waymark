@@ -119,3 +119,52 @@ def test_sqlite_persistence_roundtrip(tmp_path: Path) -> None:
     persistence.load_into(restored)
     assert "persist@example.com" in restored.accounts_by_email
     assert "persist_u" in restored.handle_to_user_id
+
+
+def test_stories_honor_blocks_and_owner_profile_returns_200() -> None:
+    client, store = _make_app_client()
+    token_a = _signup_onboard(client, "story_a@example.com", "story_a", "Story A")
+    token_b = _signup_onboard(client, "story_b@example.com", "story_b", "Story B")
+    user_a = store.handle_to_user_id["story_a"]
+
+    # Create a public check-in story for user A
+    intent = client.post(
+        "/v1/check-ins/intent",
+        headers={"Authorization": f"Bearer {token_a}"},
+        json={"quest_id": "lisbon-golden-hour-loop", "spot_id": "wp-lisbon-roaster"},
+    )
+    assert intent.status_code == 200
+    done = client.post(
+        "/v1/check-ins/complete",
+        headers={"Authorization": f"Bearer {token_a}"},
+        json={
+            "nonce": intent.json()["data"]["nonce"],
+            "quest_id": "lisbon-golden-hour-loop",
+            "spot_id": "wp-lisbon-roaster",
+            "simulate_at_spot": True,
+            "caption": "Morning story",
+            "publish_to_pulse": True,
+        },
+    )
+    assert done.status_code == 200
+
+    # User B blocks user A -> story disappears from B's stories feed
+    block_res = client.post(
+        "/v1/users/story_a/block",
+        headers={"Authorization": f"Bearer {token_b}"},
+    )
+    assert block_res.status_code == 200
+    stories_b = client.get("/v1/pulse/stories", headers={"Authorization": f"Bearer {token_b}"})
+    assert stories_b.status_code == 200
+    assert stories_b.json()["data"] == []
+
+    # Remove profile row directly (simulating missing profile edge case);
+    # owner lookup still auto-provisions and returns 200 with zeroed counts while stranger gets 404.
+    del store.profiles_by_id[user_a]
+    assert client.get(f"/v1/users/{user_a}/profile").status_code == 404
+    profile_service = client.app.state.profile_service  # type: ignore[attr-defined]
+    detail = profile_service.get_profile_detail(user_a, viewer_id=user_a)
+    assert detail["profile"]["id"] == user_a
+    assert detail["followers_count"] == 0
+    assert detail["following_count"] == 0
+    assert detail["is_self"] is True

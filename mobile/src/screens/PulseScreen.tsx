@@ -28,17 +28,13 @@ import { Badge, resolveBadgeEmblem, resolveBadgeTier } from '@/components/Badge'
 import { BadgeIcon } from '@/components/BadgeIcon';
 import { RouteMapPreview } from '@/components/ui/RouteMapPreview';
 import { ReportBlockMenu } from '@/components/ui/ReportBlockMenu';
-import { AppText } from '@/components/ui/AppText';
-import { ErrorBanner } from '@/components/ui/StateViews';
 import { SkeletonShimmer } from '@/components/ui/MotionPrimitives';
 import { CommentsSheet } from '@/screens/CommentsSheet';
 import { ExplorerProfileModal } from '@/screens/ExplorerProfileModal';
 import { NotificationsScreen } from '@/screens/NotificationsScreen';
 import { StoryViewerModal } from '@/screens/StoryViewerModal';
-import { TripDetailModal } from '@/screens/TripDetailModal';
 import { UserSearchModal } from '@/screens/UserSearchModal';
-import { triggerLightHaptic } from '@/services/shareStudio';
-import { PulsePostModel, TripFeedItemDto, TripFeedResponseDto } from '@/types/domain';
+import { PulsePostModel } from '@/types/domain';
 import { theme } from '@/theme/tokens';
 
 function isRealPhoto(url: string | null): url is string {
@@ -63,27 +59,9 @@ export function PulseScreen({
   const [storyViewerOpen, setStoryViewerOpen] = useState(false);
   const [storyIndex, setStoryIndex] = useState(0);
   const [followedHandles, setFollowedHandles] = useState<string[]>([]);
-  const [recentTrips, setRecentTrips] = useState<TripFeedItemDto[]>([]);
-  const [tripsError, setTripsError] = useState<string | null>(null);
-  const [selectedTrip, setSelectedTrip] = useState<TripFeedItemDto | null>(null);
-
-  const loadRecentTrips = async () => {
-    if (!token || demoMode) return;
-    setTripsError(null);
-    try {
-      const feed = await apiRequest<TripFeedResponseDto>(
-        '/v1/trips/feed?scope=following&limit=10',
-        { token },
-      );
-      setRecentTrips(feed.items ?? []);
-    } catch (err) {
-      setTripsError(err instanceof Error ? err.message : 'Could not load recent trips.');
-    }
-  };
 
   useEffect(() => {
     if (hydrating || !token || demoMode) return;
-    void loadRecentTrips();
     apiRequest<string[]>('/v1/users/me/following', { token })
       .then((handles) => setFollowedHandles(handles))
       .catch((err) => {
@@ -142,7 +120,7 @@ export function PulseScreen({
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await Promise.all([refreshFeed(), loadRecentTrips()]);
+      await refreshFeed();
     } finally {
       setRefreshing(false);
     }
@@ -181,53 +159,53 @@ export function PulseScreen({
           />
         }
       >
-        {/* 24h Status Bar (hidden until live statuses exist; avoids truncated "Your stat..." label) */}
-        {storyUsers.length > 0 ? (
-          <>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.storiesRow}
+        {/* 24h Status / Stories Strip (always shows compact "Your status" invite + opted-in stories) */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.storiesRow}
+        >
+          <Pressable
+            onPress={onPressCheckIn}
+            style={({ pressed }) => [styles.storyItem, pressed && { opacity: 0.72 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Share your last completed quest to Status"
+          >
+            <View style={styles.addTile}>
+              <Plus size={20} color={theme.colors.accent} strokeWidth={2} />
+            </View>
+            <Text style={styles.storyLabel} numberOfLines={1}>
+              Your status
+            </Text>
+          </Pressable>
+
+          {storyUsers.map(({ first: item, count }, idx) => (
+            <Pressable
+              key={item.author_handle}
+              onPress={() => {
+                setStoryIndex(idx);
+                setStoryViewerOpen(true);
+              }}
+              style={({ pressed }) => [styles.storyItem, pressed && { opacity: 0.72 }]}
+              accessibilityRole="button"
+              accessibilityLabel={`View ${item.author_name}'s status`}
             >
-              <Pressable
-                onPress={onPressCheckIn}
-                style={({ pressed }) => [styles.storyItem, pressed && { opacity: 0.72 }]}
-              >
-                <View style={styles.addTile}>
-                  <Plus size={20} color={theme.colors.accent} strokeWidth={2} />
-                </View>
-                <Text style={styles.storyLabel} numberOfLines={1}>
-                  Add
-                </Text>
-              </Pressable>
-
-              {storyUsers.map(({ first: item, count }, idx) => (
-                <Pressable
-                  key={item.author_handle}
-                  onPress={() => {
-                    setStoryIndex(idx);
-                    setStoryViewerOpen(true);
-                  }}
-                  style={({ pressed }) => [styles.storyItem, pressed && { opacity: 0.72 }]}
-                >
-                  <View style={{ position: 'relative' }}>
-                    <Avatar name={item.author_name} size={48} ring ringColor={theme.colors.accent} />
-                    {count > 1 ? (
-                      <View style={styles.storyCountBadge}>
-                        <Text style={styles.storyCountText}>{count}</Text>
-                      </View>
-                    ) : null}
+              <View style={{ position: 'relative' }}>
+                <Avatar name={item.author_name} size={48} ring ringColor={theme.colors.accent} />
+                {count > 1 ? (
+                  <View style={styles.storyCountBadge}>
+                    <Text style={styles.storyCountText}>{count}</Text>
                   </View>
-                  <Text style={styles.storyLabel} numberOfLines={1}>
-                    {item.author_handle === profile?.handle ? 'You' : item.author_name.split(' ')[0]}
-                  </Text>
-                </Pressable>
-              ))}
-            </ScrollView>
+                ) : null}
+              </View>
+              <Text style={styles.storyLabel} numberOfLines={1}>
+                {item.author_handle === profile?.handle ? 'You' : item.author_name.split(' ')[0]}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
 
-            <View style={styles.sectionDivider} />
-          </>
-        ) : null}
+        <View style={styles.sectionDivider} />
 
         {/* Loading skeleton */}
         {refreshing && pulse.length === 0 ? (
@@ -240,68 +218,8 @@ export function PulseScreen({
           </View>
         ) : null}
 
-        {/* Recent Completed Trips (/v1/trips/feed) */}
-        {tripsError ? (
-          <View style={styles.tripsSection}>
-            <ErrorBanner message={tripsError} onRetry={() => void loadRecentTrips()} />
-          </View>
-        ) : recentTrips.length > 0 ? (
-          <>
-            <View style={styles.tripsSection}>
-              <View style={styles.tripsHeaderRow}>
-                <AppText variant="caption" color="muted" style={styles.tripsEyebrow}>
-                  RECENT TRIPS
-                </AppText>
-                <AppText variant="caption" color="muted">
-                  {recentTrips.length}
-                </AppText>
-              </View>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.tripsRow}
-              >
-                {recentTrips.map((trip) => (
-                  <Pressable
-                    key={trip.id}
-                    onPress={() => {
-                      void triggerLightHaptic();
-                      setSelectedTrip(trip);
-                    }}
-                    style={({ pressed }) => [
-                      styles.tripCard,
-                      pressed && styles.tripCardPressed,
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Open trip ${trip.title}`}
-                  >
-                    <RouteMapPreview
-                      encodedPolyline={trip.feed_polyline}
-                      height={92}
-                      strokeColor={theme.colors.accent}
-                      strokeWidth={3}
-                      showBorder={false}
-                      showAttribution={false}
-                      accessibilityLabel={`Route preview for ${trip.title}`}
-                    />
-                    <View style={styles.tripCardBody}>
-                      <AppText variant="body" style={styles.tripCardTitle} numberOfLines={1}>
-                        {trip.title}
-                      </AppText>
-                      <AppText variant="caption" color="secondary" style={styles.tripCardMeta}>
-                        {(trip.distance_m / 1000).toFixed(2)} km · {trip.started_bucket}
-                      </AppText>
-                    </View>
-                  </Pressable>
-                ))}
-              </ScrollView>
-            </View>
-            <View style={styles.sectionDivider} />
-          </>
-        ) : null}
-
         {/* Empty State */}
-        {!refreshing && pulse.length === 0 && recentTrips.length === 0 ? (
+        {!refreshing && pulse.length === 0 ? (
           <View style={styles.emptyWrap}>
             <Text style={styles.emptyTitle}>No activity yet</Text>
             <Text style={styles.emptySub}>
@@ -375,7 +293,6 @@ export function PulseScreen({
                       iconColor={theme.colors.ink400}
                       onBlocked={() => {
                         void refreshFeed();
-                        void loadRecentTrips();
                       }}
                     />
                   ) : null}
@@ -587,19 +504,12 @@ export function PulseScreen({
         onToggleFollow={toggleFollow}
         onClose={() => setSearchOpen(false)}
       />
-      <TripDetailModal
-        visible={selectedTrip !== null}
-        tripId={selectedTrip?.id ?? null}
-        initialTrip={selectedTrip}
-        onClose={() => setSelectedTrip(null)}
-      />
       <ExplorerProfileModal
         visible={selectedAuthorHandle !== null}
         identifier={selectedAuthorHandle}
         onClose={() => setSelectedAuthorHandle(null)}
         onBlocked={() => {
           void refreshFeed();
-          void loadRecentTrips();
         }}
       />
     </View>
@@ -705,7 +615,7 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   storyItem: {
-    width: 58,
+    width: 68,
     alignItems: 'center',
     gap: 5,
   },

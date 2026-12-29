@@ -46,6 +46,7 @@ import {
   updateLocalTripStatus,
 } from '@/services/gpsStore';
 import {
+  discardLocalTripDraft,
   finishTripAndSync,
   subscribeTripSyncStatus,
   SYNC_TRIGGER_POINT_COUNT,
@@ -240,6 +241,7 @@ export function CheckInModal({
   const [uploadState, setUploadState] = useState<MediaUploadState>('idle');
   const [saveError, setSaveError] = useState<string | null>(null);
   const [exitPromptOpen, setExitPromptOpen] = useState(false);
+  const [discardShortPromptOpen, setDiscardShortPromptOpen] = useState(false);
   const [questPickerOpen, setQuestPickerOpen] = useState(false);
 
   const [gpsStatus, setGpsStatus] = useState<'idle' | 'searching' | 'locked' | 'unavailable'>('idle');
@@ -257,6 +259,7 @@ export function CheckInModal({
     state: 'idle',
     unsyncedCount: 0,
     lastError: null,
+    lastErrorCode: null,
     lastSyncedAtMs: null,
   });
   const [lastCoords, setLastCoords] = useState<{
@@ -462,9 +465,10 @@ export function CheckInModal({
       case 'pending_complete':
         return 'Pending finish · will sync online';
       case 'error': {
-        const httpMatch = syncSnapshot.lastError?.match(/HTTP\s+(\d{3})/);
-        const reason = httpMatch ? ` (${httpMatch[1]})` : '';
-        return `Sync error${reason} · ${bufferedCount} buffered — tap to retry`;
+        if (syncSnapshot.lastError) {
+          return syncSnapshot.lastError;
+        }
+        return `Sync error · ${bufferedCount} buffered — tap to retry`;
       }
       case 'synced':
         return bufferedCount > 0 ? `${bufferedCount} buffered` : 'Synced';
@@ -617,8 +621,31 @@ export function CheckInModal({
     }
   };
 
+  const handleDiscardDraft = async () => {
+    setDiscardShortPromptOpen(false);
+    setExitPromptOpen(false);
+    await stopTripLocationTracking();
+    if (activeLocalTripId) {
+      await discardLocalTripDraft(activeLocalTripId);
+    }
+    setCaption('');
+    setSaveError(null);
+    setLocationVerified(false);
+    setLastCoords(null);
+    setGpsStatus('idle');
+    setTrackingWarning(null);
+    setTripStats(null);
+    onResetSession();
+    onClose();
+  };
+
   const handleFinishTrip = async () => {
     if (!activeLocalTripId || finishingTrip) return;
+    const recordedPointCount = tripStats?.totalPoints ?? routePoints.length;
+    if (recordedPointCount < 2) {
+      setDiscardShortPromptOpen(true);
+      return;
+    }
     setFinishingTrip(true);
     setSaveError(null);
     try {
@@ -911,14 +938,26 @@ export function CheckInModal({
               ) : null}
 
               {syncSnapshot.state === 'error' && syncSnapshot.lastError ? (
-                <ErrorBanner
-                  message={syncStatusLabel}
-                  onRetry={() => {
-                    if (activeLocalTripId) {
-                      void syncLocalTrip(activeLocalTripId, { force: true });
+                <View style={styles.syncErrorWrap}>
+                  <ErrorBanner
+                    message={syncStatusLabel}
+                    onRetry={
+                      syncSnapshot.lastErrorCode === 'insufficient_trip_points'
+                        ? undefined
+                        : () => {
+                            if (activeLocalTripId) {
+                              void syncLocalTrip(activeLocalTripId, { force: true });
+                            }
+                          }
                     }
-                  }}
-                />
+                  />
+                  <AppButton
+                    label="Discard draft"
+                    variant="secondary"
+                    size="sm"
+                    onPress={() => void handleDiscardDraft()}
+                  />
+                </View>
               ) : (
                 <View style={styles.syncRow}>
                   <View
@@ -1180,6 +1219,32 @@ export function CheckInModal({
           </View>
         ) : null}
 
+        {/* Discard short recording? Confirmation Overlay */}
+        {discardShortPromptOpen ? (
+          <View style={styles.promptBackdrop}>
+            <View style={styles.promptCard}>
+              <Text style={styles.promptTitle}>Discard short recording?</Text>
+              <Text style={styles.promptBody}>
+                Not enough GPS points were recorded to save this trip. Record a bit longer outdoors or discard this draft.
+              </Text>
+              <View style={styles.promptActions}>
+                <Button
+                  label="Keep recording"
+                  variant="secondary"
+                  onPress={() => setDiscardShortPromptOpen(false)}
+                  style={{ flex: 1 }}
+                />
+                <Button
+                  label="Discard draft"
+                  variant="danger"
+                  onPress={() => void handleDiscardDraft()}
+                  style={{ flex: 1 }}
+                />
+              </View>
+            </View>
+          </View>
+        ) : null}
+
         {/* Exit Quest? Confirmation Overlay (works identically on Web, iOS, Android) */}
         {exitPromptOpen ? (
           <View style={styles.promptBackdrop}>
@@ -1432,6 +1497,9 @@ const styles = StyleSheet.create({
   syncRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: theme.space.sm,
+  },
+  syncErrorWrap: {
     gap: theme.space.sm,
   },
   syncDot: {

@@ -709,6 +709,20 @@ export function BoardScreen(): React.ReactElement {
         visible={selectedTrip !== null}
         tripId={selectedTrip?.id ?? null}
         initialTrip={selectedTrip}
+        onVisibilityChanged={(updated) => {
+          setCompletedTrips((prev) =>
+            prev.map((item) =>
+              item.id === updated.id
+                ? { ...item, visibility: updated.visibility }
+                : item,
+            ),
+          );
+          setSelectedTrip((prev) =>
+            prev && prev.id === updated.id
+              ? { ...prev, visibility: updated.visibility }
+              : prev,
+          );
+        }}
         onClose={() => setSelectedTrip(null)}
       />
     </View>

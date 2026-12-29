@@ -38,6 +38,7 @@ export interface TripSyncStatusSnapshot {
   state: SyncStateKind;
   unsyncedCount: number;
   lastError: string | null;
+  lastErrorCode: string | null;
   lastSyncedAtMs: number | null;
 }
 
@@ -48,6 +49,7 @@ let activeAuthToken: string | null = null;
 let activeOwnerUserId: string | null = null;
 let isSyncing = false;
 let pendingFlushRequested = false;
+const permanentlyFailedTripIds = new Set<string>();
 let isOnline =
   Platform.OS === 'web' && typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
 let syncTimer: ReturnType<typeof setInterval> | null = null;
@@ -58,6 +60,7 @@ let lastSnapshot: TripSyncStatusSnapshot = {
   state: 'idle',
   unsyncedCount: 0,
   lastError: null,
+  lastErrorCode: null,
   lastSyncedAtMs: null,
 };
 
@@ -120,11 +123,24 @@ function isLikelyNetworkError(err: unknown): boolean {
   return false;
 }
 
-function formatSyncError(err: unknown): string {
+function formatSyncError(err: unknown): { message: string; code: string | null } {
   if (err instanceof ApiError) {
-    return `HTTP ${err.status}: ${err.message}`;
+    if (err.code === 'insufficient_trip_points') {
+      return {
+        message:
+          'Not enough GPS points to save this trip. Record a bit longer outdoors or discard this draft.',
+        code: err.code,
+      };
+    }
+    return {
+      message: err.message || `Sync failed (HTTP ${err.status}).`,
+      code: err.code || `http_${err.status}`,
+    };
   }
-  return err instanceof Error ? err.message : 'Sync failed.';
+  return {
+    message: err instanceof Error ? err.message : 'Sync failed.',
+    code: null,
+  };
 }
 
 function isAcceptedSuccessStatus(status: number): boolean {
@@ -133,9 +149,24 @@ function isAcceptedSuccessStatus(status: number): boolean {
 
 function isPermanentClientError(err: unknown): boolean {
   if (err instanceof ApiError) {
+    if (err.code === 'insufficient_trip_points') return true;
     return err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
   }
   return false;
+}
+
+export async function discardLocalTripDraft(localTripId: string): Promise<void> {
+  permanentlyFailedTripIds.delete(localTripId);
+  await updateLocalTripStatus(localTripId, 'discarded', {
+    endedAtMs: Date.now(),
+    lastError: null,
+  }).catch(() => {});
+  emitStatus({
+    state: 'idle',
+    unsyncedCount: 0,
+    lastError: null,
+    lastErrorCode: null,
+  });
 }
 
 function computeBackoffMs(attempt: number): number {
@@ -322,25 +353,36 @@ export async function syncLocalTrip(
         }
 
         backoffAttempt = 0;
+        permanentlyFailedTripIds.delete(localTripId);
         const remaining = await getUnsyncedCount(localTripId);
         emitStatus({
           state: 'synced',
           unsyncedCount: remaining,
           lastError: null,
+          lastErrorCode: null,
           lastSyncedAtMs: Date.now(),
         });
         return { completed, completeResult, unsyncedCount: remaining };
       } catch (err) {
-        const message = formatSyncError(err);
+        const formatted = formatSyncError(err);
         if (isPermanentClientError(err) || attempt >= MAX_BACKOFF_RETRIES) {
           terminatedWithError = true;
           backoffAttempt = attempt + 1;
-          await setLocalTripError(localTripId, message);
+          if (isPermanentClientError(err)) {
+            permanentlyFailedTripIds.add(localTripId);
+            // Move stuck pending_complete drafts back to paused so auto-flush never loops on 4xx.
+            await updateLocalTripStatus(localTripId, 'paused', {
+              lastError: formatted.message,
+            });
+          } else {
+            await setLocalTripError(localTripId, formatted.message);
+          }
           const remaining = await getUnsyncedCount(localTripId);
           emitStatus({
             state: isLikelyNetworkError(err) ? 'offline_buffered' : 'error',
             unsyncedCount: remaining,
-            lastError: message,
+            lastError: formatted.message,
+            lastErrorCode: formatted.code,
           });
           return { completed: false, unsyncedCount: remaining };
         }
@@ -369,6 +411,9 @@ export async function flushAllPendingTrips(options?: {
   }
   const trips = await getTripsPendingSync(activeOwnerUserId);
   for (const trip of trips) {
+    if (permanentlyFailedTripIds.has(trip.local_id)) {
+      continue;
+    }
     if (options?.onlyIfThresholdMet && trip.status !== 'pending_complete') {
       const count = await getUnsyncedCount(trip.local_id);
       if (count < SYNC_TRIGGER_POINT_COUNT) {

@@ -1702,14 +1702,31 @@ class PulseService:
             ]
 
     def list_stories(self, *, user_id: str | None = None, max_age_hours: int = 24) -> list[dict[str, Any]]:
-        """Return each user's single latest public activity posted within the last 24 hours."""
+        """Return each user's single latest opted-in activity posted within the last 24 hours."""
         cutoff = _utcnow() - timedelta(hours=max_age_hours)
         with self._store.lock:
             liked = self._store.kudos_by_user.get(user_id, set()) if user_id else set()
             bookmarked = self._store.bookmarks_by_user.get(user_id, set()) if user_id else set()
+            viewer_blocks = self._store.blocks_by_user.get(user_id, set()) if user_id else set()
+            following = self._store.follows_by_user.get(user_id, set()) if user_id else set()
             latest_by_user: dict[str, PulsePost] = {}
             for post in self._store.pulse_posts:
                 if post.created_at < cutoff:
+                    continue
+                if user_id is not None and post.user_id != user_id:
+                    owner_blocks = self._store.blocks_by_user.get(post.user_id, set())
+                    if post.user_id in viewer_blocks or user_id in owner_blocks:
+                        continue
+                owner_profile = self._store.profiles_by_id.get(post.user_id)
+                if (
+                    owner_profile is not None
+                    and owner_profile.pulse_visibility == "private"
+                    and (user_id is None or post.user_id != user_id)
+                ):
+                    continue
+                if post.feed_scope == "following" and (
+                    user_id is None or (post.user_id != user_id and post.user_id not in following)
+                ):
                     continue
                 if post.user_id not in latest_by_user:
                     latest_by_user[post.user_id] = post

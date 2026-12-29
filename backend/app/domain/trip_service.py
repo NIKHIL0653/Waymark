@@ -451,10 +451,9 @@ class InMemoryTripRepository:
             distance_m = compute_track_distance_m(ordered)
             elevation_gain_m = compute_elevation_gain_m(ordered)
             if len(coords) >= 2:
-                feed_polyline = encode_polyline(
-                    rdp_simplify(coords, FEED_SIMPLIFY_TOLERANCE_DEG)
-                )
+                # Preserve full exact recorded path across feed, profile, stories, and detail views.
                 detail_polyline = encode_polyline(coords)
+                feed_polyline = detail_polyline
             else:
                 feed_polyline = ""
                 detail_polyline = ""
@@ -1006,12 +1005,6 @@ class PostGISTripRepository:
                         """
                         SELECT
                             ST_AsEncodedPolyline(
-                                ST_Force2D(
-                                    ST_SimplifyPreserveTopology(ST_GeomFromEWKT(:full_wkt), :feed_tol)
-                                ),
-                                5
-                            ) AS feed_polyline,
-                            ST_AsEncodedPolyline(
                                 ST_Force2D(ST_GeomFromEWKT(:full_wkt)),
                                 5
                             ) AS detail_polyline
@@ -1019,11 +1012,10 @@ class PostGISTripRepository:
                     ),
                     {
                         "full_wkt": full_wkt,
-                        "feed_tol": FEED_SIMPLIFY_TOLERANCE_DEG,
                     },
                 ).one()
-                feed_polyline = str(poly_row.feed_polyline or "")
                 detail_polyline = str(poly_row.detail_polyline or "")
+                feed_polyline = detail_polyline
             else:
                 feed_polyline = ""
                 detail_polyline = ""

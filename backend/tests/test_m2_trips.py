@@ -212,9 +212,15 @@ def test_polyline_simplification_length_and_elevation_threshold() -> None:
     assert trip["elevation_gain_m"] == 14.0
     assert trip["feed_polyline"]
     assert trip["detail_polyline"]
-    assert len(trip["feed_polyline"]) < len(trip["detail_polyline"])
+    assert trip["feed_polyline"] == trip["detail_polyline"]
     assert "duration_seconds" in trip
     assert trip["duration_seconds"] is None or trip["duration_seconds"] % 60 == 0
+
+    # List feed returns the exact same full polyline as detail
+    feed = client.get("/v1/trips/feed?scope=discover")
+    assert feed.status_code == 200
+    feed_item = next(item for item in feed.json()["data"]["items"] if item["id"] == trip_id)
+    assert feed_item["feed_polyline"] == trip["detail_polyline"]
 
 
 def test_complete_triggers_quest_badge_idempotently() -> None:
