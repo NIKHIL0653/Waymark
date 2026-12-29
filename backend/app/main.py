@@ -28,6 +28,8 @@ from app.domain.phase2_services import (
 )
 from app.domain.quest_evaluation import (
     InMemoryQuestEvaluationRepository,
+    PostGISQuestEvaluationRepository,
+    QuestEvaluationRepository,
     QuestEvaluationService,
 )
 from app.domain.services import (
@@ -39,7 +41,12 @@ from app.domain.services import (
     QuestService,
 )
 from app.domain.social_services import SocialService
-from app.domain.trip_service import InMemoryTripRepository, TripService
+from app.domain.trip_service import (
+    InMemoryTripRepository,
+    PostGISTripRepository,
+    TripRepository,
+    TripService,
+)
 from app.infra.rate_limit import InMemorySlidingWindowRateLimiter
 from app.infra.store import InMemoryStore
 
@@ -50,10 +57,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     logger = get_logger("http")
 
     db_store = None
+    db_engine = None
+    db_session_factory = None
     if cfg.database_url and cfg.env in {"staging", "production"}:
+        from app.infra.database import create_db_engine, create_session_factory
         from app.infra.postgres import PostgresStore
 
         db_store = PostgresStore(cfg.database_url)
+        db_engine = create_db_engine(cfg.database_url)
+        db_session_factory = create_session_factory(db_engine)
+    elif cfg.database_url and cfg.env != "test":
+        from app.infra.database import create_db_engine, create_session_factory
+
+        db_engine = create_db_engine(cfg.database_url)
+        db_session_factory = create_session_factory(db_engine)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -62,6 +79,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             if db_store is not None:
                 db_store.close()
+            if db_engine is not None:
+                db_engine.dispose()
 
     is_prod = cfg.env == "production"
     app = FastAPI(
@@ -107,6 +126,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.media = media
     app.state.sqlite_store = sqlite_store
     app.state.db = db_store
+    app.state.db_engine = db_engine
     app.state.rate_limiter = rate_limiter
     is_hosted = cfg.env in {"staging", "production"} or bool(os.environ.get("K_SERVICE"))
     if cfg.resend_api_key.strip() and cfg.env != "test":
@@ -165,11 +185,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.profile_service = ProfileService(store, cfg, media, object_store=object_store)
     app.state.quest_service = QuestService(store)
-    app.state.quest_evaluation_service = QuestEvaluationService(
-        InMemoryQuestEvaluationRepository(store)
+    logger.info(
+        "quest_catalog_initialized",
+        source="disk_catalog",
+        quests_loaded=len(store.quests),
+        badges_loaded=len(store.badges),
     )
+    quest_eval_repo: QuestEvaluationRepository
+    trip_repo: TripRepository
+    if db_session_factory is not None:
+        quest_eval_repo = PostGISQuestEvaluationRepository(db_session_factory)
+        trip_repo = PostGISTripRepository(db_session_factory)
+        logger.info("trip_repositories_wired", backend="postgis")
+    else:
+        quest_eval_repo = InMemoryQuestEvaluationRepository(store)
+        trip_repo = InMemoryTripRepository(store)
+        logger.info("trip_repositories_wired", backend="in_memory")
+    app.state.quest_evaluation_service = QuestEvaluationService(quest_eval_repo)
     app.state.trip_service = TripService(
-        InMemoryTripRepository(store),
+        trip_repo,
         store,
         app.state.quest_evaluation_service,
     )

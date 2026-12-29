@@ -39,49 +39,31 @@ FORBIDDEN_PUBLIC_KEYS: frozenset[str] = frozenset(
 )
 
 
-ROUTE_PRIVACY_BUFFER_METERS = 200.0
+def sanitize_route_points(route_points: list[list[float]]) -> list[list[float]]:
+    """Validate and round route coordinates without trimming start/end points.
 
-
-def trim_route_privacy_buffer(
-    route_points: list[list[float]],
-    buffer_meters: float = ROUTE_PRIVACY_BUFFER_METERS,
-) -> list[list[float]]:
-    """Trim start and end of a public GPS trail so every kept point is at least
-    buffer_meters radially (haversine distance) from both pts[0] and pts[-1]."""
-    if len(route_points) < 3:
+    Requires at least 2 valid points to form a line segment; preserves short walks
+    and closed loops verbatim.
+    """
+    if len(route_points) < 2:
         return []
 
     def _valid(pt: list[float]) -> bool:
         return len(pt) >= 2 and -90.0 <= float(pt[0]) <= 90.0 and -180.0 <= float(pt[1]) <= 180.0
 
-    pts = [[float(p[0]), float(p[1])] for p in route_points if _valid(p)]
-    if len(pts) < 3:
+    pts = [[round(float(p[0]), 5), round(float(p[1]), 5)] for p in route_points if _valid(p)]
+    if len(pts) < 2:
         return []
+    return pts
 
-    origin = pts[0]
-    dest = pts[-1]
 
-    def _is_safe(pt: list[float]) -> bool:
-        return (
-            haversine_meters(pt[0], pt[1], origin[0], origin[1]) >= buffer_meters
-            and haversine_meters(pt[0], pt[1], dest[0], dest[1]) >= buffer_meters
-        )
-
-    start_idx = 0
-    while start_idx < len(pts) and not _is_safe(pts[start_idx]):
-        start_idx += 1
-
-    end_idx = len(pts) - 1
-    while end_idx >= start_idx and not _is_safe(pts[end_idx]):
-        end_idx -= 1
-
-    if start_idx > end_idx or end_idx - start_idx + 1 < 2:
-        return []
-
-    kept = pts[start_idx : end_idx + 1]
-    if not all(_is_safe(pt) for pt in kept):
-        return []
-    return [[round(p[0], 5), round(p[1], 5)] for p in kept]
+def trim_route_privacy_buffer(
+    route_points: list[list[float]],
+    buffer_meters: float = 0.0,
+) -> list[list[float]]:
+    """Validate route points without enforcing a radial start/end privacy trim."""
+    del buffer_meters
+    return sanitize_route_points(route_points)
 
 
 def bucket_relative_time(ts: datetime, *, now: datetime | None = None) -> str:
@@ -149,7 +131,7 @@ class PrivacySanitizer:
             "quest_completed": post.quest_completed,
             "caption": post.caption,
             "image_url": post.image_url,
-            "route_points": trim_route_privacy_buffer(post.route_points),
+            "route_points": sanitize_route_points(post.route_points),
             "feed_scope": post.feed_scope,
             "kudos_count": post.kudos_count,
             "liked_by_me": liked_by_me,

@@ -24,7 +24,6 @@ from app.domain.privacy import (
     PrivacySanitizer,
     bucket_relative_time,
     haversine_meters,
-    trim_route_privacy_buffer,
 )
 from app.domain.quest_evaluation import Coordinate, EvaluationResult, QuestEvaluationService
 from app.infra.store import InMemoryStore
@@ -135,12 +134,6 @@ def _encode_signed(value: int) -> str:
         shifted >>= 5
     chunks.append(chr(shifted + 63))
     return "".join(chunks)
-
-
-def _trim_coords_for_public_polyline(coords: Sequence[Coordinate]) -> list[Coordinate]:
-    """Strip start/end points within the mandatory 200 m privacy buffer."""
-    trimmed = trim_route_privacy_buffer([[lat, lng] for lat, lng in coords])
-    return [(p[0], p[1]) for p in trimmed]
 
 
 def encode_polyline(coords: Sequence[Coordinate], precision: int = POLYLINE_PRECISION) -> str:
@@ -419,16 +412,13 @@ class InMemoryTripRepository:
             self._store.trips[trip_id] = processing
 
             coords: list[Coordinate] = [(p.lat, p.lng) for p in ordered]
-            trimmed_coords = _trim_coords_for_public_polyline(coords)
             distance_m = compute_track_distance_m(ordered)
             elevation_gain_m = compute_elevation_gain_m(ordered)
-            if len(trimmed_coords) >= 2:
+            if len(coords) >= 2:
                 feed_polyline = encode_polyline(
-                    rdp_simplify(trimmed_coords, FEED_SIMPLIFY_TOLERANCE_DEG)
+                    rdp_simplify(coords, FEED_SIMPLIFY_TOLERANCE_DEG)
                 )
-                detail_polyline = encode_polyline(
-                    rdp_simplify(trimmed_coords, DETAIL_SIMPLIFY_TOLERANCE_DEG)
-                )
+                detail_polyline = encode_polyline(coords)
             else:
                 feed_polyline = ""
                 detail_polyline = ""
@@ -651,11 +641,12 @@ class PostGISTripRepository:
         visibility: TripVisibility,
         started_at: datetime,
     ) -> Trip:
-        from app.infra.database import session_scope
+        from app.infra.database import ensure_users_profile_row, session_scope
         from app.infra.db_models import TripRow
 
         trip_uuid = uuid.uuid4()
         with session_scope(self._session_factory) as session:
+            ensure_users_profile_row(session, user_id)
             row = TripRow(
                 id=trip_uuid,
                 user_id=uuid.UUID(user_id),
@@ -906,11 +897,10 @@ class PostGISTripRepository:
                 for r in pts_rows
             ]
             coords: list[Coordinate] = [(p.lat, p.lng) for p in domain_pts]
-            trimmed_coords = _trim_coords_for_public_polyline(coords)
-            if len(trimmed_coords) >= 2:
-                trimmed_wkt = (
+            if len(coords) >= 2:
+                full_wkt = (
                     "SRID=4326;LINESTRING("
-                    + ", ".join(f"{lng} {lat}" for lat, lng in trimmed_coords)
+                    + ", ".join(f"{lng} {lat}" for lat, lng in coords)
                     + ")"
                 )
                 poly_row = session.execute(
@@ -919,22 +909,19 @@ class PostGISTripRepository:
                         SELECT
                             ST_AsEncodedPolyline(
                                 ST_Force2D(
-                                    ST_SimplifyPreserveTopology(ST_GeomFromEWKT(:trimmed_wkt), :feed_tol)
+                                    ST_SimplifyPreserveTopology(ST_GeomFromEWKT(:full_wkt), :feed_tol)
                                 ),
                                 5
                             ) AS feed_polyline,
                             ST_AsEncodedPolyline(
-                                ST_Force2D(
-                                    ST_SimplifyPreserveTopology(ST_GeomFromEWKT(:trimmed_wkt), :detail_tol)
-                                ),
+                                ST_Force2D(ST_GeomFromEWKT(:full_wkt)),
                                 5
                             ) AS detail_polyline
                         """
                     ),
                     {
-                        "trimmed_wkt": trimmed_wkt,
+                        "full_wkt": full_wkt,
                         "feed_tol": FEED_SIMPLIFY_TOLERANCE_DEG,
-                        "detail_tol": DETAIL_SIMPLIFY_TOLERANCE_DEG,
                     },
                 ).one()
                 feed_polyline = str(poly_row.feed_polyline or "")
@@ -1090,7 +1077,7 @@ class PostGISTripRepository:
         from sqlalchemy import delete, select
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-        from app.infra.database import session_scope
+        from app.infra.database import ensure_users_profile_row, session_scope
         from app.infra.db_models import LikeRow, TripRow
 
         try:
@@ -1100,6 +1087,7 @@ class PostGISTripRepository:
             raise NotFoundError("Trip not found.") from exc
 
         with session_scope(self._session_factory) as session:
+            ensure_users_profile_row(session, user_id)
             trip = session.execute(
                 select(TripRow).where(TripRow.id == trip_uuid).with_for_update()
             ).scalar_one_or_none()
@@ -1159,7 +1147,7 @@ class PostGISTripRepository:
     ) -> TripCommentRecord:
         from sqlalchemy import select
 
-        from app.infra.database import session_scope
+        from app.infra.database import ensure_users_profile_row, session_scope
         from app.infra.db_models import TripCommentRow, TripRow
 
         try:
@@ -1170,6 +1158,7 @@ class PostGISTripRepository:
 
         comment_uuid = uuid.uuid4()
         with session_scope(self._session_factory) as session:
+            ensure_users_profile_row(session, user_id)
             trip = session.execute(
                 select(TripRow).where(TripRow.id == trip_uuid).with_for_update()
             ).scalar_one_or_none()

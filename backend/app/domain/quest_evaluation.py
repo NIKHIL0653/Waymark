@@ -77,7 +77,7 @@ class PostGISQuestEvaluationRepository:
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
         from app.domain.privacy import bucket_relative_time
-        from app.infra.database import session_scope
+        from app.infra.database import ensure_users_profile_row, session_scope
         from app.infra.db_models import (
             BadgeRow,
             QuestRow,
@@ -110,6 +110,7 @@ class PostGISQuestEvaluationRepository:
         xp_earned = 0
 
         with session_scope(self._session_factory) as session:
+            ensure_users_profile_row(session, user_id)
             # 1. Match active waypoints within radius_meters using PostGIS ST_DWithin
             geom_expr = func.ST_GeogFromText(track_wkt)
             active_wp_stmt = (

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
-from app.domain.privacy import FORBIDDEN_PUBLIC_KEYS, haversine_meters
+from app.domain.privacy import FORBIDDEN_PUBLIC_KEYS
 from app.main import create_app
 
 
@@ -327,7 +328,7 @@ def test_feed_privacy_and_visibility_rules() -> None:
     assert client.get(f"/v1/trips/{private_id}", headers=_auth(stranger_tok)).status_code == 403
 
 
-def test_polylines_trim_200m_start_end_privacy_buffer() -> None:
+def test_polylines_preserve_exact_start_mid_end_for_short_and_loop_trips() -> None:
     app = _make_app()
     client = TestClient(app)
     token, _ = _signup_and_onboard(client, "buf_m2@example.com", "bufm2")
@@ -338,11 +339,12 @@ def test_polylines_trim_200m_start_end_privacy_buffer() -> None:
         for idx in range(10)
     ]
     dest = (points[-1]["lat"], points[-1]["lng"])
+    mid = (points[5]["lat"], points[5]["lng"])
 
     trip_id = client.post(
         "/v1/trips",
         headers=_auth(token),
-        json={"title": "Buffered Trail", "visibility": "public"},
+        json={"title": "Exact Trail", "visibility": "public"},
     ).json()["data"]["id"]
     client.post(
         f"/v1/trips/{trip_id}/points/batch",
@@ -353,35 +355,71 @@ def test_polylines_trim_200m_start_end_privacy_buffer() -> None:
     assert comp.status_code == 200
     trip = comp.json()["data"]["trip"]
 
-    for key in ("feed_polyline", "detail_polyline"):
-        decoded = _decode_polyline(trip[key])
-        assert len(decoded) >= 2
-        for lat, lng in decoded:
-            assert haversine_meters(lat, lng, origin[0], origin[1]) >= 195.0
-            assert haversine_meters(lat, lng, dest[0], dest[1]) >= 195.0
+    detail_decoded = _decode_polyline(trip["detail_polyline"])
+    assert len(detail_decoded) == len(points)
+    assert detail_decoded[0] == pytest.approx(origin, abs=1e-5)
+    assert detail_decoded[5] == pytest.approx(mid, abs=1e-5)
+    assert detail_decoded[-1] == pytest.approx(dest, abs=1e-5)
 
-    # Short trip completely inside 200 m buffer emits empty polylines (never leaks endpoints)
+    feed_decoded = _decode_polyline(trip["feed_polyline"])
+    assert len(feed_decoded) >= 2
+    assert feed_decoded[0] == pytest.approx(origin, abs=1e-5)
+    assert feed_decoded[-1] == pytest.approx(dest, abs=1e-5)
+
+    # Short walk (< 400 m) retains exact start, middle, and end coordinates
     short_id = client.post(
         "/v1/trips",
         headers=_auth(token),
         json={"title": "Home Driveway", "visibility": "public"},
     ).json()["data"]["id"]
+    short_pts = [
+        {"seq": 0, "recorded_at": _ts(0), "lat": 38.7000, "lng": -9.1400},
+        {"seq": 1, "recorded_at": _ts(10), "lat": 38.7005, "lng": -9.1400},
+        {"seq": 2, "recorded_at": _ts(20), "lat": 38.7010, "lng": -9.1400},
+    ]
     client.post(
         f"/v1/trips/{short_id}/points/batch",
         headers=_auth(token),
-        json={
-            "client_batch_id": "short-buf-batch",
-            "points": [
-                {"seq": 0, "recorded_at": _ts(0), "lat": 38.7000, "lng": -9.1400},
-                {"seq": 1, "recorded_at": _ts(10), "lat": 38.7005, "lng": -9.1400},
-                {"seq": 2, "recorded_at": _ts(20), "lat": 38.7010, "lng": -9.1400},
-            ],
-        },
+        json={"client_batch_id": "short-buf-batch", "points": short_pts},
     )
     short_comp = client.post(f"/v1/trips/{short_id}/complete", headers=_auth(token))
     assert short_comp.status_code == 200
-    assert short_comp.json()["data"]["trip"]["feed_polyline"] == ""
-    assert short_comp.json()["data"]["trip"]["detail_polyline"] == ""
+    short_trip = short_comp.json()["data"]["trip"]
+    assert short_trip["feed_polyline"]
+    short_detail = _decode_polyline(short_trip["detail_polyline"])
+    assert short_detail[0] == pytest.approx((38.7000, -9.1400), abs=1e-5)
+    assert short_detail[1] == pytest.approx((38.7005, -9.1400), abs=1e-5)
+    assert short_detail[2] == pytest.approx((38.7010, -9.1400), abs=1e-5)
+
+    # Closed loop retains exact start, apex, and return-to-origin coordinates
+    loop_id = client.post(
+        "/v1/trips",
+        headers=_auth(token),
+        json={"title": "Closed Loop", "visibility": "private"},
+    ).json()["data"]["id"]
+    loop_pts = [
+        {"seq": 0, "recorded_at": _ts(0), "lat": 38.7000, "lng": -9.1400},
+        {"seq": 1, "recorded_at": _ts(10), "lat": 38.7020, "lng": -9.1400},
+        {"seq": 2, "recorded_at": _ts(20), "lat": 38.7020, "lng": -9.1380},
+        {"seq": 3, "recorded_at": _ts(30), "lat": 38.7000, "lng": -9.1400},
+    ]
+    client.post(
+        f"/v1/trips/{loop_id}/points/batch",
+        headers=_auth(token),
+        json={"client_batch_id": "loop-batch", "points": loop_pts},
+    )
+    loop_comp = client.post(f"/v1/trips/{loop_id}/complete", headers=_auth(token))
+    assert loop_comp.status_code == 200
+    loop_trip = loop_comp.json()["data"]["trip"]
+    assert loop_trip["feed_polyline"]
+    loop_detail = _decode_polyline(loop_trip["detail_polyline"])
+    assert loop_detail[0] == pytest.approx((38.7000, -9.1400), abs=1e-5)
+    assert loop_detail[2] == pytest.approx((38.7020, -9.1380), abs=1e-5)
+    assert loop_detail[-1] == pytest.approx((38.7000, -9.1400), abs=1e-5)
+
+    # Private trip remains blocked to unauthorized viewers
+    assert client.get(f"/v1/trips/{loop_id}").status_code == 403
+    assert FORBIDDEN_PUBLIC_KEYS.isdisjoint(loop_trip.keys())
 
 
 def test_batch_upload_rejected_after_trip_published() -> None:

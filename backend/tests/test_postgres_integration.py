@@ -270,6 +270,10 @@ def test_postgis_trip_repository_roundtrip() -> None:
         assert finalized.trip.distance_m > 500
         assert finalized.trip.feed_polyline
         assert finalized.trip.detail_polyline
+        # Verify exact start and end coordinates are preserved (no 200 m trim)
+        from app.domain.trip_service import encode_polyline
+
+        assert finalized.trip.detail_polyline == encode_polyline([(p.lat, p.lng) for p in pts])
 
         # Non-recording trip rejects further batch uploads
         with pytest.raises(ConflictError) as exc_info2:

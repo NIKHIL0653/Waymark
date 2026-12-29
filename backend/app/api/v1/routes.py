@@ -352,7 +352,7 @@ def list_quests(
     track: Annotated[QuestTrack | None, Query()] = None,
     lat: float | None = Query(default=None, ge=-90.0, le=90.0),
     lng: float | None = Query(default=None, ge=-180.0, le=180.0),
-    radius_km: float | None = Query(default=50.0, ge=1.0, le=20000.0),
+    radius_km: float | None = Query(default=None, ge=1.0, le=20000.0),
     user_id: str | None = Depends(optional_user_id),
 ) -> ApiEnvelope:
     return _ok(

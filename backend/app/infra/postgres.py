@@ -17,8 +17,10 @@ class PostgresStore:
     def __init__(self, database_url: str, *, min_size: int = 1, max_size: int = 5) -> None:
         from psycopg_pool import ConnectionPool  # lazy import so local tests stay dependency-light
 
+        from app.infra.database import normalize_database_url
+
         self._pool = ConnectionPool(
-            conninfo=database_url,
+            conninfo=normalize_database_url(database_url),
             min_size=min_size,
             max_size=max_size,
             timeout=5.0,

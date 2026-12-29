@@ -471,8 +471,14 @@ def test_onboarding_persists_coarse_home_location_and_filters_quests_by_proximit
     assert l1.status_code == 200
     assert l1.json()["data"]["onboarding_completed"] is True
 
-    # Nearby user sees Neighbourhood Quest with rounded distance_km
-    q_near = client.get("/v1/quests", headers=h1)
+    # Default GET /v1/quests (no radius_km) returns all active quests with distance_km populated.
+    q_all = client.get("/v1/quests", headers=h1)
+    assert q_all.status_code == 200
+    assert len(q_all.json()["data"]) >= 3
+    assert all(q["distance_km"] is not None for q in q_all.json()["data"])
+
+    # Explicit radius_km=50 filters to nearby Neighbourhood Quest with rounded distance_km.
+    q_near = client.get("/v1/quests?radius_km=50", headers=h1)
     assert q_near.status_code == 200
     assert len(q_near.json()["data"]) == 1
     assert q_near.json()["data"][0]["distance_km"] is not None
@@ -485,7 +491,8 @@ def test_onboarding_persists_coarse_home_location_and_filters_quests_by_proximit
     assert stored_profile.birth_year == 1998
     assert stored_profile.activity_interests == ["walk", "cafe_hop"]
 
-    # User 2 in Bengaluru (far from Kolkata) should NOT see Kolkata-only quests within default 50 km
+    # User 2 in Bengaluru (far from Kolkata) still sees catalog by default (no silent empty []),
+    # and explicit ?radius_km=50 returns [] as expected.
     s2 = client.post(
         "/v1/auth/signup",
         json={"email": "blr@example.com", "password": "strongpassword1", "display_name": "Bengaluru User"},
@@ -503,7 +510,10 @@ def test_onboarding_persists_coarse_home_location_and_filters_quests_by_proximit
             "home_lng": 77.5946,
         },
     )
-    q_far = client.get("/v1/quests", headers=h2)
+    q_far_default = client.get("/v1/quests", headers=h2)
+    assert q_far_default.status_code == 200
+    assert len(q_far_default.json()["data"]) >= 3
+    q_far = client.get("/v1/quests?radius_km=50", headers=h2)
     assert q_far.status_code == 200
     assert q_far.json()["data"] == []
 
@@ -535,45 +545,42 @@ def test_public_pulse_trims_route_privacy_buffer() -> None:
         route_points=short_pts,
         created_at=datetime.now(UTC),
     )
-    assert PrivacySanitizer.sanitize_pulse_post(short_post)["route_points"] == []
+    # Short walk (< 400m) retains exact recorded coordinates.
+    assert PrivacySanitizer.sanitize_pulse_post(short_post)["route_points"] == short_pts
 
-    # Long route (~1 km) must trim at least 200m from both start and end.
+    # Long route (~1 km) retains exact start, middle, and end coordinates.
     long_points = [[22.5200 + i * 0.001, 88.3880] for i in range(10)]
     long_post = short_post.model_copy(update={"route_points": long_points})
     sanitized = PrivacySanitizer.sanitize_pulse_post(long_post)["route_points"]
-    assert len(sanitized) >= 2
-    assert sanitized[0] != long_points[0]
-    assert sanitized[-1] != long_points[-1]
-    assert sanitized[0] not in long_points[:2]
-    assert sanitized[-1] not in long_points[-2:]
+    assert sanitized == long_points
 
 
-def test_trim_route_privacy_buffer_radial_on_out_and_back_loop() -> None:
-    from app.domain.privacy import haversine_meters, trim_route_privacy_buffer
+def test_exact_route_preserved_on_out_and_back_loop() -> None:
+    from app.domain.privacy import trim_route_privacy_buffer
 
-    # Out-and-back loop with tiny back-and-forth jitter near home (~50m arc steps
-    # accumulating > 200m arc length while still inside the 200m radius), then
-    # heading ~550m away and returning to the exact origin.
+    # Closed out-and-back loop retains exact start, middle, and end coordinates.
     origin = [22.5200, 88.3880]
     loop_pts = [
         origin,
-        [22.5205, 88.3880],  # ~55m from origin
-        [22.5200, 88.3880],  # arc ~111m, radial 0m
-        [22.5206, 88.3880],  # arc ~178m, radial ~67m
-        [22.5201, 88.3880],  # arc ~233m (> 200m!), radial ~11m — must be trimmed!
-        [22.5225, 88.3880],  # ~278m from origin (safe)
-        [22.5240, 88.3880],  # ~445m from origin (safe)
-        [22.5250, 88.3880],  # ~556m from origin (safe)
-        [22.5235, 88.3880],  # ~389m from origin (safe)
-        [22.5220, 88.3880],  # ~222m from origin (safe)
-        [22.5205, 88.3880],  # ~55m from origin (unsafe)
+        [22.5205, 88.3880],
+        [22.5200, 88.3880],
+        [22.5206, 88.3880],
+        [22.5201, 88.3880],
+        [22.5225, 88.3880],
+        [22.5240, 88.3880],
+        [22.5250, 88.3880],
+        [22.5235, 88.3880],
+        [22.5220, 88.3880],
+        [22.5205, 88.3880],
         origin,
     ]
-    trimmed = trim_route_privacy_buffer(loop_pts, buffer_meters=200.0)
-    assert len(trimmed) >= 2
-    for pt in trimmed:
-        assert haversine_meters(pt[0], pt[1], origin[0], origin[1]) >= 200.0
-        assert haversine_meters(pt[0], pt[1], loop_pts[-1][0], loop_pts[-1][1]) >= 200.0
+    preserved = trim_route_privacy_buffer(loop_pts, buffer_meters=200.0)
+    assert preserved == loop_pts
+    assert preserved[0] == origin
+    assert preserved[7] == [22.5250, 88.3880]
+    assert preserved[-1] == origin
+    # Invalid single-point input still returns empty list.
+    assert trim_route_privacy_buffer([origin]) == []
 
 
 def test_store_rollback_on_save_failure_returns_503(tmp_path: Path) -> None:
@@ -928,8 +935,8 @@ def test_completing_quest_awards_quest_badge_and_lists_all_visited_spots() -> No
     assert post["quest_completed"] is True
     assert post["badge_name"] == "Lisbon Golden Hour"
     assert post["visited_spots"] == ["Alfama Corner Roaster", "Miradouro Sunset Terrace"]
-    # Short route (< 400m) is stripped by the 200m public privacy buffer.
-    assert post["route_points"] == []
+    # Short route (< 400m) retains exact recorded coordinates.
+    assert len(post["route_points"]) >= 2
 
     board = client.get("/v1/me/board", headers=headers).json()["data"]
     badge_ids = {b["badge"]["id"] for b in board["badges"]}

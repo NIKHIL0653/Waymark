@@ -10,6 +10,7 @@ RUN pip install --no-cache-dir ".[gcp]"
 
 COPY app ./app
 COPY migrations ./migrations
+COPY data/quests ./data/quests
 
 RUN useradd --create-home --shell /bin/bash appuser && chown -R appuser:appuser /app
 USER appuser

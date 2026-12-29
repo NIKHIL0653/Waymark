@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from pathlib import Path
 from typing import cast
 
 from app.cli.seed_quests import BadgeSeedSpec, load_quest_packs
+from app.core.logging import get_logger
 from app.domain.models import (
     AccessType,
     ActivityItem,
@@ -50,6 +52,12 @@ _TIER_TO_LEGACY_RARITY: dict[str, str] = {
 
 
 def _default_data_dir() -> Path:
+    env_dir = os.environ.get("QUEST_DATA_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir)
+    docker_dir = Path(__file__).resolve().parents[2] / "data" / "quests"
+    if docker_dir.exists():
+        return docker_dir
     return Path(__file__).resolve().parents[3] / "data" / "quests"
 
 
@@ -86,8 +94,14 @@ def _badge_from_spec(spec: BadgeSeedSpec, *, quest_id: str | None = None) -> Bad
 
 
 def _load_catalog_from_disk(data_dir: Path | None = None) -> tuple[dict[str, Quest], dict[str, Badge]]:
+    logger = get_logger("store")
     target = data_dir or _default_data_dir()
     if not target.exists():
+        logger.warning(
+            "quest_catalog_dir_missing",
+            data_dir=str(target),
+            detail="Quest catalog directory does not exist; starting with 0 quests.",
+        )
         return {}, {}
     packs = load_quest_packs(target)
     badges: dict[str, Badge] = {}
@@ -160,6 +174,12 @@ def _load_catalog_from_disk(data_dir: Path | None = None) -> tuple[dict[str, Que
                 badge_id=qb.slug,
                 spots=spots,
             )
+    if not quests:
+        logger.warning(
+            "quest_catalog_empty",
+            data_dir=str(target),
+            detail="Resolved quest catalog loaded 0 quests. Verify data/quests/ contents or QUEST_DATA_DIR.",
+        )
     return quests, badges
 
 
