@@ -25,8 +25,11 @@ import { ProgressBar } from '@/components/ui/Primitives';
 import { ShareCardModal } from '@/components/ui/ShareCardModal';
 import { RecapStoryModal } from '@/components/ui/StravaMotion';
 import { MysteryModal } from '@/screens/MysteryModal';
+import { TripDetailModal } from '@/screens/TripDetailModal';
 import { haversineKm } from '@/screens/CheckInModal';
+import { triggerLightHaptic } from '@/services/shareStudio';
 import { theme } from '@/theme/tokens';
+import type { TripDetailDto, TripFeedResponseDto } from '@/types/domain';
 
 type ProfileTab = 'progress' | 'activities' | 'gallery' | 'more';
 
@@ -117,6 +120,17 @@ export function BoardScreen(): React.ReactElement {
   const [deleting, setDeleting] = useState(false);
   const [followingCount, setFollowingCount] = useState<number>(0);
   const [followingError, setFollowingError] = useState<string | null>(null);
+  const [completedTrips, setCompletedTrips] = useState<TripDetailDto[]>([]);
+  const [selectedTrip, setSelectedTrip] = useState<TripDetailDto | null>(null);
+
+  const loadCompletedTrips = () => {
+    if (!token || demoMode) return;
+    apiRequest<TripFeedResponseDto>('/v1/trips/feed?scope=following&limit=20', { token })
+      .then((feed) => setCompletedTrips(feed.items ?? []))
+      .catch(() => {
+        // Activities tab still shows quest check-ins if trips endpoint is temporarily unreachable.
+      });
+  };
 
   const loadFollowing = () => {
     if (!token || demoMode) return;
@@ -130,6 +144,7 @@ export function BoardScreen(): React.ReactElement {
 
   useEffect(() => {
     loadFollowing();
+    loadCompletedTrips();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demoMode, token]);
 
@@ -325,7 +340,7 @@ export function BoardScreen(): React.ReactElement {
 
         {/* Tab 2: Activities */}
         {subTab === 'activities' ? (
-          myPosts.length === 0 ? (
+          myPosts.length === 0 && completedTrips.length === 0 ? (
             <View style={styles.emptyWrap}>
               <Text style={styles.emptyTitle}>No activities yet</Text>
               <Text style={styles.emptySub}>
@@ -334,6 +349,49 @@ export function BoardScreen(): React.ReactElement {
             </View>
           ) : (
             <View style={styles.flatBody}>
+              {completedTrips.map((trip, idx) => (
+                <Pressable
+                  key={`trip-${trip.id}`}
+                  onPress={() => {
+                    void triggerLightHaptic();
+                    setSelectedTrip(trip);
+                  }}
+                >
+                  <View style={styles.flatActivity}>
+                    <View style={styles.padX}>
+                      <Text style={styles.activityMeta}>
+                        {trip.started_bucket} · {trip.visibility}
+                      </Text>
+                      <Text style={styles.activityTitle}>{trip.title}</Text>
+                      <View style={styles.inlineStats}>
+                        <View>
+                          <Text style={styles.statEyebrow}>DISTANCE</Text>
+                          <Text style={styles.inlineStatVal}>
+                            {(trip.distance_m / 1000).toFixed(2)} km
+                          </Text>
+                        </View>
+                        <View>
+                          <Text style={styles.statEyebrow}>ELEVATION</Text>
+                          <Text style={styles.inlineStatVal}>
+                            {Math.round(trip.elevation_gain_m)} m
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+                    {trip.feed_polyline || trip.detail_polyline ? (
+                      <RoutePolyline
+                        encodedPolyline={trip.feed_polyline ?? trip.detail_polyline}
+                        strokeColor={theme.colors.accent}
+                        height={180}
+                        accessibilityLabel={`Route preview for ${trip.title}`}
+                      />
+                    ) : null}
+                  </View>
+                  {idx < completedTrips.length - 1 || myPosts.length > 0 ? (
+                    <View style={styles.thickDivider} />
+                  ) : null}
+                </Pressable>
+              ))}
               {myPosts.map((post, idx) => (
                 <View key={post.id}>
                   <View style={styles.flatActivity}>
@@ -550,6 +608,12 @@ export function BoardScreen(): React.ReactElement {
         badgeName={latestBadge?.name ?? null}
         badgeIcon={latestBadge?.icon ?? null}
         onClose={() => setShareOpen(false)}
+      />
+      <TripDetailModal
+        visible={selectedTrip !== null}
+        tripId={selectedTrip?.id ?? null}
+        initialTrip={selectedTrip}
+        onClose={() => setSelectedTrip(null)}
       />
     </View>
   );

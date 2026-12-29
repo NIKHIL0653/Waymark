@@ -143,3 +143,36 @@ test('P1 #9: CheckInModal updates lastCoords from getLatestAcceptedPoint and sub
   assert.match(modalSrc, /effectiveCoords\?\.accuracyMeters \?\? 0/);
   assert.match(modalSrc, /coords: effectiveCoords \?\? undefined/);
 });
+
+// M5.5: Tightened accuracy threshold (25m) and indoor/roof spike guard without trimming endpoints
+test('M5.5: shouldKeepPoint enforces 25m accuracy cap and rejects multipath speed spikes', () => {
+  const start = {
+    lat: 12.9716,
+    lng: 77.5946,
+    recordedAtMs: 1_700_000_000_000,
+    accuracyM: 25,
+  };
+
+  // Start point at exactly 25m accuracy is kept (never trimmed)
+  assert.equal(shouldKeepPoint(null, start), true);
+  // 26m accuracy is discarded
+  assert.equal(shouldKeepPoint(null, { ...start, accuracyM: 26 }), false);
+
+  // Sudden ~111m jump in 2 seconds (~55 m/s > 12 m/s) is rejected as a spike
+  const spike = {
+    lat: 12.9726,
+    lng: 77.5946,
+    recordedAtMs: 1_700_000_002_000,
+    accuracyM: 12,
+  };
+  assert.equal(shouldKeepPoint(start, spike), false);
+
+  // Legitimate ~111m walk in 60 seconds (~1.85 m/s) is kept
+  const validWalk = {
+    lat: 12.9726,
+    lng: 77.5946,
+    recordedAtMs: 1_700_000_060_000,
+    accuracyM: 12,
+  };
+  assert.equal(shouldKeepPoint(start, validWalk), true);
+});

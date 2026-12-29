@@ -28,12 +28,16 @@ import { Avatar } from '@/components/ui/Avatar';
 import { Badge, resolveBadgeEmblem, resolveBadgeTier } from '@/components/Badge';
 import { BadgeIcon } from '@/components/BadgeIcon';
 import { RoutePolyline } from '@/components/ui/RoutePolyline';
+import { AppText } from '@/components/ui/AppText';
+import { ErrorBanner } from '@/components/ui/StateViews';
 import { SkeletonShimmer } from '@/components/ui/MotionPrimitives';
 import { CommentsSheet } from '@/screens/CommentsSheet';
 import { NotificationsScreen } from '@/screens/NotificationsScreen';
 import { StoryViewerModal } from '@/screens/StoryViewerModal';
+import { TripDetailModal } from '@/screens/TripDetailModal';
 import { UserSearchModal } from '@/screens/UserSearchModal';
-import { PulsePostModel } from '@/types/domain';
+import { triggerLightHaptic } from '@/services/shareStudio';
+import { PulsePostModel, TripDetailDto, TripFeedResponseDto } from '@/types/domain';
 import { theme } from '@/theme/tokens';
 
 function isRealPhoto(url: string | null): url is string {
@@ -58,9 +62,27 @@ export function PulseScreen({
   const [storyViewerOpen, setStoryViewerOpen] = useState(false);
   const [storyIndex, setStoryIndex] = useState(0);
   const [followedHandles, setFollowedHandles] = useState<string[]>([]);
+  const [recentTrips, setRecentTrips] = useState<TripDetailDto[]>([]);
+  const [tripsError, setTripsError] = useState<string | null>(null);
+  const [selectedTrip, setSelectedTrip] = useState<TripDetailDto | null>(null);
+
+  const loadRecentTrips = async () => {
+    if (!token || demoMode) return;
+    setTripsError(null);
+    try {
+      const feed = await apiRequest<TripFeedResponseDto>(
+        '/v1/trips/feed?scope=following&limit=10',
+        { token },
+      );
+      setRecentTrips(feed.items ?? []);
+    } catch (err) {
+      setTripsError(err instanceof Error ? err.message : 'Could not load recent trips.');
+    }
+  };
 
   useEffect(() => {
     if (!token || demoMode) return;
+    void loadRecentTrips();
     apiRequest<string[]>('/v1/users/me/following', { token })
       .then((handles) => setFollowedHandles(handles))
       .catch((err) => {
@@ -70,6 +92,7 @@ export function PulseScreen({
           description: err instanceof Error ? err.message : 'Pull down to retry.',
         });
       });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demoMode, showToast, token]);
   const [commentPost, setCommentPost] = useState<PulsePostModel | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -117,7 +140,7 @@ export function PulseScreen({
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await refreshFeed();
+      await Promise.all([refreshFeed(), loadRecentTrips()]);
     } finally {
       setRefreshing(false);
     }
@@ -215,8 +238,67 @@ export function PulseScreen({
           </View>
         ) : null}
 
+        {/* Recent Completed Trips (/v1/trips/feed) */}
+        {tripsError ? (
+          <View style={styles.tripsSection}>
+            <ErrorBanner message={tripsError} onRetry={() => void loadRecentTrips()} />
+          </View>
+        ) : recentTrips.length > 0 ? (
+          <>
+            <View style={styles.tripsSection}>
+              <View style={styles.tripsHeaderRow}>
+                <AppText variant="caption" color="muted" style={styles.tripsEyebrow}>
+                  RECENT TRIPS
+                </AppText>
+                <AppText variant="caption" color="muted">
+                  {recentTrips.length}
+                </AppText>
+              </View>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.tripsRow}
+              >
+                {recentTrips.map((trip) => (
+                  <Pressable
+                    key={trip.id}
+                    onPress={() => {
+                      void triggerLightHaptic();
+                      setSelectedTrip(trip);
+                    }}
+                    style={({ pressed }) => [
+                      styles.tripCard,
+                      pressed && styles.tripCardPressed,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open trip ${trip.title}`}
+                  >
+                    <RoutePolyline
+                      encodedPolyline={trip.feed_polyline ?? trip.detail_polyline}
+                      height={92}
+                      strokeColor={theme.colors.accent}
+                      strokeWidth={3}
+                      showBorder={false}
+                      accessibilityLabel={`Route preview for ${trip.title}`}
+                    />
+                    <View style={styles.tripCardBody}>
+                      <AppText variant="body" style={styles.tripCardTitle} numberOfLines={1}>
+                        {trip.title}
+                      </AppText>
+                      <AppText variant="caption" color="secondary" style={styles.tripCardMeta}>
+                        {(trip.distance_m / 1000).toFixed(2)} km · {trip.started_bucket}
+                      </AppText>
+                    </View>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>
+            <View style={styles.sectionDivider} />
+          </>
+        ) : null}
+
         {/* Empty State */}
-        {!refreshing && pulse.length === 0 ? (
+        {!refreshing && pulse.length === 0 && recentTrips.length === 0 ? (
           <View style={styles.emptyWrap}>
             <Text style={styles.emptyTitle}>No activity yet</Text>
             <Text style={styles.emptySub}>
@@ -492,6 +574,12 @@ export function PulseScreen({
         onToggleFollow={toggleFollow}
         onClose={() => setSearchOpen(false)}
       />
+      <TripDetailModal
+        visible={selectedTrip !== null}
+        tripId={selectedTrip?.id ?? null}
+        initialTrip={selectedTrip}
+        onClose={() => setSelectedTrip(null)}
+      />
     </View>
   );
 }
@@ -500,6 +588,52 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: '#FFFFFF',
+  },
+  tripsSection: {
+    paddingTop: theme.spacing[3],
+    paddingBottom: theme.spacing[4],
+    gap: theme.spacing[2],
+  },
+  tripsHeaderRow: {
+    paddingHorizontal: theme.spacing[4],
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  tripsEyebrow: {
+    fontFamily: theme.font.sansMedium,
+    letterSpacing: 0.88,
+    textTransform: 'uppercase',
+    fontSize: 11,
+  },
+  tripsRow: {
+    paddingHorizontal: theme.spacing[4],
+    gap: theme.spacing[3],
+  },
+  tripCard: {
+    width: 196,
+    borderRadius: theme.radius.lg,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.canvas,
+    overflow: 'hidden',
+    ...theme.shadow.card,
+  },
+  tripCardPressed: {
+    transform: [{ scale: 0.97 }],
+    opacity: 0.9,
+  },
+  tripCardBody: {
+    padding: theme.spacing[3],
+    gap: 2,
+  },
+  tripCardTitle: {
+    fontFamily: theme.font.sansSemibold,
+    fontSize: 14,
+    color: theme.colors.textPrimary,
+  },
+  tripCardMeta: {
+    fontVariant: ['tabular-nums'],
   },
   topBarOverlay: {
     position: 'absolute',

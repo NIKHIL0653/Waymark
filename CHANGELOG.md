@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- M5.5 Strava-style Share Studio (`ShareStudioModal`, `ShareCardTemplates`) with 1:1 feed, 9:16 story, and transparent PNG sticker templates mapped to `mobile/src/theme/tokens.ts`.
+- Platform-safe share/capture shims (`shareStudio.native.ts` via `react-native-view-shot` + `expo-sharing`, `shareStudio.web.ts` via direct Canvas PNG export with Web Share API / download fallback) and web-safe haptic no-ops.
+- Completed trips integration: `TripDetailModal` (`GET /v1/trips/{trip_id}`), `PostTripSheet` after "Finish & sync trip", `RECENT TRIPS` strip on `PulseScreen`, and completed trips inside the Profile `Activities` tab (`BoardScreen`).
+- `RoutePolyline` waypoint markers, optional reduced-motion-safe draw-on-mount animation, and custom/transparent background support; replaced native `LiveMapView` placeholder sketch with `RoutePolyline`.
+- `docs/design-refs/m5.5.md` design reference mapped to Waymark theme tokens.
+
+### Fixed
+- Tightened `gpsFilter.ts` `MAX_ACCURACY_METERS` from `30` to `25` and added a consecutive-point spike guard (`MAX_SPEED_MPS = 12`, `SPIKE_MIN_JUMP_METERS = 40`) without trimming route endpoints.
+- `CheckInModal` now displays a checkmark icon only when inside the waypoint geofence (warning icon when out of range).
+- Updated `CheckInModal` sharing subtitle to accurately reflect the exact-route policy.
+
 ### Added (M5 — Social Graph & Engagement)
 - Added Alembic migration `backend/alembic/versions/0004_m5_social_graph.py` (revising `0003_trip_quest_evaluated_at`) defining `app.follows` (`follower_id`, `followee_id`, `created_at`, composite PK, `CHECK (follower_id <> followee_id)`, guarded with `CREATE TABLE IF NOT EXISTS` for databases that already applied `003_social_prod.sql`), `app.likes` (`user_id`, `trip_id`, `created_at`, composite PK), and `app.trip_comments` (`id`, `trip_id`, `user_id`, `body`, `created_at`, `deleted_at`) with RLS policies and `app_user` grants.
 - Added `FollowRow`, `LikeRow`, and `TripCommentRow` ORM models in `backend/app/infra/db_models.py`, `TripCommentRecord` in `backend/app/domain/models.py`, and corresponding in-memory collections in `backend/app/infra/store.py`.

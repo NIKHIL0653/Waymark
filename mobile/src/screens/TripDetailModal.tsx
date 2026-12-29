@@ -1,0 +1,265 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from 'react-native';
+import { Share2, X } from 'lucide-react-native';
+import { AppButton } from '@/components/ui/AppButton';
+import { AppText } from '@/components/ui/AppText';
+import { RoutePolyline } from '@/components/ui/RoutePolyline';
+import { ErrorBanner } from '@/components/ui/StateViews';
+import { ShareStudioModal } from '@/components/share/ShareStudioModal';
+import { useApp } from '@/context/AppContext';
+import { apiRequest } from '@/services/api';
+import { triggerLightHaptic } from '@/services/shareStudio';
+import { theme } from '@/theme/tokens';
+import type { TripDetailDto } from '@/types/domain';
+
+export interface TripDetailModalProps {
+  visible: boolean;
+  tripId: string | null;
+  initialTrip?: TripDetailDto | null;
+  onClose: () => void;
+}
+
+export function TripDetailModal({
+  visible,
+  tripId,
+  initialTrip = null,
+  onClose,
+}: TripDetailModalProps): React.ReactElement {
+  const { token } = useApp();
+  const [trip, setTrip] = useState<TripDetailDto | null>(initialTrip);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
+
+  const loadDetail = useCallback(async () => {
+    if (!tripId) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const detail = await apiRequest<TripDetailDto>(`/v1/trips/${tripId}`, { token });
+      setTrip(detail);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load trip details.');
+    } finally {
+      setLoading(false);
+    }
+  }, [token, tripId]);
+
+  useEffect(() => {
+    if (!visible) return;
+    setTrip(initialTrip);
+    if (tripId) {
+      void loadDetail();
+    }
+  }, [initialTrip, loadDetail, tripId, visible]);
+
+  const distanceLabel = trip ? `${(trip.distance_m / 1000).toFixed(2)} km` : '0.00 km';
+  const elevationLabel = trip ? `${Math.round(trip.elevation_gain_m)} m` : '0 m';
+  const durationLabel = trip?.ended_bucket ? trip.ended_bucket : 'Recorded';
+  const polyline = trip?.detail_polyline ?? trip?.feed_polyline ?? null;
+
+  return (
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <View style={styles.root}>
+        <View style={styles.header}>
+          <View style={styles.headerText}>
+            <AppText variant="caption" color="muted" style={styles.eyebrow}>
+              TRIP DETAIL
+            </AppText>
+            <AppText variant="h2" numberOfLines={1}>
+              {trip?.title ?? 'Trip'}
+            </AppText>
+          </View>
+          <Pressable
+            onPress={onClose}
+            style={styles.closeBtn}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Close trip detail"
+          >
+            <X size={18} color={theme.colors.textPrimary} strokeWidth={2} />
+          </Pressable>
+        </View>
+
+        <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+          {loading && !trip ? (
+            <View style={styles.loadingWrap}>
+              <ActivityIndicator color={theme.colors.accent} />
+            </View>
+          ) : null}
+
+          {error ? <ErrorBanner message={error} onRetry={() => void loadDetail()} /> : null}
+
+          {trip ? (
+            <>
+              <View style={styles.routeCard}>
+                <RoutePolyline
+                  encodedPolyline={polyline}
+                  height={240}
+                  strokeColor={theme.colors.accent}
+                  strokeWidth={3.5}
+                  animated
+                  showBorder={false}
+                  accessibilityLabel={`Route map for ${trip.title}`}
+                />
+              </View>
+
+              <View style={styles.statGrid}>
+                <View style={styles.statCell}>
+                  <AppText variant="caption" color="muted" style={styles.eyebrow}>
+                    DISTANCE
+                  </AppText>
+                  <AppText variant="body" style={styles.statValue}>
+                    {distanceLabel}
+                  </AppText>
+                </View>
+                <View style={styles.statDivider} />
+                <View style={styles.statCell}>
+                  <AppText variant="caption" color="muted" style={styles.eyebrow}>
+                    ELEVATION
+                  </AppText>
+                  <AppText variant="body" style={styles.statValue}>
+                    {elevationLabel}
+                  </AppText>
+                </View>
+                <View style={styles.statDivider} />
+                <View style={styles.statCell}>
+                  <AppText variant="caption" color="muted" style={styles.eyebrow}>
+                    LIKES
+                  </AppText>
+                  <AppText variant="body" style={styles.statValue}>
+                    {trip.like_count}
+                  </AppText>
+                </View>
+              </View>
+
+              <View style={styles.metaSection}>
+                <AppText variant="body" color="secondary">
+                  {trip.author_name} · {trip.started_bucket}
+                </AppText>
+                {trip.description ? (
+                  <AppText variant="body" color="primary">
+                    {trip.description}
+                  </AppText>
+                ) : null}
+              </View>
+
+              <AppButton
+                label="Share card"
+                variant="primary"
+                fullWidth
+                icon={<Share2 size={16} color={theme.colors.textOnAccent} strokeWidth={2} />}
+                onPress={() => {
+                  void triggerLightHaptic();
+                  setShareOpen(true);
+                }}
+              />
+            </>
+          ) : null}
+        </ScrollView>
+
+        {trip ? (
+          <ShareStudioModal
+            visible={shareOpen}
+            title={trip.title}
+            subtitle={`${trip.author_name} · ${trip.started_bucket}`}
+            distanceLabel={distanceLabel}
+            elevationLabel={elevationLabel}
+            durationLabel={durationLabel}
+            encodedPolyline={polyline}
+            onClose={() => setShareOpen(false)}
+          />
+        ) : null}
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: theme.colors.canvas,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: theme.spacing[10],
+    paddingHorizontal: theme.spacing[5],
+    paddingBottom: theme.spacing[4],
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.border,
+  },
+  headerText: {
+    flex: 1,
+    gap: 2,
+    paddingRight: theme.spacing[3],
+  },
+  eyebrow: {
+    fontFamily: theme.font.sansMedium,
+    letterSpacing: 0.88,
+    textTransform: 'uppercase',
+    fontSize: 10.5,
+  },
+  closeBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scroll: {
+    padding: theme.spacing[5],
+    gap: theme.spacing[4],
+  },
+  loadingWrap: {
+    paddingVertical: theme.spacing[10],
+    alignItems: 'center',
+  },
+  routeCard: {
+    borderRadius: theme.radius.lg,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surfaceSubtle,
+  },
+  statGrid: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: theme.spacing[3],
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.border,
+  },
+  statCell: {
+    flex: 1,
+    gap: 3,
+  },
+  statDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 32,
+    backgroundColor: theme.colors.border,
+    marginHorizontal: theme.spacing[2],
+  },
+  statValue: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.textPrimary,
+    fontSize: 18,
+    lineHeight: 22,
+    letterSpacing: -0.3,
+    fontVariant: ['tabular-nums'],
+  },
+  metaSection: {
+    gap: theme.spacing[2],
+  },
+});

@@ -1,17 +1,32 @@
-import React, { useMemo } from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { Animated, StyleSheet, View } from 'react-native';
 import Svg, { Circle, Polyline, Rect } from 'react-native-svg';
+import { EASING_STANDARD, useReduceMotion } from '@/components/ui/MotionPrimitives';
 import { theme } from '@/theme/tokens';
+
+const AnimatedPolyline = Animated.createAnimatedComponent(Polyline);
 
 export interface RoutePolylineProps {
   /** Google Encoded Polyline string (precision 5). */
   encodedPolyline?: string | null;
-  /** Raw [lat, lng] coordinate pairs (already privacy-buffered by backend). */
+  /** Raw [lat, lng] coordinate pairs (exact recorded coordinates; no trim assumptions). */
   points?: ReadonlyArray<readonly [number, number]> | null;
+  /** Optional waypoint [lat, lng] coordinates to render as markers. */
+  waypoints?: ReadonlyArray<readonly [number, number]> | null;
   height?: number;
   strokeColor?: string;
   strokeWidth?: number;
   showEndpoints?: boolean;
+  /** Animate stroke draw-on-mount (disabled automatically when reduced motion is enabled). */
+  animated?: boolean;
+  /** Background fill color; pass 'transparent' for transparent PNG stickers. */
+  backgroundColor?: string;
+  /** Show top/bottom hairline borders (disable inside share cards / stickers). */
+  showBorder?: boolean;
+  /** SVG viewBox dimensions for custom aspect ratios (e.g., 1:1 or 9:16). */
+  viewWidth?: number;
+  viewHeight?: number;
+  padding?: number;
   accessibilityLabel?: string;
 }
 
@@ -50,19 +65,29 @@ export function decodePolyline(encoded: string, precision = 5): Array<[number, n
   return coords;
 }
 
-const VIEW_W = 320;
-const VIEW_H = 180;
-const PAD = 22;
+const DEFAULT_VIEW_W = 320;
+const DEFAULT_VIEW_H = 180;
+const DEFAULT_PAD = 22;
 
 export function RoutePolyline({
   encodedPolyline,
   points,
+  waypoints,
   height = 190,
   strokeColor = theme.colors.accent,
   strokeWidth = 3.5,
   showEndpoints = true,
+  animated = false,
+  backgroundColor = theme.colors.surfaceSubtle,
+  showBorder = true,
+  viewWidth = DEFAULT_VIEW_W,
+  viewHeight = DEFAULT_VIEW_H,
+  padding = DEFAULT_PAD,
   accessibilityLabel = 'Route preview',
 }: RoutePolylineProps): React.ReactElement | null {
+  const reduced = useReduceMotion();
+  const dashAnim = useRef(new Animated.Value(0)).current;
+
   const projected = useMemo(() => {
     const raw: Array<[number, number]> =
       encodedPolyline && encodedPolyline.length > 0
@@ -72,6 +97,10 @@ export function RoutePolyline({
           : [];
 
     if (raw.length < 2) return null;
+
+    const validWaypoints = (waypoints ?? []).filter(
+      ([lat, lng]) => Number.isFinite(lat) && Number.isFinite(lng),
+    );
 
     let minLat = Infinity;
     let maxLat = -Infinity;
@@ -83,46 +112,108 @@ export function RoutePolyline({
       if (lng < minLng) minLng = lng;
       if (lng > maxLng) maxLng = lng;
     }
+    for (const [lat, lng] of validWaypoints) {
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+      if (lng < minLng) minLng = lng;
+      if (lng > maxLng) maxLng = lng;
+    }
 
     const latSpan = Math.max(maxLat - minLat, 0.0001);
     const lngSpan = Math.max(maxLng - minLng, 0.0001);
-    const availW = VIEW_W - PAD * 2;
-    const availH = VIEW_H - PAD * 2;
+    const availW = Math.max(viewWidth - padding * 2, 10);
+    const availH = Math.max(viewHeight - padding * 2, 10);
     const scale = Math.min(availW / lngSpan, availH / latSpan);
-    const offsetX = (VIEW_W - lngSpan * scale) / 2;
-    const offsetY = (VIEW_H - latSpan * scale) / 2;
+    const offsetX = (viewWidth - lngSpan * scale) / 2;
+    const offsetY = (viewHeight - latSpan * scale) / 2;
 
-    const xy = raw.map(([lat, lng]): [number, number] => [
+    const project = ([lat, lng]: readonly [number, number]): [number, number] => [
       offsetX + (lng - minLng) * scale,
-      VIEW_H - (offsetY + (lat - minLat) * scale),
-    ]);
+      viewHeight - (offsetY + (lat - minLat) * scale),
+    ];
+
+    const xy = raw.map(project);
+    let totalLength = 0;
+    for (let i = 1; i < xy.length; i += 1) {
+      const dx = xy[i][0] - xy[i - 1][0];
+      const dy = xy[i][1] - xy[i - 1][1];
+      totalLength += Math.hypot(dx, dy);
+    }
 
     return {
       svgPoints: xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' '),
       start: xy[0],
       end: xy[xy.length - 1],
+      waypointXY: validWaypoints.map(project),
+      totalLength: Math.max(totalLength, 1),
     };
-  }, [encodedPolyline, points]);
+  }, [encodedPolyline, padding, points, viewHeight, viewWidth, waypoints]);
+
+  useEffect(() => {
+    if (!projected || !animated || reduced) {
+      dashAnim.setValue(0);
+      return;
+    }
+    dashAnim.setValue(projected.totalLength);
+    Animated.timing(dashAnim, {
+      toValue: 0,
+      duration: 650,
+      easing: EASING_STANDARD,
+      useNativeDriver: false,
+    }).start();
+  }, [animated, dashAnim, projected, reduced]);
 
   if (!projected) return null;
 
+  const isTransparent = backgroundColor === 'transparent';
+
   return (
     <View
-      style={[styles.container, { height }]}
+      style={[
+        styles.container,
+        { height, backgroundColor },
+        !showBorder && styles.noBorder,
+      ]}
       accessible
       accessibilityRole="image"
       accessibilityLabel={accessibilityLabel}
     >
-      <Svg width="100%" height="100%" viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}>
-        <Rect x={0} y={0} width={VIEW_W} height={VIEW_H} fill={theme.colors.surfaceSubtle} />
-        <Polyline
-          points={projected.svgPoints}
-          fill="none"
-          stroke={strokeColor}
-          strokeWidth={strokeWidth}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+      <Svg width="100%" height="100%" viewBox={`0 0 ${viewWidth} ${viewHeight}`}>
+        {!isTransparent ? (
+          <Rect x={0} y={0} width={viewWidth} height={viewHeight} fill={backgroundColor} />
+        ) : null}
+        {animated && !reduced ? (
+          <AnimatedPolyline
+            points={projected.svgPoints}
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeDasharray={`${projected.totalLength},${projected.totalLength}`}
+            strokeDashoffset={dashAnim}
+          />
+        ) : (
+          <Polyline
+            points={projected.svgPoints}
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
+        {projected.waypointXY.map(([wx, wy], idx) => (
+          <Circle
+            key={`wp-${idx}`}
+            cx={wx}
+            cy={wy}
+            r={3.5}
+            fill={theme.colors.canvas}
+            stroke={theme.colors.accentDark}
+            strokeWidth={1.75}
+          />
+        ))}
         {showEndpoints ? (
           <>
             <Circle
@@ -151,10 +242,13 @@ export function RoutePolyline({
 const styles = StyleSheet.create({
   container: {
     width: '100%',
-    backgroundColor: theme.colors.surfaceSubtle,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderColor: theme.colors.border,
     overflow: 'hidden',
+  },
+  noBorder: {
+    borderTopWidth: 0,
+    borderBottomWidth: 0,
   },
 });

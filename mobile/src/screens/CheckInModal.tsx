@@ -13,9 +13,9 @@ import {
 } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Crypto from 'expo-crypto';
-import * as Haptics from 'expo-haptics';
 import * as Location from 'expo-location';
 import {
+  AlertTriangle,
   ArrowLeft,
   Camera,
   Check,
@@ -33,7 +33,10 @@ import { EASING_STANDARD, useReduceMotion } from '@/components/ui/MotionPrimitiv
 import { Button, InputField } from '@/components/ui/Primitives';
 import { LiveMapView, MapCheckpoint } from '@/components/ui/LiveMapView';
 import { CheckInCelebrationOverlay } from '@/components/ui/StravaMotion';
+import { PostTripSheet } from '@/components/share/PostTripSheet';
 import { QuestCompleteModal } from '@/screens/QuestCompleteModal';
+import { triggerLightHaptic } from '@/services/shareStudio';
+import type { TripCompleteResponseDto } from '@/types/domain';
 import {
   createLocalTrip,
   getLatestAcceptedPoint,
@@ -240,10 +243,16 @@ export function CheckInModal({
   const [questPickerOpen, setQuestPickerOpen] = useState(false);
 
   const [gpsStatus, setGpsStatus] = useState<'idle' | 'searching' | 'locked' | 'unavailable'>('idle');
-  const [locationVerified, setLocationVerified] = useState(false);
+  const [, setLocationVerified] = useState(false);
   const [trackingWarning, setTrackingWarning] = useState<string | null>(null);
   const [tripStats, setTripStats] = useState<LocalTripStats | null>(null);
   const [finishingTrip, setFinishingTrip] = useState(false);
+  const [postTripResult, setPostTripResult] = useState<{
+    result: TripCompleteResponseDto;
+    fallbackPoints: ReadonlyArray<readonly [number, number]>;
+    durationLabel: string;
+    stopsLabel: string;
+  } | null>(null);
   const [syncSnapshot, setSyncSnapshot] = useState<TripSyncStatusSnapshot>({
     state: 'idle',
     unsyncedCount: 0,
@@ -555,7 +564,7 @@ export function CheckInModal({
   };
 
   const toggleRecording = async () => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    void triggerLightHaptic();
     if (recording) {
       // Stop background/foreground location updates and pause local SQLite trip.
       await stopTripLocationTracking();
@@ -622,10 +631,22 @@ export function CheckInModal({
           title: 'Trip synced & completed',
           description: 'Your GPS track has been uploaded and finalized.',
         });
+        const snapshotPoints: Array<[number, number]> = routePoints.map((p) => [p.lat, p.lng]);
+        const snapshotDuration = formatDuration(elapsedSeconds);
+        const snapshotStops = activeQuest ? `${activeQuest.cleared_spots}` : '0';
         setTrackingWarning(null);
         setTripStats(null);
         onResetSession();
-        onClose();
+        if (outcome.completeResult) {
+          setPostTripResult({
+            result: outcome.completeResult,
+            fallbackPoints: snapshotPoints,
+            durationLabel: snapshotDuration,
+            stopsLabel: snapshotStops,
+          });
+        } else {
+          onClose();
+        }
       } else if (outcome.status === 'pending_complete') {
         showToast({
           kind: 'info',
@@ -1066,12 +1087,17 @@ export function CheckInModal({
                 <Text style={styles.eyebrow}>{activeQuest?.title ?? 'QUEST'}</Text>
                 <Text style={styles.sheetTitle}>{activeSpot?.name ?? 'Checkpoint'}</Text>
                 <View style={styles.verifyRow}>
-                  <Check
-                    size={14}
-                    color={isInRange || locationVerified ? theme.colors.purple500 : theme.colors.ink400}
-                    strokeWidth={2.4}
-                  />
-                  <Text style={styles.verifyText}>
+                  {isInRange ? (
+                    <Check size={14} color={theme.colors.success} strokeWidth={2.4} />
+                  ) : (
+                    <AlertTriangle size={14} color={theme.colors.warning} strokeWidth={2.2} />
+                  )}
+                  <Text
+                    style={[
+                      styles.verifyText,
+                      !isInRange && distanceToSpotMeters !== null && styles.verifyTextWarning,
+                    ]}
+                  >
                     {isInRange
                       ? 'In range · ready to save'
                       : distanceToSpotMeters !== null
@@ -1117,7 +1143,9 @@ export function CheckInModal({
               <View style={styles.switchRow}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.switchTitle}>Share to feed & 24h status</Text>
-                  <Text style={styles.switchSub}>Exact GPS stays hidden on public posts.</Text>
+                  <Text style={styles.switchSub}>
+                    Your full recorded route is shown on shared trips and cards.
+                  </Text>
                 </View>
                 <Switch
                   value={publishToPulse}
@@ -1216,6 +1244,18 @@ export function CheckInModal({
           pointsEarned={celebration?.pointsEarned ?? 0}
           onDone={() => {
             setCelebration(null);
+            onClose();
+          }}
+        />
+
+        <PostTripSheet
+          visible={postTripResult !== null}
+          tripResult={postTripResult?.result ?? null}
+          fallbackPoints={postTripResult?.fallbackPoints}
+          durationLabel={postTripResult?.durationLabel ?? '00:00:00'}
+          stopsLabel={postTripResult?.stopsLabel ?? '0'}
+          onClose={() => {
+            setPostTripResult(null);
             onClose();
           }}
         />
@@ -1506,6 +1546,9 @@ const styles = StyleSheet.create({
     color: theme.colors.purple700,
     fontSize: 12.5,
     fontVariant: ['tabular-nums'],
+  },
+  verifyTextWarning: {
+    color: theme.colors.warning,
   },
   snapRow: { flexDirection: 'row', gap: 10 },
   snapItem: { position: 'relative' },

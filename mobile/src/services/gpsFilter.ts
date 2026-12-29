@@ -1,6 +1,10 @@
-export const MAX_ACCURACY_METERS = 30;
+export const MAX_ACCURACY_METERS = 25;
 export const MIN_DISTANCE_METERS = 5;
 export const MIN_ELAPSED_MS = 30_000;
+/** Reject sudden indoor/roof multipath jumps faster than ~43 km/h (12 m/s). */
+export const MAX_SPEED_MPS = 12;
+/** Minimum jump distance before the speed spike guard triggers (prevents jitter false-positives). */
+export const SPIKE_MIN_JUMP_METERS = 40;
 
 const EARTH_RADIUS_METERS = 6_371_000;
 
@@ -28,8 +32,9 @@ export function haversineMeters(a: LatLngPoint, b: LatLngPoint): number {
 
 /**
  * Pure noise filter for offline GPS recording:
- * - Discards points whose accuracy_m is null/undefined/NaN or > 30m.
- * - Always keeps the first accepted point (prev === null).
+ * - Discards points whose accuracy_m is null/undefined/NaN or > 25m.
+ * - Always keeps the first accepted point (prev === null) without trimming endpoints.
+ * - Rejects consecutive-point multipath/roof spikes where jump >= 40m and implied speed > 12 m/s.
  * - Otherwise keeps if haversine distance >= max(5m, accuracy * 0.5) OR elapsed time >= 30s.
  */
 export function shouldKeepPoint(
@@ -63,12 +68,20 @@ export function shouldKeepPoint(
   }
 
   const distanceM = haversineMeters(prev, next);
+  const elapsedMs = next.recordedAtMs - prev.recordedAtMs;
+
+  if (elapsedMs > 0 && distanceM >= SPIKE_MIN_JUMP_METERS) {
+    const impliedSpeedMps = distanceM / (elapsedMs / 1000);
+    if (impliedSpeedMps > MAX_SPEED_MPS) {
+      return false;
+    }
+  }
+
   const minMoveM = Math.max(MIN_DISTANCE_METERS, next.accuracyM * 0.5);
   if (distanceM >= minMoveM) {
     return true;
   }
 
-  const elapsedMs = next.recordedAtMs - prev.recordedAtMs;
   if (elapsedMs >= MIN_ELAPSED_MS) {
     return true;
   }

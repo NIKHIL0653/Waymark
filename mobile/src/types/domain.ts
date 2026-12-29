@@ -241,3 +241,12 @@ export interface TripCompleteResponseDto {
   newly_awarded_badges: BadgeModel[];
   xp_earned: number;
 }
+
+export interface TripFeedResponseDto {
+  items: TripDetailDto[];
+  total?: number;
+  page?: number;
+  page_size?: number;
+  has_next?: boolean;
+  next_cursor?: string | null;
+}

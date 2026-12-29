@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
-import { RouteSketch } from '@/components/ui/MagicUI';
+import { RoutePolyline } from '@/components/ui/RoutePolyline';
 import { theme } from '@/theme/tokens';
 
 export interface MapPoint {
@@ -32,7 +32,7 @@ export function LiveMapView({
   interactive = true,
   showFinishPin = false,
   height = '100%',
-  seed = 'waymark',
+  seed: _seed = 'waymark',
 }: {
   points: MapPoint[];
   userLocation?: MapPoint | null;
@@ -292,9 +292,19 @@ export function LiveMapView({
   }, [checkpoints, interactive, safePoints, showFinishPin, strokeColor, userLocation]);
 
   if (Platform.OS !== 'web') {
+    const rawPts: ReadonlyArray<readonly [number, number]> = safePoints.map((p) => [p.lat, p.lng]);
+    const cpPts: ReadonlyArray<readonly [number, number]> = checkpoints.map((c) => [c.lat, c.lng]);
     return (
       <View style={[styles.wrap, height === '100%' ? StyleSheet.absoluteFill : { height }]}>
-        <RouteSketch seed={seed} height={typeof height === 'number' ? height : 360} />
+        <RoutePolyline
+          points={rawPts}
+          waypoints={cpPts}
+          strokeColor={strokeColor}
+          height={typeof height === 'number' ? height : 360}
+          showBorder={false}
+          animated={false}
+          accessibilityLabel="Live route map preview"
+        />
       </View>
     );
   }
