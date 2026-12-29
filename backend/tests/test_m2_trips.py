@@ -470,3 +470,132 @@ def test_complete_retries_quest_evaluation_if_previous_attempt_failed() -> None:
     assert third_res.status_code == 200
     assert third_res.json()["data"]["newly_completed_quest_ids"] == []
     assert third_res.json()["data"]["newly_awarded_badges"] == []
+
+
+def test_complete_prevents_concurrent_quest_evaluation_via_lease() -> None:
+    import threading
+
+    app = _make_app()
+    client = TestClient(app)
+    token, _ = _signup_and_onboard(client, "lease_m2@example.com", "leasem2")
+
+    trip_id = client.post(
+        "/v1/trips",
+        headers=_auth(token),
+        json={"title": "Concurrent Complete", "visibility": "private"},
+    ).json()["data"]["id"]
+    client.post(
+        f"/v1/trips/{trip_id}/points/batch",
+        headers=_auth(token),
+        json={
+            "client_batch_id": "lease-batch",
+            "points": [
+                {"seq": 0, "recorded_at": _ts(0), "lat": 38.7117, "lng": -9.1393},
+                {"seq": 1, "recorded_at": _ts(60), "lat": 38.7160, "lng": -9.1300},
+            ],
+        },
+    )
+
+    entered = threading.Event()
+    proceed = threading.Event()
+    eval_calls = 0
+    calls_lock = threading.Lock()
+    real_eval = app.state.quest_evaluation_service.evaluate_linestring
+
+    def _slow_eval(**kwargs):
+        nonlocal eval_calls
+        with calls_lock:
+            eval_calls += 1
+        entered.set()
+        proceed.wait(timeout=5.0)
+        return real_eval(**kwargs)
+
+    app.state.quest_evaluation_service.evaluate_linestring = _slow_eval
+
+    first_res: list = []
+
+    def _run_first() -> None:
+        first_res.append(client.post(f"/v1/trips/{trip_id}/complete", headers=_auth(token)))
+
+    t = threading.Thread(target=_run_first)
+    t.start()
+    assert entered.wait(timeout=5.0)
+
+    # While first caller holds the active lease, second caller must not evaluate again
+    second_res = client.post(f"/v1/trips/{trip_id}/complete", headers=_auth(token))
+    assert second_res.status_code == 200
+    assert second_res.json()["data"]["already_published"] is True
+    assert eval_calls == 1
+
+    proceed.set()
+    t.join(timeout=5.0)
+    assert first_res and first_res[0].status_code == 200
+    assert eval_calls == 1
+
+    trip = app.state.store.trips[trip_id]
+    assert trip.quest_evaluated_at is not None
+    assert trip.quest_eval_claimed_at is None
+
+
+def test_complete_allows_retry_after_eval_lease_expires() -> None:
+    app = _make_app()
+    client = TestClient(app)
+    token, _ = _signup_and_onboard(client, "expired_lease_m2@example.com", "expleasem2")
+
+    trip_id = client.post(
+        "/v1/trips",
+        headers=_auth(token),
+        json={"title": "Stale Lease Trip", "visibility": "private"},
+    ).json()["data"]["id"]
+    client.post(
+        f"/v1/trips/{trip_id}/points/batch",
+        headers=_auth(token),
+        json={
+            "client_batch_id": "expired-lease-batch",
+            "points": [
+                {"seq": 0, "recorded_at": _ts(0), "lat": 38.7117, "lng": -9.1393},
+                {"seq": 1, "recorded_at": _ts(60), "lat": 38.7160, "lng": -9.1300},
+            ],
+        },
+    )
+    client.post(f"/v1/trips/{trip_id}/complete", headers=_auth(token))
+
+    # Simulate a crashed evaluator leaving an expired claim lease and NULL quest_evaluated_at
+    with app.state.store.lock:
+        trip = app.state.store.trips[trip_id]
+        app.state.store.trips[trip_id] = trip.model_copy(
+            update={
+                "quest_evaluated_at": None,
+                "quest_eval_claimed_at": datetime.now(UTC) - timedelta(seconds=120),
+            }
+        )
+
+    retry_res = client.post(f"/v1/trips/{trip_id}/complete", headers=_auth(token))
+    assert retry_res.status_code == 200
+    assert retry_res.json()["data"]["already_published"] is True
+
+    updated = app.state.store.trips[trip_id]
+    assert updated.quest_evaluated_at is not None
+    assert updated.quest_eval_claimed_at is None
+
+
+def test_alembic_0003_migration_is_separate_from_0002() -> None:
+    from pathlib import Path
+
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    backend_dir = Path(__file__).resolve().parents[1]
+    alembic_cfg = Config(str(backend_dir / "alembic.ini"))
+    alembic_cfg.set_main_option("script_location", str(backend_dir / "alembic"))
+    script = ScriptDirectory.from_config(alembic_cfg)
+
+    rev_0003 = script.get_revision("0003_trip_quest_evaluated_at")
+    assert rev_0003 is not None
+    assert rev_0003.down_revision == "0002_m2_trips_polylines"
+
+    mig_0002 = (backend_dir / "alembic" / "versions" / "0002_m2_trips_polylines.py").read_text(
+        encoding="utf-8"
+    )
+    assert "quest_evaluated_at" not in mig_0002
+    assert "quest_eval_claimed_at" not in mig_0002

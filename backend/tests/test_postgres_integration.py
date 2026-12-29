@@ -282,7 +282,13 @@ def test_postgis_trip_repository_roundtrip() -> None:
             )
         assert exc_info2.value.code == "trip_not_recording"
 
-        # Before mark_quest_evaluated, retry returns coordinates for evaluation
+        # Active lease blocks concurrent re-evaluation until released or expired
+        retry_locked = repo.finalize_trip(trip_id=trip.id, user_id=owner_id, completed_at=now)
+        assert retry_locked.already_published is True
+        assert retry_locked.coordinates == []
+
+        # Releasing the claim lets the next retry re-claim and return coordinates
+        repo.release_quest_evaluation_claim(trip_id=trip.id)
         retry_pending = repo.finalize_trip(trip_id=trip.id, user_id=owner_id, completed_at=now)
         assert retry_pending.already_published is True
         assert len(retry_pending.coordinates) == 10

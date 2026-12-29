@@ -357,5 +357,6 @@ class Trip(BaseModel):
     started_at: datetime
     ended_at: datetime | None = None
     quest_evaluated_at: datetime | None = None
+    quest_eval_claimed_at: datetime | None = None
     like_count: int = 0
     comment_count: int = 0

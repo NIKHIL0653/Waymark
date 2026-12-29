@@ -19,6 +19,7 @@ FEED_SIMPLIFY_TOLERANCE_DEG = 0.0005
 DETAIL_SIMPLIFY_TOLERANCE_DEG = 0.00005
 ELEVATION_GAIN_THRESHOLD_M = 2.0
 POLYLINE_PRECISION = 5
+QUEST_EVAL_LEASE_SECONDS = 60
 
 
 def _utcnow() -> datetime:
@@ -181,6 +182,8 @@ class TripRepository(Protocol):
 
     def mark_quest_evaluated(self, *, trip_id: str, evaluated_at: datetime) -> None: ...
 
+    def release_quest_evaluation_claim(self, *, trip_id: str) -> None: ...
+
     def list_public_feed(self, *, page: int, page_size: int) -> tuple[list[Trip], int]: ...
 
 
@@ -300,11 +303,19 @@ class InMemoryTripRepository:
             if trip.status == "published":
                 if trip.quest_evaluated_at is not None:
                     return CompleteTripData(trip=trip, coordinates=[], already_published=True)
+                if (
+                    trip.quest_eval_claimed_at is not None
+                    and (completed_at - trip.quest_eval_claimed_at).total_seconds()
+                    < QUEST_EVAL_LEASE_SECONDS
+                ):
+                    return CompleteTripData(trip=trip, coordinates=[], already_published=True)
+                claimed = trip.model_copy(update={"quest_eval_claimed_at": completed_at})
+                self._store.trips[trip_id] = claimed
                 pts_map = self._store.trip_points_by_trip.get(trip_id, {})
                 retry_ordered = [pts_map[k] for k in sorted(pts_map)]
                 retry_coords: list[Coordinate] = [(p.lat, p.lng) for p in retry_ordered]
                 return CompleteTripData(
-                    trip=trip,
+                    trip=claimed,
                     coordinates=retry_coords,
                     already_published=True,
                 )
@@ -345,6 +356,7 @@ class InMemoryTripRepository:
                     "feed_polyline": feed_polyline,
                     "detail_polyline": detail_polyline,
                     "ended_at": ended_at,
+                    "quest_eval_claimed_at": completed_at,
                 }
             )
             self._store.trips[trip_id] = published
@@ -353,9 +365,17 @@ class InMemoryTripRepository:
     def mark_quest_evaluated(self, *, trip_id: str, evaluated_at: datetime) -> None:
         with self._store.lock:
             trip = self._store.trips.get(trip_id)
-            if trip is not None:
+            if trip is not None and trip.quest_evaluated_at is None:
                 self._store.trips[trip_id] = trip.model_copy(
-                    update={"quest_evaluated_at": evaluated_at}
+                    update={"quest_evaluated_at": evaluated_at, "quest_eval_claimed_at": None}
+                )
+
+    def release_quest_evaluation_claim(self, *, trip_id: str) -> None:
+        with self._store.lock:
+            trip = self._store.trips.get(trip_id)
+            if trip is not None and trip.quest_evaluated_at is None:
+                self._store.trips[trip_id] = trip.model_copy(
+                    update={"quest_eval_claimed_at": None}
                 )
 
     def list_public_feed(self, *, page: int, page_size: int) -> tuple[list[Trip], int]:
@@ -560,6 +580,16 @@ class PostGISTripRepository:
                     return CompleteTripData(
                         trip=_row_to_trip(trip), coordinates=[], already_published=True
                     )
+                if (
+                    trip.quest_eval_claimed_at is not None
+                    and (completed_at - trip.quest_eval_claimed_at).total_seconds()
+                    < QUEST_EVAL_LEASE_SECONDS
+                ):
+                    return CompleteTripData(
+                        trip=_row_to_trip(trip), coordinates=[], already_published=True
+                    )
+                trip.quest_eval_claimed_at = completed_at
+                session.flush()
                 retry_rows = session.execute(
                     select(
                         func.ST_Y(func.ST_GeomFromWKB(func.ST_AsEWKB(TripPointRow.location))).label(
@@ -675,6 +705,7 @@ class PostGISTripRepository:
             trip.detail_polyline = detail_polyline
             trip.ended_at = domain_pts[-1].recorded_at or completed_at
             trip.status = "published"
+            trip.quest_eval_claimed_at = completed_at
             session.flush()
             return CompleteTripData(trip=_row_to_trip(trip), coordinates=coords, already_published=False)
 
@@ -692,7 +723,24 @@ class PostGISTripRepository:
             session.execute(
                 update(TripRow)
                 .where(TripRow.id == trip_uuid, TripRow.quest_evaluated_at.is_(None))
-                .values(quest_evaluated_at=evaluated_at)
+                .values(quest_evaluated_at=evaluated_at, quest_eval_claimed_at=None)
+            )
+
+    def release_quest_evaluation_claim(self, *, trip_id: str) -> None:
+        from sqlalchemy import update
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import TripRow
+
+        try:
+            trip_uuid = uuid.UUID(trip_id)
+        except ValueError:
+            return
+        with session_scope(self._session_factory) as session:
+            session.execute(
+                update(TripRow)
+                .where(TripRow.id == trip_uuid, TripRow.quest_evaluated_at.is_(None))
+                .values(quest_eval_claimed_at=None)
             )
 
     def list_public_feed(self, *, page: int, page_size: int) -> tuple[list[Trip], int]:
@@ -736,6 +784,7 @@ def _row_to_trip(row: Any) -> Trip:
         started_at=row.started_at,
         ended_at=row.ended_at,
         quest_evaluated_at=row.quest_evaluated_at,
+        quest_eval_claimed_at=row.quest_eval_claimed_at,
         like_count=int(row.like_count or 0),
         comment_count=int(row.comment_count or 0),
     )
@@ -803,13 +852,17 @@ class TripService:
         eval_result = EvaluationResult(user_id=user_id, trip_id=trip_id)
         if finalized.coordinates:
             evaluated_at = finalized.trip.ended_at or _utcnow()
-            eval_result = self._quest_eval.evaluate_linestring(
-                user_id=user_id,
-                coordinates=finalized.coordinates,
-                trip_id=trip_id,
-                verification_method="gps_track",
-                now=evaluated_at,
-            )
+            try:
+                eval_result = self._quest_eval.evaluate_linestring(
+                    user_id=user_id,
+                    coordinates=finalized.coordinates,
+                    trip_id=trip_id,
+                    verification_method="gps_track",
+                    now=evaluated_at,
+                )
+            except Exception:
+                self._repo.release_quest_evaluation_claim(trip_id=trip_id)
+                raise
             self._repo.mark_quest_evaluated(trip_id=trip_id, evaluated_at=evaluated_at)
         newly_awarded_badges = self._resolve_badges(eval_result.newly_awarded_badge_ids)
         return {
