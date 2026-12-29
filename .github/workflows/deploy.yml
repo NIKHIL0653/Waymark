@@ -170,6 +170,12 @@ jobs:
             echo "Ensuring no Secret Manager binding conflicts for: $KEYS"
             gcloud run services update waymark-api --region "$REGION" --remove-secrets="$KEYS" --quiet || true
           fi
+      - name: Stage quest catalog into Docker build context
+        if: steps.check_gcp.outputs.mode != 'none'
+        run: |
+          rm -rf ./backend/data/quests
+          mkdir -p ./backend/data
+          cp -r ./data/quests ./backend/data/quests
       - name: Deploy FastAPI to Cloud Run
         id: deploy_run
         if: steps.check_gcp.outputs.mode != 'none'
@@ -184,9 +190,9 @@ jobs:
             --memory=512Mi
             --allow-unauthenticated
             --env-vars-file=./cloudrun-env.yaml
-      - name: Remove temporary env vars file
+      - name: Remove temporary env vars file and staged data
         if: always() && steps.check_gcp.outputs.mode != 'none'
-        run: rm -f ./cloudrun-env.yaml
+        run: rm -rf ./cloudrun-env.yaml ./backend/data
       - name: Smoke test deployed /readyz
         if: steps.check_gcp.outputs.mode != 'none'
         env:
