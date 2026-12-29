@@ -271,3 +271,74 @@ def test_cursor_pagination_and_following_scope() -> None:
     assert p2_data["has_next"] is False
     all_c_ids = [c["id"] for c in p1_data["items"]] + [c["id"] for c in p2_data["items"]]
     assert len(set(all_c_ids)) == 3
+
+
+def test_unlike_private_trip_returns_403_without_leaking_count() -> None:
+    app = _make_app()
+    client = TestClient(app)
+    owner_tok, _ = _signup_and_onboard(client, "owner_ul@example.com", "ownerul")
+    stranger_tok, _ = _signup_and_onboard(client, "stranger_ul@example.com", "strangerul")
+
+    private_id = _create_published_trip(
+        client, owner_tok, title="Private Ridge", visibility="private", batch_id="ul-priv-1"
+    )
+    assert client.post(f"/v1/trips/{private_id}/like", headers=_auth(owner_tok)).status_code == 200
+
+    res = client.delete(f"/v1/trips/{private_id}/like", headers=_auth(stranger_tok))
+    assert res.status_code == 403
+    assert "like_count" not in str(res.json())
+
+    owner_unlike = client.delete(f"/v1/trips/{private_id}/like", headers=_auth(owner_tok))
+    assert owner_unlike.status_code == 200
+    assert owner_unlike.json()["data"]["like_count"] == 0
+
+
+def test_cursor_rejects_non_uuid_id_with_400() -> None:
+    import base64
+    import json
+
+    app = _make_app()
+    client = TestClient(app)
+    owner_tok, _ = _signup_and_onboard(client, "owner_cur@example.com", "ownercur")
+    trip_id = _create_published_trip(
+        client, owner_tok, title="Cursor Check", visibility="public", batch_id="cur-1"
+    )
+
+    bad_payload = json.dumps({"t": "2026-12-29T00:00:00+00:00", "id": "not-a-uuid"}).encode("utf-8")
+    bad_cursor = base64.urlsafe_b64encode(bad_payload).decode("ascii").rstrip("=")
+
+    feed_res = client.get(f"/v1/trips/feed?cursor={bad_cursor}", headers=_auth(owner_tok))
+    assert feed_res.status_code == 400
+    assert feed_res.json()["error"]["code"] == "invalid_cursor"
+
+    comments_res = client.get(
+        f"/v1/trips/{trip_id}/comments?cursor={bad_cursor}", headers=_auth(owner_tok)
+    )
+    assert comments_res.status_code == 400
+    assert comments_res.json()["error"]["code"] == "invalid_cursor"
+
+
+def test_migration_0004_rls_and_safe_downgrade() -> None:
+    from pathlib import Path
+
+    migration_path = (
+        Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0004_m5_social_graph.py"
+    )
+    sql = migration_path.read_text(encoding="utf-8")
+
+    # likes_select_visible must scope SELECT to visible trips.
+    likes_policy = sql.split("CREATE POLICY likes_select_visible ON app.likes")[1].split(";")[0]
+    assert "EXISTS (" in likes_policy
+    assert "FROM app.trips t" in likes_policy
+
+    # trip_comments_insert_actor must scope INSERT to visible trips.
+    insert_policy = sql.split("CREATE POLICY trip_comments_insert_actor ON app.trip_comments")[1].split(
+        ";"
+    )[0]
+    assert "EXISTS (" in insert_policy
+    assert "FROM app.trips t" in insert_policy
+
+    # downgrade() must not drop pre-existing app.follows table.
+    downgrade_block = sql.split("def downgrade() -> None:")[1]
+    assert "DROP TABLE IF EXISTS app.follows" not in downgrade_block
+

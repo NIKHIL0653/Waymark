@@ -109,53 +109,62 @@ export function CommentsSheet({
   const handleSubmit = async () => {
     const clean = draft.trim();
     if (!targetId || clean.length === 0 || submitting) return;
+    if (demoMode) {
+      setComments((prev) => [
+        ...prev,
+        {
+          id: `local_${Date.now()}`,
+          post_id: targetId,
+          author_handle: profile?.handle ?? 'you',
+          author_name: profile?.display_name ?? 'You',
+          body: clean,
+          time_bucket: 'Just now',
+        },
+      ]);
+      setDraft('');
+      return;
+    }
+    if (!token) {
+      showToast({
+        kind: 'error',
+        title: 'Sign in to comment',
+        description: 'Please sign in to post a comment.',
+      });
+      return;
+    }
     setSubmitting(true);
     try {
-      if (token && !demoMode) {
-        if (isTripMode && tripId) {
-          const created = await apiRequest<{
-            id: string;
-            trip_id: string;
-            author_handle: string | null;
-            author_name: string;
-            body: string;
-            time_bucket: string;
-          }>(`/v1/trips/${tripId}/comments`, {
-            method: 'POST',
-            token,
-            body: { body: clean },
-          });
-          setComments((prev) => [
-            {
-              id: created.id,
-              post_id: created.trip_id,
-              author_handle: created.author_handle ?? '',
-              author_name: created.author_name,
-              body: created.body,
-              time_bucket: created.time_bucket,
-            },
-            ...prev,
-          ]);
-        } else {
-          const created = await apiRequest<CommentModel>(`/v1/pulse/${targetId}/comments`, {
-            method: 'POST',
-            token,
-            body: { body: clean },
-          });
-          setComments((prev) => [...prev, created]);
-        }
-      } else {
+      if (isTripMode && tripId) {
+        const created = await apiRequest<{
+          id: string;
+          trip_id: string;
+          author_handle: string | null;
+          author_name: string;
+          body: string;
+          time_bucket: string;
+        }>(`/v1/trips/${tripId}/comments`, {
+          method: 'POST',
+          token,
+          body: { body: clean },
+        });
         setComments((prev) => [
-          ...prev,
           {
-            id: `local_${Date.now()}`,
-            post_id: targetId,
-            author_handle: profile?.handle ?? 'you',
-            author_name: profile?.display_name ?? 'You',
-            body: clean,
-            time_bucket: 'Just now',
+            id: created.id,
+            post_id: created.trip_id,
+            author_handle: created.author_handle ?? '',
+            author_name: created.author_name,
+            body: created.body,
+            time_bucket: created.time_bucket,
           },
+          ...prev,
         ]);
+      } else {
+        const created = await apiRequest<CommentModel>(`/v1/pulse/${targetId}/comments`, {
+          method: 'POST',
+          token,
+          body: { body: clean },
+        });
+        setComments((prev) => [...prev, created]);
       }
       setDraft('');
     } catch (err) {

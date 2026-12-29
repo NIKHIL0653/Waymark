@@ -57,6 +57,7 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
         item_id = str(raw["id"])
         if not item_id:
             raise ValueError("empty cursor id")
+        uuid.UUID(item_id)
         return ts, item_id
     except Exception as exc:
         raise ValidationDomainError(
@@ -1469,6 +1470,8 @@ class TripService:
         trip = self._repo.get_trip(trip_id)
         if trip is None:
             raise NotFoundError("Trip not found.")
+        if not self._can_view(trip, viewer_id=user_id):
+            raise ForbiddenError("You do not have permission to unlike this trip.")
         like_count = self._repo.set_trip_like(trip_id=trip_id, user_id=user_id, liked=False)
         return {"trip_id": trip_id, "liked": False, "like_count": like_count}
 

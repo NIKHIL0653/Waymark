@@ -128,7 +128,25 @@ def upgrade() -> None:
 
         DROP POLICY IF EXISTS likes_select_visible ON app.likes;
         CREATE POLICY likes_select_visible ON app.likes
-            FOR SELECT USING (true);
+            FOR SELECT USING (
+                EXISTS (
+                    SELECT 1 FROM app.trips t
+                    WHERE t.id = trip_id
+                    AND (
+                        t.user_id::text = app.current_actor_id()
+                        OR (t.visibility = 'public' AND t.status = 'published')
+                        OR (
+                            t.visibility = 'followers'
+                            AND t.status = 'published'
+                            AND EXISTS (
+                                SELECT 1 FROM app.follows f
+                                WHERE f.follower_id::text = app.current_actor_id()
+                                AND f.followee_id = t.user_id
+                            )
+                        )
+                    )
+                )
+            );
 
         DROP POLICY IF EXISTS likes_actor_write ON app.likes;
         CREATE POLICY likes_actor_write ON app.likes
@@ -160,7 +178,26 @@ def upgrade() -> None:
 
         DROP POLICY IF EXISTS trip_comments_insert_actor ON app.trip_comments;
         CREATE POLICY trip_comments_insert_actor ON app.trip_comments
-            FOR INSERT WITH CHECK (user_id::text = app.current_actor_id());
+            FOR INSERT WITH CHECK (
+                user_id::text = app.current_actor_id()
+                AND EXISTS (
+                    SELECT 1 FROM app.trips t
+                    WHERE t.id = trip_id
+                    AND (
+                        t.user_id::text = app.current_actor_id()
+                        OR (t.visibility = 'public' AND t.status = 'published')
+                        OR (
+                            t.visibility = 'followers'
+                            AND t.status = 'published'
+                            AND EXISTS (
+                                SELECT 1 FROM app.follows f
+                                WHERE f.follower_id::text = app.current_actor_id()
+                                AND f.followee_id = t.user_id
+                            )
+                        )
+                    )
+                )
+            );
 
         DROP POLICY IF EXISTS trip_comments_update_author_or_owner ON app.trip_comments;
         CREATE POLICY trip_comments_update_author_or_owner ON app.trip_comments
@@ -190,5 +227,4 @@ def downgrade() -> None:
     op.drop_index("idx_likes_trip_id", table_name="likes", schema="app")
     op.drop_table("likes", schema="app")
 
-    op.execute("DROP INDEX IF EXISTS app.idx_follows_followee")
-    op.execute("DROP TABLE IF EXISTS app.follows")
+    # Preserve app.follows because it may pre-exist from 003_social_prod.sql.

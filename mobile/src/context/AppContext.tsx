@@ -843,41 +843,58 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const toggleKudos = useCallback(
     async (postId: string) => {
-      const prevPulse = state.pulse;
-      const target = prevPulse.find((p) => p.id === postId);
+      const current = stateRef.current;
+      const target = current.pulse.find((p) => p.id === postId);
       if (!target) return;
-      const nextLiked = !target.liked_by_me;
-      const nextCount = Math.max(0, target.kudos_count + (nextLiked ? 1 : -1));
-      await persist({
-        ...state,
-        pulse: prevPulse.map((p) =>
+      const prevLiked = target.liked_by_me;
+      const prevCount = target.kudos_count;
+      const nextLiked = !prevLiked;
+      const nextCount = Math.max(0, prevCount + (nextLiked ? 1 : -1));
+      const optimisticState: PersistedState = {
+        ...current,
+        pulse: current.pulse.map((p) =>
           p.id === postId
             ? { ...p, liked_by_me: nextLiked, kudos_count: nextCount }
             : p,
         ),
-      });
+      };
+      stateRef.current = optimisticState;
+      await persist(optimisticState);
 
-      if (state.token && !state.demoMode) {
+      if (current.token && !current.demoMode) {
         try {
           const res = await apiRequest<{ kudos_count: number; liked_by_me: boolean }>(
             `/v1/pulse/${postId}/kudos`,
-            { method: 'POST', token: state.token },
+            { method: 'POST', token: current.token },
           );
-          await persist({
-            ...state,
-            pulse: prevPulse.map((p) =>
+          const latest = stateRef.current;
+          const reconciledState: PersistedState = {
+            ...latest,
+            pulse: latest.pulse.map((p) =>
               p.id === postId
                 ? { ...p, kudos_count: res.kudos_count, liked_by_me: res.liked_by_me }
                 : p,
             ),
-          });
+          };
+          stateRef.current = reconciledState;
+          await persist(reconciledState);
         } catch (err) {
-          await persist({ ...state, pulse: prevPulse });
+          const latest = stateRef.current;
+          const rolledBackState: PersistedState = {
+            ...latest,
+            pulse: latest.pulse.map((p) =>
+              p.id === postId
+                ? { ...p, liked_by_me: prevLiked, kudos_count: prevCount }
+                : p,
+            ),
+          };
+          stateRef.current = rolledBackState;
+          await persist(rolledBackState);
           throw err;
         }
       }
     },
-    [persist, state],
+    [persist],
   );
 
   const refreshFeed = useCallback(async () => {
