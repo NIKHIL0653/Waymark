@@ -25,8 +25,8 @@ test('P1 #1: CheckInModal removes duplicate GPS watcher and App.tsx removes inli
 
 // P1 #2: Cross-user background GPS leak & pinned paused trip
 test('P1 #2: locationTask queries recording-only trips and App.tsx stops tracking on user change/logout', () => {
-  const gpsStoreSrc = readMobileFile('src/services/gpsStore.ts');
-  const locationTaskSrc = readMobileFile('src/tasks/locationTask.ts');
+  const gpsStoreSrc = readMobileFile('src/services/gpsStore.native.ts');
+  const locationTaskSrc = readMobileFile('src/tasks/locationTask.native.ts');
   const appSrc = readMobileFile('App.tsx');
 
   assert.match(gpsStoreSrc, /export async function getRecordingLocalTrip/);
@@ -134,7 +134,7 @@ test('P1 #8: tripSync emits pending_complete and only flushes after non-error in
 
 // P1 #9: CheckInModal keeps accuracy/coords synced with latest accepted SQLite point during recording
 test('P1 #9: CheckInModal updates lastCoords from getLatestAcceptedPoint and submits effectiveCoords', () => {
-  const gpsStoreSrc = readMobileFile('src/services/gpsStore.ts');
+  const gpsStoreSrc = readMobileFile('src/services/gpsStore.native.ts');
   const modalSrc = readMobileFile('src/screens/CheckInModal.tsx');
 
   assert.match(gpsStoreSrc, /export async function getLatestAcceptedPoint/);
