@@ -158,6 +158,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
   const [pendingWelcome, setPendingWelcome] = useState(false);
   const flushingRef = useRef(false);
+  const kudosInFlightRef = useRef<Set<string>>(new Set());
 
   const dismissWelcome = useCallback(() => {
     setPendingWelcome(false);
@@ -843,9 +844,11 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const toggleKudos = useCallback(
     async (postId: string) => {
+      if (kudosInFlightRef.current.has(postId)) return;
       const current = stateRef.current;
       const target = current.pulse.find((p) => p.id === postId);
       if (!target) return;
+      kudosInFlightRef.current.add(postId);
       const prevLiked = target.liked_by_me;
       const prevCount = target.kudos_count;
       const nextLiked = !prevLiked;
@@ -891,7 +894,11 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
           stateRef.current = rolledBackState;
           await persist(rolledBackState);
           throw err;
+        } finally {
+          kudosInFlightRef.current.delete(postId);
         }
+      } else {
+        kudosInFlightRef.current.delete(postId);
       }
     },
     [persist],

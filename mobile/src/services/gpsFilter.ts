@@ -30,7 +30,7 @@ export function haversineMeters(a: LatLngPoint, b: LatLngPoint): number {
  * Pure noise filter for offline GPS recording:
  * - Discards points whose accuracy_m is null/undefined/NaN or > 30m.
  * - Always keeps the first accepted point (prev === null).
- * - Otherwise keeps if haversine distance >= 5m OR elapsed time >= 30s.
+ * - Otherwise keeps if haversine distance >= max(5m, accuracy * 0.5) OR elapsed time >= 30s.
  */
 export function shouldKeepPoint(
   prev: FilterableGpsPoint | null,
@@ -63,7 +63,8 @@ export function shouldKeepPoint(
   }
 
   const distanceM = haversineMeters(prev, next);
-  if (distanceM >= MIN_DISTANCE_METERS) {
+  const minMoveM = Math.max(MIN_DISTANCE_METERS, next.accuracyM * 0.5);
+  if (distanceM >= minMoveM) {
     return true;
   }
 

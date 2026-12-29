@@ -452,14 +452,17 @@ export function CheckInModal({
         return `Offline · ${bufferedCount} buffered`;
       case 'pending_complete':
         return 'Pending finish · will sync online';
-      case 'error':
-        return 'Sync error';
+      case 'error': {
+        const httpMatch = syncSnapshot.lastError?.match(/HTTP\s+(\d{3})/);
+        const reason = httpMatch ? ` (${httpMatch[1]})` : '';
+        return `Sync error${reason} · ${bufferedCount} buffered — tap to retry`;
+      }
       case 'synced':
         return bufferedCount > 0 ? `${bufferedCount} buffered` : 'Synced';
       default:
         return bufferedCount > 0 ? `${bufferedCount} buffered` : 'Ready';
     }
-  }, [bufferedCount, syncSnapshot.state]);
+  }, [bufferedCount, syncSnapshot.lastError, syncSnapshot.state]);
 
   const hasProgress =
     recording || elapsedSeconds > 0 || routePoints.length > 0 || snaps.length > 0 || caption.trim().length > 0;
@@ -880,9 +883,15 @@ export function CheckInModal({
                 </View>
               ) : null}
 
+              {Platform.OS === 'web' && bufferedCount > 0 ? (
+                <AppText variant="caption" color="secondary" style={styles.syncLabel}>
+                  Unsynced web points stay in tab memory until synced.
+                </AppText>
+              ) : null}
+
               {syncSnapshot.state === 'error' && syncSnapshot.lastError ? (
                 <ErrorBanner
-                  message={syncSnapshot.lastError}
+                  message={syncStatusLabel}
                   onRetry={() => {
                     if (activeLocalTripId) {
                       void syncLocalTrip(activeLocalTripId, { force: true });

@@ -4,9 +4,21 @@ const TRANSIENT_RETRY_DELAY_MS = 400;
 
 type RefreshHandler = () => Promise<string | null>;
 let tokenRefreshHandler: RefreshHandler | null = null;
+let refreshInFlight: Promise<string | null> | null = null;
 
 export function setTokenRefreshHandler(handler: RefreshHandler | null): void {
   tokenRefreshHandler = handler;
+}
+
+async function runSerializedTokenRefresh(): Promise<string | null> {
+  if (!tokenRefreshHandler) return null;
+  if (!refreshInFlight) {
+    const handler = tokenRefreshHandler;
+    refreshInFlight = handler().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
 }
 
 interface ApiEnvelope<T> {
@@ -61,7 +73,7 @@ export async function apiRequestWithStatus<T>(
       !path.startsWith('/v1/auth/') &&
       tokenRefreshHandler
     ) {
-      const nextToken = await tokenRefreshHandler();
+      const nextToken = await runSerializedTokenRefresh();
       if (nextToken) {
         return apiRequestWithStatus<T>(path, { ...options, token: nextToken, _refreshed: true });
       }

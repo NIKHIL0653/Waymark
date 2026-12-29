@@ -45,7 +45,7 @@ export async function startTripLocationTracking(
     () => {
       // Permission or signal errors are surfaced via GPS status in the UI.
     },
-    { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 },
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 },
   );
 
   return {

@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
 import * as Crypto from 'expo-crypto';
 import { ApiError, apiRequestWithStatus } from '@/services/api';
@@ -47,9 +48,11 @@ let activeAuthToken: string | null = null;
 let activeOwnerUserId: string | null = null;
 let isSyncing = false;
 let pendingFlushRequested = false;
-let isOnline = true;
+let isOnline =
+  Platform.OS === 'web' && typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
 let syncTimer: ReturnType<typeof setInterval> | null = null;
 let netInfoUnsub: (() => void) | null = null;
+let webOnlineCleanup: (() => void) | null = null;
 let backoffAttempt = 0;
 let lastSnapshot: TripSyncStatusSnapshot = {
   state: 'idle',
@@ -86,9 +89,42 @@ export function configureTripSyncAuth(params: {
 }
 
 function isNetworkOnline(state: NetInfoState): boolean {
+  if (Platform.OS === 'web') {
+    if (typeof navigator !== 'undefined') {
+      return navigator.onLine !== false;
+    }
+    return state.isConnected !== false;
+  }
   if (state.isConnected === false) return false;
   if (state.isInternetReachable === false) return false;
   return true;
+}
+
+function isLikelyNetworkError(err: unknown): boolean {
+  if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return true;
+  }
+  if (err instanceof ApiError) {
+    return false;
+  }
+  if (err instanceof Error) {
+    const msg = err.message.toLowerCase();
+    return (
+      err.name === 'AbortError' ||
+      err.name === 'TypeError' ||
+      msg.includes('network request failed') ||
+      msg.includes('failed to fetch') ||
+      msg.includes('load failed')
+    );
+  }
+  return false;
+}
+
+function formatSyncError(err: unknown): string {
+  if (err instanceof ApiError) {
+    return `HTTP ${err.status}: ${err.message}`;
+  }
+  return err instanceof Error ? err.message : 'Sync failed.';
 }
 
 function isAcceptedSuccessStatus(status: number): boolean {
@@ -212,7 +248,18 @@ export async function syncLocalTrip(
     return { completed: trip.status === 'completed', unsyncedCount: 0 };
   }
 
-  if (!token || !isOnline) {
+  if (!token) {
+    const message = 'Sign in required to sync trip.';
+    await setLocalTripError(localTripId, message);
+    emitStatus({
+      state: 'error',
+      unsyncedCount: currentUnsynced,
+      lastError: message,
+    });
+    return { completed: false, unsyncedCount: currentUnsynced };
+  }
+
+  if (!isOnline) {
     const nextState: SyncStateKind =
       options?.completeAfterSync || trip.status === 'pending_complete'
         ? 'pending_complete'
@@ -284,14 +331,14 @@ export async function syncLocalTrip(
         });
         return { completed, completeResult, unsyncedCount: remaining };
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Sync failed.';
+        const message = formatSyncError(err);
         if (isPermanentClientError(err) || attempt >= MAX_BACKOFF_RETRIES) {
           terminatedWithError = true;
           backoffAttempt = attempt + 1;
           await setLocalTripError(localTripId, message);
           const remaining = await getUnsyncedCount(localTripId);
           emitStatus({
-            state: 'error',
+            state: isLikelyNetworkError(err) ? 'offline_buffered' : 'error',
             unsyncedCount: remaining,
             lastError: message,
           });
@@ -351,7 +398,19 @@ export async function finishTripAndSync(localTripId: string): Promise<{
     lastError: null,
   });
 
-  if (!isOnline || !activeAuthToken) {
+  if (!activeAuthToken) {
+    const unsynced = await getUnsyncedCount(localTripId);
+    const error = 'Sign in required to sync trip.';
+    await setLocalTripError(localTripId, error);
+    emitStatus({
+      state: 'error',
+      unsyncedCount: unsynced,
+      lastError: error,
+    });
+    return { status: 'error', error };
+  }
+
+  if (!isOnline) {
     const unsynced = await getUnsyncedCount(localTripId);
     emitStatus({
       state: 'pending_complete',
@@ -384,25 +443,56 @@ export async function finishTripAndSync(localTripId: string): Promise<{
 export function startTripSyncLoop(): () => void {
   stopTripSyncLoop();
 
-  let previouslyOnline = isOnline;
-  netInfoUnsub = NetInfo.addEventListener((state) => {
-    const nextOnline = isNetworkOnline(state);
-    const reconnected = !previouslyOnline && nextOnline;
-    previouslyOnline = nextOnline;
-    isOnline = nextOnline;
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    let previouslyOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+    isOnline = previouslyOnline;
 
-    if (!nextOnline) {
-      emitStatus({
-        state: lastSnapshot.state === 'pending_complete' ? 'pending_complete' : 'offline_buffered',
-      });
-      return;
-    }
+    const handleOnlineChange = () => {
+      const nextOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+      const reconnected = !previouslyOnline && nextOnline;
+      previouslyOnline = nextOnline;
+      isOnline = nextOnline;
 
-    if (reconnected) {
-      backoffAttempt = 0;
-      void flushAllPendingTrips();
-    }
-  });
+      if (!nextOnline) {
+        emitStatus({
+          state: lastSnapshot.state === 'pending_complete' ? 'pending_complete' : 'offline_buffered',
+        });
+        return;
+      }
+
+      if (reconnected) {
+        backoffAttempt = 0;
+        void flushAllPendingTrips();
+      }
+    };
+
+    window.addEventListener('online', handleOnlineChange);
+    window.addEventListener('offline', handleOnlineChange);
+    webOnlineCleanup = () => {
+      window.removeEventListener('online', handleOnlineChange);
+      window.removeEventListener('offline', handleOnlineChange);
+    };
+  } else {
+    let previouslyOnline = isOnline;
+    netInfoUnsub = NetInfo.addEventListener((state) => {
+      const nextOnline = isNetworkOnline(state);
+      const reconnected = !previouslyOnline && nextOnline;
+      previouslyOnline = nextOnline;
+      isOnline = nextOnline;
+
+      if (!nextOnline) {
+        emitStatus({
+          state: lastSnapshot.state === 'pending_complete' ? 'pending_complete' : 'offline_buffered',
+        });
+        return;
+      }
+
+      if (reconnected) {
+        backoffAttempt = 0;
+        void flushAllPendingTrips();
+      }
+    });
+  }
 
   syncTimer = setInterval(() => {
     if (isOnline) {
@@ -414,6 +504,10 @@ export function startTripSyncLoop(): () => void {
 }
 
 export function stopTripSyncLoop(): void {
+  if (webOnlineCleanup) {
+    webOnlineCleanup();
+    webOnlineCleanup = null;
+  }
   if (netInfoUnsub) {
     netInfoUnsub();
     netInfoUnsub = null;
