@@ -22,7 +22,13 @@ import { QuestsScreen } from '@/screens/QuestsScreen';
 import { PartiesScreen } from '@/screens/PartiesScreen';
 import { BoardScreen } from '@/screens/BoardScreen';
 import { CheckInModal, formatDuration, RoutePoint } from '@/screens/CheckInModal';
-import { getActiveLocalTrip, getRecentTripRoutePoints, initGpsStore } from '@/services/gpsStore';
+import {
+  getActiveLocalTrip,
+  getRecentTripRoutePoints,
+  getRecordingLocalTrip,
+  initGpsStore,
+  updateLocalTripStatus,
+} from '@/services/gpsStore';
 import { configureTripSyncAuth, flushAllPendingTrips, startTripSyncLoop } from '@/services/tripSync';
 import { stopTripLocationTracking } from '@/tasks/locationTask';
 import { theme } from '@/theme/tokens';
@@ -65,11 +71,25 @@ function Shell(): React.ReactElement {
   }, []);
 
   const prevOwnerIdRef = useRef<string | null>(null);
+  const activeLocalTripIdRef = useRef<string | null>(null);
 
   useEffect(() => {
+    activeLocalTripIdRef.current = activeLocalTripId;
+  }, [activeLocalTripId]);
+
+  useEffect(() => {
+    const prevOwnerId = prevOwnerIdRef.current;
     const currentOwnerId = profile?.id ?? null;
-    if (prevOwnerIdRef.current !== null && prevOwnerIdRef.current !== currentOwnerId) {
+    if (prevOwnerId !== null && prevOwnerId !== currentOwnerId) {
+      const tripIdToPause = activeLocalTripIdRef.current;
       void stopTripLocationTracking();
+      if (tripIdToPause) {
+        void updateLocalTripStatus(tripIdToPause, 'paused').catch(() => {});
+      } else {
+        void getRecordingLocalTrip(prevOwnerId)
+          .then((row) => (row ? updateLocalTripStatus(row.local_id, 'paused') : undefined))
+          .catch(() => {});
+      }
       resetSession();
     }
     prevOwnerIdRef.current = currentOwnerId;

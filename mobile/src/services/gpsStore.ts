@@ -502,3 +502,28 @@ export async function getRecentTripRoutePoints(
   );
   return rows;
 }
+
+export async function getLatestAcceptedPoint(
+  localTripId: string,
+): Promise<{ lat: number; lng: number; accuracyM: number | null; recordedAtMs: number } | null> {
+  const db = await getDb();
+  const row = await db.getFirstAsync<{
+    lat: number;
+    lng: number;
+    accuracy_m: number | null;
+    recorded_at_ms: number;
+  }>(
+    `SELECT lat, lng, accuracy_m, recorded_at_ms
+     FROM pending_points
+     WHERE local_trip_id = ?
+     ORDER BY seq DESC LIMIT 1`,
+    [localTripId],
+  );
+  if (!row) return null;
+  return {
+    lat: row.lat,
+    lng: row.lng,
+    accuracyM: row.accuracy_m,
+    recordedAtMs: row.recorded_at_ms,
+  };
+}

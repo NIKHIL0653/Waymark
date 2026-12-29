@@ -238,6 +238,7 @@ export async function syncLocalTrip(
   }
 
   isSyncing = true;
+  let terminatedWithError = false;
   emitStatus({ state: 'syncing', unsyncedCount: currentUnsynced, lastError: null });
 
   try {
@@ -285,6 +286,7 @@ export async function syncLocalTrip(
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Sync failed.';
         if (isPermanentClientError(err) || attempt >= MAX_BACKOFF_RETRIES) {
+          terminatedWithError = true;
           backoffAttempt = attempt + 1;
           await setLocalTripError(localTripId, message);
           const remaining = await getUnsyncedCount(localTripId);
@@ -305,7 +307,7 @@ export async function syncLocalTrip(
     isSyncing = false;
     if (pendingFlushRequested) {
       pendingFlushRequested = false;
-      if (activeOwnerUserId && activeAuthToken && isOnline) {
+      if (!terminatedWithError && activeOwnerUserId && activeAuthToken && isOnline) {
         void flushAllPendingTrips();
       }
     }

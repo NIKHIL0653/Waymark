@@ -36,6 +36,7 @@ import { CheckInCelebrationOverlay } from '@/components/ui/StravaMotion';
 import { QuestCompleteModal } from '@/screens/QuestCompleteModal';
 import {
   createLocalTrip,
+  getLatestAcceptedPoint,
   getLocalTripStats,
   getRecentTripRoutePoints,
   LocalTripStats,
@@ -290,10 +291,21 @@ export function CheckInModal({
         const stats = await getLocalTripStats(activeLocalTripId);
         if (!active || !stats) return;
         setTripStats(stats);
-        if (stats.totalPoints > 0 && onSetRoutePoints) {
-          const pts = await getRecentTripRoutePoints(activeLocalTripId, 200);
-          if (active && pts.length > 0) {
-            onSetRoutePoints(pts);
+        if (stats.totalPoints > 0) {
+          if (onSetRoutePoints) {
+            const pts = await getRecentTripRoutePoints(activeLocalTripId, 200);
+            if (active && pts.length > 0) {
+              onSetRoutePoints(pts);
+            }
+          }
+          const latest = await getLatestAcceptedPoint(activeLocalTripId);
+          if (active && latest) {
+            setLastCoords((prev) => ({
+              lat: latest.lat,
+              lng: latest.lng,
+              accuracyMeters: latest.accuracyM ?? prev?.accuracyMeters ?? 15,
+              isMockLocation: false,
+            }));
           }
         }
         if (recording && stats.unsyncedCount >= SYNC_TRIGGER_POINT_COUNT) {
@@ -401,10 +413,20 @@ export function CheckInModal({
     );
   }, [activeSpot, userLocation]);
 
+  const effectiveCoords =
+    recording && routePoints.length > 0
+      ? {
+          lat: routePoints[routePoints.length - 1].lat,
+          lng: routePoints[routePoints.length - 1].lng,
+          accuracyMeters: lastCoords?.accuracyMeters ?? 15,
+          isMockLocation: lastCoords?.isMockLocation ?? false,
+        }
+      : lastCoords;
+
   const isInRange =
     distanceToSpotMeters !== null && activeSpot
       ? distanceToSpotMeters <=
-        activeSpot.radius_meters + Math.min(Math.max(0, lastCoords?.accuracyMeters ?? 0), 25)
+        activeSpot.radius_meters + Math.min(Math.max(0, effectiveCoords?.accuracyMeters ?? 0), 25)
       : false;
 
   const distanceKm = useMemo(() => {
@@ -652,7 +674,7 @@ export function CheckInModal({
         routePoints: isFinalSpot ? serializedRoute : [],
         // Keep mid-quest checkpoint quiet; publish full combined post on quest completion
         publishToPulse: isFinalSpot ? publishToPulse : false,
-        coords: lastCoords ?? undefined,
+        coords: effectiveCoords ?? undefined,
       });
       const earnedPts = activeSpot.points + (snaps.length > 0 ? Math.round(activeSpot.points * 0.15) : 0);
       setCaption('');

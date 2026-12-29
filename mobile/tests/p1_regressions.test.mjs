@@ -36,7 +36,7 @@ test('P1 #2: locationTask queries recording-only trips and App.tsx stops trackin
   assert.match(locationTaskSrc, /getRecordingLocalTrip\(\)/);
   assert.doesNotMatch(locationTaskSrc, /getActiveLocalTrip\(/);
 
-  assert.match(appSrc, /prevOwnerIdRef\.current !== null && prevOwnerIdRef\.current !== currentOwnerId/);
+  assert.match(appSrc, /prevOwnerId !== null && prevOwnerId !== currentOwnerId/);
   assert.match(appSrc, /stopTripLocationTracking\(\)/);
 });
 
@@ -102,22 +102,25 @@ test('P1 #6: CheckInModal prefers routePoints over initial lastCoords while reco
   );
 });
 
-// P1 #7: App.tsx clears recording UI state on logout / account switch
-test('P1 #7: App.tsx calls resetSession when active user changes or logs out', () => {
+// P1 #7: App.tsx clears recording UI state and pauses SQLite trip on logout / account switch
+test('P1 #7: App.tsx pauses active SQLite trip and calls resetSession when active user changes or logs out', () => {
   const appSrc = readMobileFile('App.tsx');
 
   assert.match(appSrc, /const resetSession = useCallback\(/);
+  assert.match(appSrc, /activeLocalTripIdRef\.current = activeLocalTripId;/);
   assert.match(
     appSrc,
-    /if \(prevOwnerIdRef\.current !== null && prevOwnerIdRef\.current !== currentOwnerId\) \{\s*void stopTripLocationTracking\(\);\s*resetSession\(\);\s*\}/,
+    /if \(prevOwnerId !== null && prevOwnerId !== currentOwnerId\) \{[\s\S]*?stopTripLocationTracking\(\);[\s\S]*?updateLocalTripStatus\(tripIdToPause, 'paused'\)[\s\S]*?getRecordingLocalTrip\(prevOwnerId\)[\s\S]*?resetSession\(\);\s*\}/,
   );
 });
 
-// P1 #8: deferredInFlight emits pending_complete and schedules immediate follow-up flush
-test('P1 #8: tripSync emits pending_complete and flushes pending trips after in-flight sync', () => {
+// P1 #8: deferredInFlight emits pending_complete and skips immediate flush after error termination
+test('P1 #8: tripSync emits pending_complete and only flushes after non-error in-flight sync', () => {
   const tripSyncSrc = readMobileFile('src/services/tripSync.ts');
 
   assert.match(tripSyncSrc, /let pendingFlushRequested = false;/);
+  assert.match(tripSyncSrc, /let terminatedWithError = false;/);
+  assert.match(tripSyncSrc, /if \(isPermanentClientError\(err\) \|\| attempt >= MAX_BACKOFF_RETRIES\) \{\s*terminatedWithError = true;/);
   assert.match(tripSyncSrc, /if \(isSyncing\) \{\s*pendingFlushRequested = true;/);
   assert.match(
     tripSyncSrc,
@@ -125,6 +128,18 @@ test('P1 #8: tripSync emits pending_complete and flushes pending trips after in-
   );
   assert.match(
     tripSyncSrc,
-    /finally \{\s*isSyncing = false;\s*if \(pendingFlushRequested\) \{\s*pendingFlushRequested = false;\s*if \(activeOwnerUserId && activeAuthToken && isOnline\) \{\s*void flushAllPendingTrips\(\);\s*\}\s*\}\s*\}/,
+    /finally \{\s*isSyncing = false;\s*if \(pendingFlushRequested\) \{\s*pendingFlushRequested = false;\s*if \(!terminatedWithError && activeOwnerUserId && activeAuthToken && isOnline\) \{\s*void flushAllPendingTrips\(\);\s*\}\s*\}\s*\}/,
   );
+});
+
+// P1 #9: CheckInModal keeps accuracy/coords synced with latest accepted SQLite point during recording
+test('P1 #9: CheckInModal updates lastCoords from getLatestAcceptedPoint and submits effectiveCoords', () => {
+  const gpsStoreSrc = readMobileFile('src/services/gpsStore.ts');
+  const modalSrc = readMobileFile('src/screens/CheckInModal.tsx');
+
+  assert.match(gpsStoreSrc, /export async function getLatestAcceptedPoint/);
+  assert.match(modalSrc, /const latest = await getLatestAcceptedPoint\(activeLocalTripId\);/);
+  assert.match(modalSrc, /const effectiveCoords =[\s\S]*?recording && routePoints\.length > 0/);
+  assert.match(modalSrc, /effectiveCoords\?\.accuracyMeters \?\? 0/);
+  assert.match(modalSrc, /coords: effectiveCoords \?\? undefined/);
 });
