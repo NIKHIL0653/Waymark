@@ -19,6 +19,7 @@ from app.domain.models import (
     EmailOtpRecord,
     GallerySnap,
     LeagueMember,
+    MediaAsset,
     MysteryState,
     NotificationRecord,
     PartyQuest,
@@ -51,6 +52,9 @@ def dump_store_snapshot(store: InMemoryStore) -> dict[str, Any]:
             "check_ins": [item.model_dump(mode="json") for item in store.check_ins],
             "user_badges": [item.model_dump(mode="json") for item in store.user_badges],
             "gallery_snaps": [item.model_dump(mode="json") for item in store.gallery_snaps],
+            "media_assets": {
+                k: v.model_dump(mode="json") for k, v in store.media_assets.items()
+            },
             "activities": [item.model_dump(mode="json") for item in store.activities],
             "party_quests": [item.model_dump(mode="json") for item in store.party_quests],
             "kudos_by_user": {k: sorted(v) for k, v in store.kudos_by_user.items()},
@@ -139,6 +143,11 @@ def load_store_snapshot(
         [GallerySnap.model_validate(item) for item in _parse("gallery_snaps")]
         if "gallery_snaps" in rows
         else ([] if reset_missing else None)
+    )
+    media_assets = (
+        {k: MediaAsset.model_validate(v) for k, v in _parse("media_assets").items()}
+        if "media_assets" in rows
+        else ({} if reset_missing else None)
     )
     activities = (
         [ActivityItem.model_validate(item) for item in _parse("activities")]
@@ -234,6 +243,8 @@ def load_store_snapshot(
             store.user_badges = user_badges
         if gallery_snaps is not None:
             store.gallery_snaps = gallery_snaps
+        if media_assets is not None:
+            store.media_assets = media_assets
         if activities is not None:
             store.activities = activities
         if party_quests is not None:

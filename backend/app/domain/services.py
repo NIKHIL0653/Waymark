@@ -1172,12 +1172,22 @@ class CheckInService:
                             code="media_processing_failed",
                             status_code=400,
                         )
+                    if asset.status != "ready":
+                        raise ConflictError(
+                            "One of the uploaded photos is not ready yet. Wait for processing to finish.",
+                            code="media_not_ready",
+                        )
                     variant_key = (
                         asset.variants.get("feed")
                         or asset.variants.get("full")
                         or asset.variants.get("thumb")
                     )
-                    cleaned_snap_urls.append(variant_key or f"media:{mid}")
+                    if not variant_key:
+                        raise ConflictError(
+                            "One of the uploaded photos is not ready yet. Wait for processing to finish.",
+                            code="media_not_ready",
+                        )
+                    cleaned_snap_urls.append(variant_key)
 
         # Deprecated legacy base64 path (retained temporarily until all offline clients migrate).
         try:

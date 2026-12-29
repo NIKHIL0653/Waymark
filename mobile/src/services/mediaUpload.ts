@@ -2,6 +2,16 @@ import { apiRequest, apiRequestWithStatus } from '@/services/api';
 
 export type MediaUploadState = 'idle' | 'uploading' | 'processing' | 'ready' | 'error';
 
+export class MediaUploadError extends Error {
+  readonly code: string;
+
+  constructor(message: string, code: string) {
+    super(message);
+    this.name = 'MediaUploadError';
+    this.code = code;
+  }
+}
+
 export type AllowedMediaContentType = 'image/jpeg' | 'image/png' | 'image/webp';
 
 const MAX_MEDIA_BYTES = 15 * 1024 * 1024;
@@ -49,10 +59,10 @@ async function dataUrlToBlob(
   const rawType = (blob.type || 'image/jpeg').toLowerCase();
   const contentType = (ALLOWED_TYPES.has(rawType) ? rawType : 'image/jpeg') as AllowedMediaContentType;
   if (blob.size <= 0) {
-    throw new Error('Selected image is empty.');
+    throw new MediaUploadError('Selected image is empty.', 'media_empty');
   }
   if (blob.size > MAX_MEDIA_BYTES) {
-    throw new Error('Image exceeds the 15 MB upload limit.');
+    throw new MediaUploadError('Image exceeds the 15 MB upload limit.', 'media_too_large');
   }
   return { blob, contentType };
 }
@@ -70,10 +80,17 @@ async function putBinaryToPresignedUrl(
       signal: controller.signal,
       headers: {
         'Content-Type': contentType,
+        'x-goog-content-length-range': `1,${MAX_MEDIA_BYTES}`,
       },
       body: blob,
     });
     if (!res.ok) {
+      if (res.status >= 400 && res.status < 500) {
+        throw new MediaUploadError(
+          `Direct media upload rejected (HTTP ${res.status}).`,
+          'media_put_rejected',
+        );
+      }
       throw new Error(`Direct media upload failed (HTTP ${res.status}).`);
     }
   } finally {
@@ -102,12 +119,16 @@ async function pollMediaUntilSettled(
       return last;
     }
     if (last.status === 'failed') {
-      throw new Error(
+      throw new MediaUploadError(
         `Photo processing failed${last.error_code ? ` (${last.error_code})` : ''}. Please retake and retry.`,
+        last.error_code ?? 'media_processing_failed',
       );
     }
   }
-  return last;
+  throw new MediaUploadError(
+    'Photo processing timed out. Please retry in a moment.',
+    'media_processing_timeout',
+  );
 }
 
 /**
@@ -148,7 +169,10 @@ export async function uploadMediaPresigned(
       );
 
     if (httpStatus !== 202 && finalizeData.status !== 'ready') {
-      throw new Error(`Unexpected finalize response (HTTP ${httpStatus}).`);
+      throw new MediaUploadError(
+        `Unexpected finalize response (HTTP ${httpStatus}).`,
+        'media_finalize_unexpected',
+      );
     }
 
     if (finalizeData.status === 'ready') {
@@ -161,10 +185,10 @@ export async function uploadMediaPresigned(
     }
 
     const settled = await pollMediaUntilSettled(presign.media_id, token);
-    onStateChange?.(settled.status === 'ready' ? 'ready' : 'processing');
+    onStateChange?.('ready');
     return {
       mediaId: presign.media_id,
-      status: settled.status === 'ready' ? 'ready' : 'processing',
+      status: 'ready',
       variantUrls: settled.variant_urls,
     };
   } catch (err) {

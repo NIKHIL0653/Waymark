@@ -15,9 +15,12 @@ class MediaObjectStore(Protocol):
         object_key: str,
         content_type: str,
         expires_seconds: int = 300,
+        max_bytes: int | None = None,
     ) -> str: ...
 
     def object_exists(self, object_key: str) -> bool: ...
+
+    def get_object_size(self, object_key: str) -> int | None: ...
 
     def download_object(self, object_key: str) -> bytes: ...
 
@@ -59,6 +62,7 @@ class GCSMediaStore:
         object_key: str,
         content_type: str,
         expires_seconds: int = 300,
+        max_bytes: int | None = None,
     ) -> str:
         blob = self._bucket.blob(object_key)
         kwargs: dict[str, object] = {
@@ -68,11 +72,19 @@ class GCSMediaStore:
             "content_type": content_type,
             **self._iam_signing_kwargs(),
         }
+        if max_bytes is not None:
+            kwargs["headers"] = {"x-goog-content-length-range": f"1,{max_bytes}"}
         return str(blob.generate_signed_url(**kwargs))
 
     def object_exists(self, object_key: str) -> bool:
         blob = self._bucket.blob(object_key)
         return bool(blob.exists(timeout=10))
+
+    def get_object_size(self, object_key: str) -> int | None:
+        blob = self._bucket.get_blob(object_key, timeout=10)
+        if blob is None or blob.size is None:
+            return None
+        return int(blob.size)
 
     def download_object(self, object_key: str) -> bytes:
         blob = self._bucket.blob(object_key)

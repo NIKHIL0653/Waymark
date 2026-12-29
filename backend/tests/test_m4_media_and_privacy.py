@@ -10,8 +10,15 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from app.core.config import Settings
-from app.domain.media import VARIANT_DIMENSIONS, AsyncMediaProcessor, MediaService
+from app.domain.media import (
+    MAX_PRESIGNED_BYTES,
+    VARIANT_DIMENSIONS,
+    AsyncMediaProcessor,
+    MediaService,
+)
 from app.domain.privacy import FORBIDDEN_PUBLIC_KEYS, PrivacySanitizer
+from app.infra.persistence import dump_store_snapshot, load_store_snapshot
+from app.infra.store import InMemoryStore
 from app.main import create_app
 
 
@@ -22,20 +29,39 @@ class FakeMediaObjectStore:
         self.objects: dict[str, bytes] = {}
         self.deleted_keys: list[str] = []
         self.uploaded_keys: list[str] = []
+        self.download_calls: list[str] = []
+        self.last_presign_max_bytes: int | None = None
+        self.size_overrides: dict[str, int] = {}
+        self.on_object_exists: Any | None = None
         self.fail_next_download: bool = False
+        self.fail_next_delete: bool = False
 
     def generate_presigned_put_url(
         self,
         object_key: str,
         content_type: str,
         expires_seconds: int = 300,
+        max_bytes: int | None = None,
     ) -> str:
+        self.last_presign_max_bytes = max_bytes
         return f"https://storage.example.test/upload/{object_key}?ct={content_type}&exp={expires_seconds}"
 
     def object_exists(self, object_key: str) -> bool:
-        return object_key in self.objects
+        exists = object_key in self.objects
+        if self.on_object_exists is not None:
+            callback = self.on_object_exists
+            self.on_object_exists = None
+            callback()
+        return exists
+
+    def get_object_size(self, object_key: str) -> int | None:
+        if object_key in self.size_overrides:
+            return self.size_overrides[object_key]
+        payload = self.objects.get(object_key)
+        return len(payload) if payload is not None else None
 
     def download_object(self, object_key: str) -> bytes:
+        self.download_calls.append(object_key)
         if self.fail_next_download:
             self.fail_next_download = False
             raise RuntimeError("simulated_storage_download_error")
@@ -50,6 +76,9 @@ class FakeMediaObjectStore:
         return f"https://storage.example.test/read/{object_key}?exp={expires_minutes}"
 
     def delete_object(self, object_key: str) -> None:
+        if self.fail_next_delete:
+            self.fail_next_delete = False
+            raise RuntimeError("simulated_storage_delete_error")
         self.objects.pop(object_key, None)
         self.deleted_keys.append(object_key)
 
@@ -218,18 +247,191 @@ def test_processor_marks_failed_on_corrupted_image() -> None:
     raw_key = presign["object_key"]
     fake_store.objects[raw_key] = b"not-a-valid-image-payload"
 
-    media_svc.initiate_finalize(
+    asset_init, should_process = media_svc.initiate_finalize(
         store=app.state.store,
         object_store=fake_store,
         owner_user_id="user_fail_test",
         media_id=media_id,
     )
+    assert should_process is True
+    assert asset_init.status == "processing"
     asyncio.run(processor.process_media(media_id, request_id="req_fail_1"))
 
     asset = app.state.store.media_assets[media_id]
     assert asset.status == "failed"
     assert asset.error_code is not None
     assert asset.exif_stripped_at is None
+    # P1 #5: Raw unstripped object must be cleaned up on validation failure.
+    assert raw_key not in fake_store.objects
+    assert raw_key in fake_store.deleted_keys
+
+
+def test_media_assets_persisted_in_store_snapshot() -> None:
+    app, fake_store = _make_app_with_fake_store()
+    media_svc: MediaService = app.state.media
+    presign = media_svc.create_presigned_upload(
+        store=app.state.store,
+        object_store=fake_store,
+        owner_user_id="user_snap_1",
+        content_type="image/jpeg",
+        size_bytes=4096,
+    )
+    media_id = presign["media_id"]
+    assert fake_store.last_presign_max_bytes == MAX_PRESIGNED_BYTES
+
+    snapshot = dump_store_snapshot(app.state.store)
+    assert media_id in snapshot["media_assets"]
+
+    restored = InMemoryStore()
+    load_store_snapshot(restored, snapshot, reset_missing=True)
+    assert media_id in restored.media_assets
+    assert restored.media_assets[media_id].owner_user_id == "user_snap_1"
+    assert restored.media_assets[media_id].status == "pending_upload"
+
+
+def test_check_in_rejects_unready_media_id() -> None:
+    app, _ = _make_app_with_fake_store()
+    client = TestClient(app)
+    token = _signup(client, "unready@example.com", "Unready")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    presign = client.post(
+        "/v1/media/presign",
+        json={"content_type": "image/jpeg", "size_bytes": 2048},
+        headers=headers,
+    )
+    assert presign.status_code == 200
+    media_id = presign.json()["data"]["media_id"]
+
+    quests = client.get("/v1/quests", headers=headers).json()["data"]
+    quest = quests[0]
+    spot = quest["spots"][0]
+
+    intent = client.post(
+        "/v1/check-ins/intent",
+        json={"quest_id": quest["id"], "spot_id": spot["id"]},
+        headers=headers,
+    )
+    assert intent.status_code == 200
+    nonce = intent.json()["data"]["nonce"]
+
+    res = client.post(
+        "/v1/check-ins/complete",
+        json={
+            "nonce": nonce,
+            "quest_id": quest["id"],
+            "spot_id": spot["id"],
+            "lat": spot["lat"],
+            "lng": spot["lng"],
+            "accuracy_meters": 5.0,
+            "simulate_at_spot": True,
+            "media_ids": [media_id],
+        },
+        headers=headers,
+    )
+    assert res.status_code == 409, res.text
+    assert res.json()["error"]["code"] == "media_not_ready"
+    assert len(app.state.store.gallery_snaps) == 0
+
+
+def test_processor_rejects_oversized_object_before_download() -> None:
+    app, fake_store = _make_app_with_fake_store()
+    media_svc: MediaService = app.state.media
+    processor: AsyncMediaProcessor = app.state.media_processor
+
+    presign = media_svc.create_presigned_upload(
+        store=app.state.store,
+        object_store=fake_store,
+        owner_user_id="user_big_1",
+        content_type="image/jpeg",
+        size_bytes=1024,
+    )
+    media_id = presign["media_id"]
+    raw_key = presign["object_key"]
+    fake_store.objects[raw_key] = b"tiny-placeholder"
+    fake_store.size_overrides[raw_key] = MAX_PRESIGNED_BYTES + 1
+
+    _, should_process = media_svc.initiate_finalize(
+        store=app.state.store,
+        object_store=fake_store,
+        owner_user_id="user_big_1",
+        media_id=media_id,
+    )
+    assert should_process is True
+    asyncio.run(processor.process_media(media_id, request_id="req_big_1"))
+
+    asset = app.state.store.media_assets[media_id]
+    assert asset.status == "failed"
+    assert asset.error_code == "media_too_large"
+    assert raw_key not in fake_store.download_calls
+    assert raw_key not in fake_store.objects
+
+
+def test_initiate_finalize_rechecks_status_after_existence_check() -> None:
+    app, fake_store = _make_app_with_fake_store()
+    media_svc: MediaService = app.state.media
+
+    presign = media_svc.create_presigned_upload(
+        store=app.state.store,
+        object_store=fake_store,
+        owner_user_id="user_race_1",
+        content_type="image/jpeg",
+        size_bytes=2048,
+    )
+    media_id = presign["media_id"]
+    raw_key = presign["object_key"]
+    fake_store.objects[raw_key] = b"placeholder"
+
+    # Simulate another worker marking the asset ready while object_exists() is running.
+    def _mark_ready() -> None:
+        with app.state.store.lock:
+            current = app.state.store.media_assets[media_id]
+            app.state.store.media_assets[media_id] = current.model_copy(
+                update={"status": "ready", "variants": {"feed": "processed/user_race_1/x/feed.webp"}}
+            )
+
+    fake_store.on_object_exists = _mark_ready
+    asset, should_process = media_svc.initiate_finalize(
+        store=app.state.store,
+        object_store=fake_store,
+        owner_user_id="user_race_1",
+        media_id=media_id,
+    )
+    assert should_process is False
+    assert asset.status == "ready"
+    assert app.state.store.media_assets[media_id].status == "ready"
+
+
+def test_processor_marks_ready_even_if_raw_delete_fails() -> None:
+    app, fake_store = _make_app_with_fake_store()
+    media_svc: MediaService = app.state.media
+    processor: AsyncMediaProcessor = app.state.media_processor
+
+    presign = media_svc.create_presigned_upload(
+        store=app.state.store,
+        object_store=fake_store,
+        owner_user_id="user_del_fail",
+        content_type="image/jpeg",
+        size_bytes=4096,
+    )
+    media_id = presign["media_id"]
+    raw_key = presign["object_key"]
+    fake_store.objects[raw_key] = _build_synthetic_jpeg_with_exif_gps()
+    fake_store.fail_next_delete = True
+
+    _, should_process = media_svc.initiate_finalize(
+        store=app.state.store,
+        object_store=fake_store,
+        owner_user_id="user_del_fail",
+        media_id=media_id,
+    )
+    assert should_process is True
+    asyncio.run(processor.process_media(media_id, request_id="req_del_fail"))
+
+    asset = app.state.store.media_assets[media_id]
+    assert asset.status == "ready"
+    assert asset.exif_stripped_at is not None
+    assert set(asset.variants.keys()) == set(VARIANT_DIMENSIONS.keys())
 
 
 def test_privacy_sanitizer_strips_forbidden_and_media_keys() -> None:

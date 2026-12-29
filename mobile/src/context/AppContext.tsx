@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { ApiError, apiRequest, pingBackend, setTokenRefreshHandler } from '@/services/api';
-import { MediaUploadState, uploadMediaPresigned } from '@/services/mediaUpload';
+import { MediaUploadError, MediaUploadState, uploadMediaPresigned } from '@/services/mediaUpload';
 import {
   isSupabaseAuthConfigured,
   supabaseRefresh,
@@ -702,7 +702,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
           });
           return 'verified';
         } catch (err) {
-          if (err instanceof ApiError) throw err;
+          if (err instanceof ApiError || err instanceof MediaUploadError) throw err;
           // Network failure on the trail: queue locally so check-in is never lost.
           await enqueueCheckIn({
             ownerUserId: state.profile?.id ?? 'unknown',

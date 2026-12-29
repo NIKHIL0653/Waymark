@@ -822,14 +822,14 @@ async def finalize_media_upload(
     request: Request,
     user_id: str = Depends(require_user_id),
 ) -> ApiEnvelope:
-    asset = await asyncio.to_thread(
+    asset, should_process = await asyncio.to_thread(
         _media_service(request).initiate_finalize,
         store=request.app.state.store,
         object_store=_object_store(request),
         owner_user_id=user_id,
         media_id=media_id,
     )
-    if asset.status == "processing":
+    if should_process:
         background_tasks.add_task(
             _media_processor(request).process_media,
             media_id,

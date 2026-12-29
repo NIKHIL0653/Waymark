@@ -83,6 +83,10 @@ class MediaService:
     def processed_prefix(self) -> str:
         return self._processed_prefix
 
+    @property
+    def max_presigned_bytes(self) -> int:
+        return self._max_presigned_bytes
+
     def validate_presign_request(self, content_type: str, size_bytes: int) -> str:
         normalized = content_type.strip().lower()
         ext = ALLOWED_PRESIGN_CONTENT_TYPES.get(normalized)
@@ -184,6 +188,7 @@ class MediaService:
             object_key=object_key,
             content_type=normalized_ct,
             expires_seconds=self._presign_ttl_seconds,
+            max_bytes=self._max_presigned_bytes,
         )
         now = _utcnow()
         asset = MediaAsset(
@@ -212,7 +217,7 @@ class MediaService:
         object_store: MediaObjectStore | None,
         owner_user_id: str,
         media_id: str,
-    ) -> MediaAsset:
+    ) -> tuple[MediaAsset, bool]:
         if object_store is None:
             raise DomainError(
                 "Direct presigned media storage is not configured.",
@@ -226,7 +231,7 @@ class MediaService:
             if asset.owner_user_id != owner_user_id:
                 raise ForbiddenError("You do not have permission to finalize this media upload.")
             if asset.status in {"processing", "ready"}:
-                return asset
+                return asset, False
             raw_key = asset.raw_object_key
 
         if not object_store.object_exists(raw_key):
@@ -240,11 +245,13 @@ class MediaService:
             current = store.media_assets.get(media_id)
             if current is None:
                 raise NotFoundError("Media upload not found.")
+            if current.status in {"processing", "ready"}:
+                return current, False
             updated = current.model_copy(
                 update={"status": "processing", "error_code": None, "updated_at": now}
             )
             store.media_assets[media_id] = updated
-            return updated
+            return updated, True
 
     def get_media_asset_status(
         self,
@@ -292,6 +299,20 @@ class AsyncMediaProcessor:
         self._object_store = object_store
         self._logger = get_logger("media_processor")
 
+    def _best_effort_delete_raw(self, raw_key: str, media_id: str, request_id: str) -> None:
+        if self._object_store is None:
+            return
+        try:
+            self._object_store.delete_object(raw_key)
+        except Exception as cleanup_exc:  # noqa: BLE001 - best-effort raw EXIF cleanup
+            self._logger.warning(
+                "media_raw_delete_failed",
+                request_id=request_id,
+                media_id=media_id,
+                error_code=cleanup_exc.__class__.__name__,
+                object_key=raw_key,
+            )
+
     def _process_sync(self, media_id: str, request_id: str) -> None:
         if self._object_store is None:
             raise DomainError(
@@ -306,8 +327,27 @@ class AsyncMediaProcessor:
             raw_key = asset.raw_object_key
             owner_id = asset.owner_user_id
 
+        obj_size = self._object_store.get_object_size(raw_key)
+        if obj_size is None:
+            raise MediaValidationError(
+                "Uploaded object not found in storage.",
+                code="media_object_missing",
+            )
+        if obj_size > self._media.max_presigned_bytes:
+            self._best_effort_delete_raw(raw_key, media_id, request_id)
+            raise MediaValidationError(
+                f"Image exceeds max allowed size ({self._media.max_presigned_bytes // (1024 * 1024)} MB).",
+                code="media_too_large",
+            )
+
         raw_bytes = self._object_store.download_object(raw_key)
-        variant_bytes = self._media.strip_exif_and_build_variants(raw_bytes)
+        try:
+            variant_bytes = self._media.strip_exif_and_build_variants(raw_bytes)
+        except MediaValidationError:
+            # Remove unstripped raw uploads that fail validation so EXIF metadata never lingers.
+            self._best_effort_delete_raw(raw_key, media_id, request_id)
+            raise
+
         uploaded_keys: dict[str, str] = {}
         try:
             for variant_name, payload in variant_bytes.items():
@@ -329,7 +369,7 @@ class AsyncMediaProcessor:
             raise
 
         # Delete raw unstripped file containing original EXIF metadata immediately after variants succeed.
-        self._object_store.delete_object(raw_key)
+        self._best_effort_delete_raw(raw_key, media_id, request_id)
 
         now = _utcnow()
         with self._store.lock:
