@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (Route Path Parity & Profile Follow Counts 404)
+- `PrivacySanitizer.sanitize_trip_feed_item` and `sanitize_trip_detail` now canonically prefer `detail_polyline` over legacy simplified `feed_polyline` so existing stored trips render the exact recorded path on Feed, Profile → Activities, Explorer Profile, Trip Detail, and Share Studio without leaking `detail_polyline` keys on feed items.
+- `CheckInService.complete_check_in` now preserves all validated `route_points` via `sanitize_route_points` instead of downsampling to 60 points.
+- `ExplorerProfileModal` now renders `RouteMapPreview` (Leaflet + OpenStreetMap map with full route path) instead of the flat tileless `RoutePolyline` SVG.
+- Fixed `scripts/check_prod.ps1` default Cloud Run region (`us-central1`), default API URL, and Cloud Logging filter quoting.
+- Redeployed `waymark-api` (`us-central1`) so `GET /v1/users/{user_id_or_handle}/profile` and full-path trip serialization are live instead of the stale revision returning HTTP 404.
+
 ### Added (M6 — Profiles, Auth Polish & Store-Mandated Safety)
 - Backend profile & safety endpoints: `GET /v1/users/{user_id_or_handle}/profile` (via `PrivacySanitizer`, with follower/following counts, block/follow state, badges, trips, and gallery), `PATCH /v1/users/me`, `DELETE /v1/users/me` (deletes Supabase Auth user via `HttpSupabaseAdminClient` when `SUPABASE_SERVICE_ROLE_KEY` is configured and cleans up/anonymizes trips, comments, likes, follows, blocks, badges, media keys, and profile), and ID-or-handle support on `POST/DELETE /v1/users/{user_id_or_handle}/block`.
 - Extended `POST /v1/reports` and `ReportRecord` to support `target_kind: "trip"` alongside `"post"`, `"comment"`, and `"user"`.

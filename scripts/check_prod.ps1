@@ -1,8 +1,8 @@
 $ErrorActionPreference = 'Stop'
 
 $ServiceName = if ($env:WAYMARK_SERVICE_NAME) { $env:WAYMARK_SERVICE_NAME } else { 'waymark-api' }
-$Region = if ($env:WAYMARK_GCP_REGION) { $env:WAYMARK_GCP_REGION } else { 'asia-south1' }
-$ApiUrl = if ($env:WAYMARK_API_URL) { $env:WAYMARK_API_URL } else { 'https://waymark-api-249594702657.asia-south1.run.app' }
+$Region = if ($env:WAYMARK_GCP_REGION) { $env:WAYMARK_GCP_REGION } else { 'us-central1' }
+$ApiUrl = if ($env:WAYMARK_API_URL) { $env:WAYMARK_API_URL } else { 'https://waymark-api-5ntvoxpjdq-uc.a.run.app' }
 $GcsBucket = if ($env:WAYMARK_GCS_BUCKET) { $env:WAYMARK_GCS_BUCKET } else { 'gs://waymark-media-project-f7dbacd9-8e41-418c-8f2' }
 
 Write-Host '=== Waymark Read-Only Production Diagnostics ===' -ForegroundColor Cyan
@@ -55,7 +55,7 @@ catch {
 # 4. Recent error logs (last 2 hours, limit 25)
 Write-Host '[4/4] Recent Cloud Run errors (status>=400 or severity>=ERROR, last 2h, limit 25)' -ForegroundColor Yellow
 $since = (Get-Date).ToUniversalTime().AddHours(-2).ToString('yyyy-MM-ddTHH:mm:ssZ')
-$filter = "resource.type=`"cloud_run_revision`" AND resource.labels.service_name=`"$ServiceName`" AND timestamp>=`"$since`" AND (severity>=ERROR OR httpRequest.status>=400)"
+$filter = 'resource.type="cloud_run_revision" AND resource.labels.service_name="' + $ServiceName + '" AND timestamp>="' + $since + '" AND (severity>=ERROR OR httpRequest.status>=400)'
 try {
     gcloud logging read $filter --limit 25 --format="table(timestamp,severity,httpRequest.status,httpRequest.requestMethod,httpRequest.requestUrl,jsonPayload.error_code)"
 }

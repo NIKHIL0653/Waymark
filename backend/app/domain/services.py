@@ -51,7 +51,7 @@ from app.domain.models import (
     UserBadge,
     UserProfile,
 )
-from app.domain.privacy import PrivacySanitizer, bucket_relative_time
+from app.domain.privacy import PrivacySanitizer, bucket_relative_time, sanitize_route_points
 from app.domain.privacy import haversine_meters as _haversine_meters
 from app.infra.store import InMemoryStore
 
@@ -1571,7 +1571,7 @@ class CheckInService:
                             points_awarded=total_award,
                         ),
                     )
-                post_route = _downsample_route_points(route_points, max_points=60)
+                post_route = sanitize_route_points(route_points or [])
                 if len(post_route) < 2 and len(visited_spot_objs) >= 2:
                     post_route = [[round(s.lat, 5), round(s.lng, 5)] for s in visited_spot_objs]
 

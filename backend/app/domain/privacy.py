@@ -161,7 +161,8 @@ class PrivacySanitizer:
         author_avatar_preset: str = "pine_compass",
         viewer_has_liked: bool = False,
     ) -> dict[str, Any]:
-        """Public feed payload: returns feed_polyline ONLY (never raw points, route_geom, or detail_polyline)."""
+        """Public feed payload: returns full route in feed_polyline ONLY (never raw points, route_geom, or detail_polyline key)."""
+        canonical_polyline = trip.detail_polyline or trip.feed_polyline
         payload: dict[str, Any] = {
             "id": trip.id,
             "author_handle": author_handle,
@@ -171,7 +172,7 @@ class PrivacySanitizer:
             "description": trip.description,
             "visibility": trip.visibility,
             "status": trip.status,
-            "feed_polyline": trip.feed_polyline,
+            "feed_polyline": canonical_polyline,
             "distance_m": round(trip.distance_m, 2),
             "elevation_gain_m": round(trip.elevation_gain_m, 2),
             "like_count": trip.like_count,
@@ -197,6 +198,7 @@ class PrivacySanitizer:
             raw_seconds = (trip.ended_at - trip.started_at).total_seconds()
             if raw_seconds >= 0:
                 duration_seconds = int(round(raw_seconds / 60.0) * 60)
+        canonical_polyline = trip.detail_polyline or trip.feed_polyline
         payload: dict[str, Any] = {
             "id": trip.id,
             "author_handle": author_handle,
@@ -206,8 +208,8 @@ class PrivacySanitizer:
             "description": trip.description,
             "visibility": trip.visibility,
             "status": trip.status,
-            "detail_polyline": trip.detail_polyline,
-            "feed_polyline": trip.feed_polyline if is_owner else None,
+            "detail_polyline": canonical_polyline,
+            "feed_polyline": canonical_polyline if is_owner else None,
             "distance_m": round(trip.distance_m, 2),
             "elevation_gain_m": round(trip.elevation_gain_m, 2),
             "like_count": trip.like_count,

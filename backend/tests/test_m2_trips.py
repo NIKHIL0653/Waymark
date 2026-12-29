@@ -789,6 +789,76 @@ def test_owner_profile_detail_auto_provisions_when_missing() -> None:
     assert detail["following_count"] == 0
 
 
+def test_legacy_simplified_feed_polyline_prefers_full_detail_polyline() -> None:
+    from app.domain.models import Trip
+    from app.domain.privacy import PrivacySanitizer
+
+    trip = Trip(
+        id="t-legacy-poly",
+        user_id="u-1",
+        title="Legacy Trip",
+        visibility="public",
+        status="published",
+        feed_polyline="simple2pt",
+        detail_polyline="full_accurate_recorded_path",
+        distance_m=300.0,
+        elevation_gain_m=2.0,
+        started_at=datetime(2026, 12, 29, 10, 0, 0, tzinfo=UTC),
+        ended_at=datetime(2026, 12, 29, 10, 10, 0, tzinfo=UTC),
+    )
+
+    feed_item = PrivacySanitizer.sanitize_trip_feed_item(
+        trip, author_handle="runner", author_name="Runner"
+    )
+    assert feed_item["feed_polyline"] == "full_accurate_recorded_path"
+    assert "detail_polyline" not in feed_item
+
+    detail_item = PrivacySanitizer.sanitize_trip_detail(
+        trip, author_handle="runner", author_name="Runner", is_owner=True
+    )
+    assert detail_item["detail_polyline"] == "full_accurate_recorded_path"
+    assert detail_item["feed_polyline"] == "full_accurate_recorded_path"
+
+
+def test_check_in_preserves_full_route_points_without_60_point_downsample() -> None:
+    app = _make_app()
+    client = TestClient(app)
+    token, _ = _signup_and_onboard(client, "full_route_ci@example.com", "fullrouteci")
+
+    quests = client.get("/v1/quests").json()["data"]
+    quest = quests[0]
+    spot = quest["spots"][0]
+
+    intent = client.post(
+        "/v1/check-ins/intent",
+        headers=_auth(token),
+        json={"quest_id": quest["id"], "spot_id": spot["id"]},
+    )
+    assert intent.status_code == 200
+    nonce = intent.json()["data"]["nonce"]
+
+    pts = [[round(spot["lat"] + i * 0.0001, 5), round(spot["lng"] + i * 0.00005, 5)] for i in range(95)]
+    comp = client.post(
+        "/v1/check-ins/complete",
+        headers=_auth(token),
+        json={
+            "nonce": nonce,
+            "quest_id": quest["id"],
+            "spot_id": spot["id"],
+            "lat": spot["lat"],
+            "lng": spot["lng"],
+            "simulate_at_spot": True,
+            "route_points": pts,
+            "caption": "Full route check-in",
+            "publish_to_pulse": True,
+        },
+    )
+    assert comp.status_code == 200, comp.text
+    post = comp.json()["data"]["pulse_post"]
+    assert post is not None
+    assert post["route_points"] == pts
+
+
 def test_feed_scope_mine_returns_only_own_published_trips_beyond_following_limit() -> None:
     app = _make_app()
     client = TestClient(app)
