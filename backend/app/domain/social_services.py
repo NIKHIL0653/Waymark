@@ -58,9 +58,18 @@ class SocialService:
             raise NotFoundError("Explorer not found.")
         return target_id
 
+    def _resolve_user_by_id_or_handle(self, identifier: str) -> str:
+        raw = identifier.strip()
+        if not raw:
+            raise NotFoundError("Explorer not found.")
+        profile = self._store.profiles_by_id.get(raw)
+        if profile is not None and profile.deleted_at is None:
+            return profile.id
+        return self._resolve_user_by_handle(raw)
+
     def follow(self, actor_id: str, raw_handle: str) -> dict[str, Any]:
         with self._store.lock:
-            target_id = self._resolve_user_by_handle(raw_handle)
+            target_id = self._resolve_user_by_id_or_handle(raw_handle)
             if actor_id == target_id:
                 raise ValidationDomainError("You cannot follow yourself.")
             following = self._store.follows_by_user.setdefault(actor_id, set())
@@ -81,7 +90,7 @@ class SocialService:
 
     def unfollow(self, actor_id: str, raw_handle: str) -> dict[str, Any]:
         with self._store.lock:
-            target_id = self._resolve_user_by_handle(raw_handle)
+            target_id = self._resolve_user_by_id_or_handle(raw_handle)
             following = self._store.follows_by_user.setdefault(actor_id, set())
             following.discard(target_id)
             follower_count = sum(1 for s in self._store.follows_by_user.values() if target_id in s)

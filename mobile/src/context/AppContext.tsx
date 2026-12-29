@@ -843,33 +843,39 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const toggleKudos = useCallback(
     async (postId: string) => {
-      if (state.token && !state.demoMode) {
-        const res = await apiRequest<{ kudos_count: number; liked_by_me: boolean }>(
-          `/v1/pulse/${postId}/kudos`,
-          { method: 'POST', token: state.token },
-        );
-        await persist({
-          ...state,
-          pulse: state.pulse.map((p) =>
-            p.id === postId
-              ? { ...p, kudos_count: res.kudos_count, liked_by_me: res.liked_by_me }
-              : p,
-          ),
-        });
-        return;
-      }
+      const prevPulse = state.pulse;
+      const target = prevPulse.find((p) => p.id === postId);
+      if (!target) return;
+      const nextLiked = !target.liked_by_me;
+      const nextCount = Math.max(0, target.kudos_count + (nextLiked ? 1 : -1));
       await persist({
         ...state,
-        pulse: state.pulse.map((p) => {
-          if (p.id !== postId) return p;
-          const nextLiked = !p.liked_by_me;
-          return {
-            ...p,
-            liked_by_me: nextLiked,
-            kudos_count: Math.max(0, p.kudos_count + (nextLiked ? 1 : -1)),
-          };
-        }),
+        pulse: prevPulse.map((p) =>
+          p.id === postId
+            ? { ...p, liked_by_me: nextLiked, kudos_count: nextCount }
+            : p,
+        ),
       });
+
+      if (state.token && !state.demoMode) {
+        try {
+          const res = await apiRequest<{ kudos_count: number; liked_by_me: boolean }>(
+            `/v1/pulse/${postId}/kudos`,
+            { method: 'POST', token: state.token },
+          );
+          await persist({
+            ...state,
+            pulse: prevPulse.map((p) =>
+              p.id === postId
+                ? { ...p, kudos_count: res.kudos_count, liked_by_me: res.liked_by_me }
+                : p,
+            ),
+          });
+        } catch (err) {
+          await persist({ ...state, pulse: prevPulse });
+          throw err;
+        }
+      }
     },
     [persist, state],
   );

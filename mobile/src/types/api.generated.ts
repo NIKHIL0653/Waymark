@@ -480,7 +480,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/users/{handle}/follow": {
+    "/v1/users/{user_id_or_handle}/follow": {
         parameters: {
             query?: never;
             header?: never;
@@ -490,9 +490,9 @@ export interface paths {
         get?: never;
         put?: never;
         /** Follow User */
-        post: operations["follow_user_v1_users__handle__follow_post"];
+        post: operations["follow_user_v1_users__user_id_or_handle__follow_post"];
         /** Unfollow User */
-        delete: operations["unfollow_user_v1_users__handle__follow_delete"];
+        delete: operations["unfollow_user_v1_users__user_id_or_handle__follow_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -876,6 +876,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/trips/{trip_id}/like": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Like Trip */
+        post: operations["like_trip_v1_trips__trip_id__like_post"];
+        /** Unlike Trip */
+        delete: operations["unlike_trip_v1_trips__trip_id__like_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/trips/{trip_id}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Trip Comments */
+        get: operations["list_trip_comments_v1_trips__trip_id__comments_get"];
+        put?: never;
+        /** Add Trip Comment */
+        post: operations["add_trip_comment_v1_trips__trip_id__comments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/comments/{comment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Trip Comment */
+        delete: operations["delete_trip_comment_v1_comments__comment_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/trips/{trip_id}": {
         parameters: {
             query?: never;
@@ -1238,6 +1291,11 @@ export interface components {
              * @default
              */
             rationale: string;
+        };
+        /** TripCommentCreateRequest */
+        TripCommentCreateRequest: {
+            /** Body */
+            body: string;
         };
         /** TripPointBatchRequest */
         TripPointBatchRequest: {
@@ -2171,14 +2229,14 @@ export interface operations {
             };
         };
     };
-    follow_user_v1_users__handle__follow_post: {
+    follow_user_v1_users__user_id_or_handle__follow_post: {
         parameters: {
             query?: never;
             header?: {
                 authorization?: string | null;
             };
             path: {
-                handle: string;
+                user_id_or_handle: string;
             };
             cookie?: never;
         };
@@ -2204,14 +2262,14 @@ export interface operations {
             };
         };
     };
-    unfollow_user_v1_users__handle__follow_delete: {
+    unfollow_user_v1_users__user_id_or_handle__follow_delete: {
         parameters: {
             query?: never;
             header?: {
                 authorization?: string | null;
             };
             path: {
-                handle: string;
+                user_id_or_handle: string;
             };
             cookie?: never;
         };
@@ -3050,6 +3108,9 @@ export interface operations {
     get_trips_feed_v1_trips_feed_get: {
         parameters: {
             query?: {
+                scope?: string;
+                cursor?: string | null;
+                limit?: number | null;
                 page?: number;
                 page_size?: number;
             };
@@ -3057,6 +3118,178 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    like_trip_v1_trips__trip_id__like_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                trip_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unlike_trip_v1_trips__trip_id__like_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                trip_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_trip_comments_v1_trips__trip_id__comments_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                trip_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_trip_comment_v1_trips__trip_id__comments_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                trip_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TripCommentCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_trip_comment_v1_comments__comment_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                comment_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (M5 — Social Graph & Engagement)
+- Added Alembic migration `backend/alembic/versions/0004_m5_social_graph.py` (revising `0003_trip_quest_evaluated_at`) defining `app.follows` (`follower_id`, `followee_id`, `created_at`, composite PK, `CHECK (follower_id <> followee_id)`, guarded with `CREATE TABLE IF NOT EXISTS` for databases that already applied `003_social_prod.sql`), `app.likes` (`user_id`, `trip_id`, `created_at`, composite PK), and `app.trip_comments` (`id`, `trip_id`, `user_id`, `body`, `created_at`, `deleted_at`) with RLS policies and `app_user` grants.
+- Added `FollowRow`, `LikeRow`, and `TripCommentRow` ORM models in `backend/app/infra/db_models.py`, `TripCommentRecord` in `backend/app/domain/models.py`, and corresponding in-memory collections in `backend/app/infra/store.py`.
+- Updated `POST/DELETE /v1/users/{user_id_or_handle}/follow` to resolve either UUID `user_id` or `handle` (idempotent, rejects self-follow with `422`).
+- Added `POST/DELETE /v1/trips/{trip_id}/like` (idempotent, updates `trips.like_count` in the same transaction only when a row changes), `GET/POST /v1/trips/{trip_id}/comments` (cursor-paginated, enforces visibility so private/unfollowed trips return `403`), and `DELETE /v1/comments/{comment_id}` (soft-delete via `deleted_at`, allowed for comment author or trip owner, decrements `trips.comment_count` in the same transaction).
+- Updated `GET /v1/trips/feed` with `scope=following|discover`, cursor pagination (`cursor`, `limit`, `next_cursor`, `has_next`), and `viewer_has_liked` via `PrivacySanitizer.sanitize_trip_feed_item` (still `feed_polyline` only).
+- Added lightweight SVG vector polyline component `mobile/src/components/ui/RoutePolyline.tsx` (using `react-native-svg`, exported from `mobile/src/components/ui/index.ts`) and replaced embedded `<LiveMapView interactive={false} />` in scrolling Feed (`PulseScreen.tsx`) and Activities (`BoardScreen.tsx`) cards.
+- Fixed the truncated `"Your stat..."` label in the top feed stories row by hiding the row when no live statuses exist and shortening the self label to `"You"`.
+- Updated `toggleKudos` in `mobile/src/context/AppContext.tsx` to perform optimistic updates with rollback and error toast on failure; extended `mobile/src/screens/CommentsSheet.tsx` to support cursor-paginated trip comments and author/owner deletion.
+- Regenerated `mobile/src/types/api.generated.ts` from the updated FastAPI OpenAPI schema.
+- Added `backend/tests/test_m5_social_graph.py` covering self-follow rejection, idempotent follow/unfollow, duplicate like/unlike, private trip comment auth, author vs trip-owner comment deletion, cursor pagination, `following`/`discover` scopes, and `PrivacySanitizer` gating.
+
 ### Added (M4 — Direct Presigned Media Pipeline & Privacy Audit)
 - Added M4 presigned upload configuration (`max_presigned_media_bytes = 15 MB`, `media_presign_ttl_seconds = 300`, `media_raw_prefix`, `media_processed_prefix`) in `backend/app/core/config.py`.
 - Added `MediaStatus` and `MediaAsset` models in `backend/app/domain/models.py` and `media_assets` store map in `backend/app/infra/store.py`.

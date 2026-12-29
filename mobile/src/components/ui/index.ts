@@ -13,5 +13,8 @@ export type { StatBlockProps } from './StatBlock';
 export { EmptyState, ErrorBanner, LoadingSkeleton } from './StateViews';
 export type { EmptyStateProps, ErrorBannerProps, LoadingSkeletonProps } from './StateViews';
 
+export { RoutePolyline, decodePolyline } from './RoutePolyline';
+export type { RoutePolylineProps } from './RoutePolyline';
+
 export { SurfaceCard } from './SurfaceCard';
 export type { SurfaceCardProps, SurfaceCardVariant } from './SurfaceCard';

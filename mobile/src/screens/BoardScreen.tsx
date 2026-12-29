@@ -20,7 +20,7 @@ import { Avatar } from '@/components/ui/Avatar';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
 import { ErrorBanner } from '@/components/ui/StateViews';
-import { LiveMapView } from '@/components/ui/LiveMapView';
+import { RoutePolyline } from '@/components/ui/RoutePolyline';
 import { ProgressBar } from '@/components/ui/Primitives';
 import { ShareCardModal } from '@/components/ui/ShareCardModal';
 import { RecapStoryModal } from '@/components/ui/StravaMotion';
@@ -356,12 +356,11 @@ export function BoardScreen(): React.ReactElement {
                       </View>
                     </View>
                     {post.route_points && post.route_points.length >= 2 ? (
-                      <LiveMapView
-                        points={post.route_points.map(([lat, lng]) => ({ lat, lng }))}
-                        interactive={false}
-                        showFinishPin
-                        strokeColor={theme.colors.purple500}
-                        height={200}
+                      <RoutePolyline
+                        points={post.route_points as Array<[number, number]>}
+                        strokeColor={theme.colors.accent}
+                        height={180}
+                        accessibilityLabel={`Route preview for ${post.spot_name}`}
                       />
                     ) : null}
                   </View>

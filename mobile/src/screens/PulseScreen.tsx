@@ -27,7 +27,7 @@ import { apiRequest } from '@/services/api';
 import { Avatar } from '@/components/ui/Avatar';
 import { Badge, resolveBadgeEmblem, resolveBadgeTier } from '@/components/Badge';
 import { BadgeIcon } from '@/components/BadgeIcon';
-import { LiveMapView } from '@/components/ui/LiveMapView';
+import { RoutePolyline } from '@/components/ui/RoutePolyline';
 import { SkeletonShimmer } from '@/components/ui/MotionPrimitives';
 import { CommentsSheet } from '@/screens/CommentsSheet';
 import { NotificationsScreen } from '@/screens/NotificationsScreen';
@@ -97,11 +97,8 @@ export function PulseScreen({
     }
   };
 
-  // Full flat list of 24h status stories (all recent quest activity)
-  const allRecentStories = useMemo(() => {
-    if (stories.length > 0) return stories;
-    return pulse;
-  }, [pulse, stories]);
+  // Full flat list of 24h status stories (real live statuses only)
+  const allRecentStories = useMemo(() => stories, [stories]);
 
   // One ring per user on the status bar
   const storyUsers = useMemo(() => {
@@ -159,49 +156,53 @@ export function PulseScreen({
           />
         }
       >
-        {/* 24h Status Bar (one ring per active user) */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.storiesRow}
-        >
-          <Pressable
-            onPress={onPressCheckIn}
-            style={({ pressed }) => [styles.storyItem, pressed && { opacity: 0.72 }]}
-          >
-            <View style={styles.addTile}>
-              <Plus size={20} color={theme.colors.purple500} strokeWidth={2} />
-            </View>
-            <Text style={styles.storyLabel} numberOfLines={1}>
-              You
-            </Text>
-          </Pressable>
-
-          {storyUsers.map(({ first: item, count }, idx) => (
-            <Pressable
-              key={item.author_handle}
-              onPress={() => {
-                setStoryIndex(idx);
-                setStoryViewerOpen(true);
-              }}
-              style={({ pressed }) => [styles.storyItem, pressed && { opacity: 0.72 }]}
+        {/* 24h Status Bar (hidden until live statuses exist; avoids truncated "Your stat..." label) */}
+        {storyUsers.length > 0 ? (
+          <>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.storiesRow}
             >
-              <View style={{ position: 'relative' }}>
-                <Avatar name={item.author_name} size={48} ring ringColor={theme.colors.purple500} />
-                {count > 1 ? (
-                  <View style={styles.storyCountBadge}>
-                    <Text style={styles.storyCountText}>{count}</Text>
-                  </View>
-                ) : null}
-              </View>
-              <Text style={styles.storyLabel} numberOfLines={1}>
-                {item.author_handle === profile?.handle ? 'Your status' : item.author_name.split(' ')[0]}
-              </Text>
-            </Pressable>
-          ))}
-        </ScrollView>
+              <Pressable
+                onPress={onPressCheckIn}
+                style={({ pressed }) => [styles.storyItem, pressed && { opacity: 0.72 }]}
+              >
+                <View style={styles.addTile}>
+                  <Plus size={20} color={theme.colors.accent} strokeWidth={2} />
+                </View>
+                <Text style={styles.storyLabel} numberOfLines={1}>
+                  Add
+                </Text>
+              </Pressable>
 
-        <View style={styles.sectionDivider} />
+              {storyUsers.map(({ first: item, count }, idx) => (
+                <Pressable
+                  key={item.author_handle}
+                  onPress={() => {
+                    setStoryIndex(idx);
+                    setStoryViewerOpen(true);
+                  }}
+                  style={({ pressed }) => [styles.storyItem, pressed && { opacity: 0.72 }]}
+                >
+                  <View style={{ position: 'relative' }}>
+                    <Avatar name={item.author_name} size={48} ring ringColor={theme.colors.accent} />
+                    {count > 1 ? (
+                      <View style={styles.storyCountBadge}>
+                        <Text style={styles.storyCountText}>{count}</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  <Text style={styles.storyLabel} numberOfLines={1}>
+                    {item.author_handle === profile?.handle ? 'You' : item.author_name.split(' ')[0]}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+
+            <View style={styles.sectionDivider} />
+          </>
+        ) : null}
 
         {/* Loading skeleton */}
         {refreshing && pulse.length === 0 ? (
@@ -350,18 +351,17 @@ export function PulseScreen({
                   ) : null}
                 </View>
 
-                {/* Full-Bleed Edge-to-Edge Media (real photo or real tracked map — no fake wavy line) */}
+                {/* Full-Bleed Edge-to-Edge Media (real photo or lightweight vector polyline) */}
                 {photoUrl || (post.route_points && post.route_points.length >= 2) ? (
                   <View style={styles.mediaFull}>
                     {photoUrl ? (
                       <Image source={{ uri: photoUrl }} style={styles.mediaImg} resizeMode="cover" />
                     ) : (
-                      <LiveMapView
-                        points={post.route_points!.map(([lat, lng]) => ({ lat, lng }))}
-                        interactive={false}
-                        showFinishPin
-                        strokeColor={theme.colors.purple500}
-                        height={240}
+                      <RoutePolyline
+                        points={post.route_points as Array<[number, number]>}
+                        strokeColor={theme.colors.accent}
+                        height={210}
+                        accessibilityLabel={`Route preview for ${post.spot_name}`}
                       />
                     )}
                   </View>
@@ -384,7 +384,15 @@ export function PulseScreen({
                 {/* 3 Equal-Width Flat Action Icons */}
                 <View style={styles.actionsBar}>
                   <Pressable
-                    onPress={() => void toggleKudos(post.id)}
+                    onPress={() => {
+                      void toggleKudos(post.id).catch((err) => {
+                        showToast({
+                          kind: 'error',
+                          title: 'Could not update like',
+                          description: err instanceof Error ? err.message : 'Please try again.',
+                        });
+                      });
+                    }}
                     style={({ pressed }) => [styles.actionSlot, pressed && { opacity: 0.6 }]}
                     accessibilityLabel="Give kudos"
                   >

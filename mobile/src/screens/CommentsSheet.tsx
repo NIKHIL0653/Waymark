@@ -23,10 +23,16 @@ import { theme } from '@/theme/tokens';
 export function CommentsSheet({
   visible,
   post,
+  tripId,
+  tripTitle,
+  tripOwnerHandle,
   onClose,
 }: {
   visible: boolean;
   post: PulsePostModel | null;
+  tripId?: string | null;
+  tripTitle?: string;
+  tripOwnerHandle?: string | null;
   onClose: () => void;
 }): React.ReactElement {
   const insets = useSafeAreaInsets();
@@ -36,53 +42,114 @@ export function CommentsSheet({
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [draft, setDraft] = useState('');
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const isTripMode = Boolean(tripId);
+  const targetId = tripId ?? post?.id ?? null;
 
-  const loadComments = useCallback(async () => {
-    if (!post) return;
-    if (demoMode) {
-      setComments([]);
-      return;
-    }
-    setLoading(true);
-    try {
-      const data = await apiRequest<CommentModel[]>(`/v1/pulse/${post.id}/comments`, {
-        token,
-      });
-      setComments(data);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Please try again.';
-      showToast({ kind: 'error', title: 'Could not load comments', description: msg });
-    } finally {
-      setLoading(false);
-    }
-  }, [demoMode, post, showToast, token]);
+  const loadComments = useCallback(
+    async (cursor?: string | null) => {
+      if (!targetId) return;
+      if (demoMode) {
+        setComments([]);
+        setNextCursor(null);
+        return;
+      }
+      setLoading(true);
+      try {
+        if (isTripMode && tripId) {
+          const qs = cursor ? `?cursor=${encodeURIComponent(cursor)}&limit=20` : '?limit=20';
+          const res = await apiRequest<{
+            items: Array<{
+              id: string;
+              trip_id: string;
+              author_handle: string | null;
+              author_name: string;
+              body: string;
+              time_bucket: string;
+            }>;
+            next_cursor: string | null;
+            has_next: boolean;
+          }>(`/v1/trips/${tripId}/comments${qs}`, { token });
+          const mapped: CommentModel[] = res.items.map((c) => ({
+            id: c.id,
+            post_id: c.trip_id,
+            author_handle: c.author_handle ?? '',
+            author_name: c.author_name,
+            body: c.body,
+            time_bucket: c.time_bucket,
+          }));
+          setComments((prev) => (cursor ? [...prev, ...mapped] : mapped));
+          setNextCursor(res.has_next ? res.next_cursor : null);
+        } else {
+          const data = await apiRequest<CommentModel[]>(`/v1/pulse/${targetId}/comments`, {
+            token,
+          });
+          setComments(data);
+          setNextCursor(null);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Please try again.';
+        showToast({ kind: 'error', title: 'Could not load comments', description: msg });
+      } finally {
+        setLoading(false);
+      }
+    },
+    [demoMode, isTripMode, showToast, targetId, token, tripId],
+  );
 
   useEffect(() => {
-    if (visible && post) {
+    if (visible && targetId) {
       void loadComments();
     } else {
       setDraft('');
+      setNextCursor(null);
     }
-  }, [loadComments, post, visible]);
+  }, [loadComments, targetId, visible]);
 
   const handleSubmit = async () => {
     const clean = draft.trim();
-    if (!post || clean.length === 0 || submitting) return;
+    if (!targetId || clean.length === 0 || submitting) return;
     setSubmitting(true);
     try {
       if (token && !demoMode) {
-        const created = await apiRequest<CommentModel>(`/v1/pulse/${post.id}/comments`, {
-          method: 'POST',
-          token,
-          body: { body: clean },
-        });
-        setComments((prev) => [...prev, created]);
+        if (isTripMode && tripId) {
+          const created = await apiRequest<{
+            id: string;
+            trip_id: string;
+            author_handle: string | null;
+            author_name: string;
+            body: string;
+            time_bucket: string;
+          }>(`/v1/trips/${tripId}/comments`, {
+            method: 'POST',
+            token,
+            body: { body: clean },
+          });
+          setComments((prev) => [
+            {
+              id: created.id,
+              post_id: created.trip_id,
+              author_handle: created.author_handle ?? '',
+              author_name: created.author_name,
+              body: created.body,
+              time_bucket: created.time_bucket,
+            },
+            ...prev,
+          ]);
+        } else {
+          const created = await apiRequest<CommentModel>(`/v1/pulse/${targetId}/comments`, {
+            method: 'POST',
+            token,
+            body: { body: clean },
+          });
+          setComments((prev) => [...prev, created]);
+        }
       } else {
         setComments((prev) => [
           ...prev,
           {
             id: `local_${Date.now()}`,
-            post_id: post.id,
+            post_id: targetId,
             author_handle: profile?.handle ?? 'you',
             author_name: profile?.display_name ?? 'You',
             body: clean,
@@ -100,10 +167,13 @@ export function CommentsSheet({
   };
 
   const handleDelete = async (commentId: string) => {
-    if (!post) return;
+    if (!targetId) return;
     try {
       if (token && !demoMode) {
-        await apiRequest<{ deleted: boolean }>(`/v1/pulse/${post.id}/comments/${commentId}`, {
+        const endpoint = isTripMode
+          ? `/v1/comments/${commentId}`
+          : `/v1/pulse/${targetId}/comments/${commentId}`;
+        await apiRequest<{ deleted: boolean }>(endpoint, {
           method: 'DELETE',
           token,
         });
@@ -127,7 +197,11 @@ export function CommentsSheet({
           <View style={styles.header}>
             <View style={{ flex: 1 }}>
               <Text style={styles.title}>Comments</Text>
-              {post ? (
+              {isTripMode && tripTitle ? (
+                <Text style={styles.subtitle} numberOfLines={1}>
+                  {tripTitle}
+                </Text>
+              ) : post ? (
                 <Text style={styles.subtitle} numberOfLines={1}>
                   {post.spot_name} · {post.author_name}
                 </Text>
@@ -145,7 +219,9 @@ export function CommentsSheet({
               <Text style={styles.empty}>No comments yet. Start the conversation.</Text>
             ) : (
               comments.map((item) => {
-                const isMine = item.author_handle === profile?.handle;
+                const canDelete =
+                  item.author_handle === profile?.handle ||
+                  (isTripMode && Boolean(tripOwnerHandle) && tripOwnerHandle === profile?.handle);
                 return (
                   <View key={item.id} style={styles.commentRow}>
                     <Avatar name={item.author_name} size={30} />
@@ -156,7 +232,7 @@ export function CommentsSheet({
                       </View>
                       <Text style={styles.body}>{item.body}</Text>
                     </View>
-                    {isMine ? (
+                    {canDelete ? (
                       <Pressable
                         onPress={() => void handleDelete(item.id)}
                         hitSlop={8}
@@ -170,6 +246,15 @@ export function CommentsSheet({
                 );
               })
             )}
+            {nextCursor ? (
+              <Pressable
+                onPress={() => void loadComments(nextCursor)}
+                style={styles.loadMoreBtn}
+                disabled={loading}
+              >
+                <Text style={styles.loadMoreText}>Load older comments</Text>
+              </Pressable>
+            ) : null}
           </ScrollView>
 
           <View style={styles.composer}>
@@ -274,6 +359,16 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   deleteBtn: { padding: 4 },
+  loadMoreBtn: {
+    alignItems: 'center',
+    paddingVertical: 10,
+  },
+  loadMoreText: {
+    fontFamily: theme.font.family,
+    color: theme.colors.accent,
+    fontSize: 12,
+    fontWeight: '500',
+  },
   composer: {
     flexDirection: 'row',
     alignItems: 'center',

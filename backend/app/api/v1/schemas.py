@@ -257,6 +257,38 @@ class TripPointBatchResponse(BaseModel):
     total_points: int
 
 
+class FollowResponse(BaseModel):
+    following: bool
+    follower_count: int
+
+
+class TripLikeResponse(BaseModel):
+    trip_id: str
+    liked: bool
+    like_count: int
+
+
+class TripCommentCreateRequest(BaseModel):
+    body: str = Field(min_length=1, max_length=400)
+
+
+class TripCommentDto(BaseModel):
+    id: str
+    trip_id: str
+    user_id: str
+    author_handle: str | None = None
+    author_name: str
+    body: str
+    time_bucket: str
+
+
+class PaginatedTripCommentsResponse(BaseModel):
+    items: list[TripCommentDto]
+    next_cursor: str | None = None
+    has_next: bool
+    limit: int
+
+
 class TripFeedItemDto(BaseModel):
     id: str
     author_handle: str | None = None
@@ -271,6 +303,7 @@ class TripFeedItemDto(BaseModel):
     elevation_gain_m: float
     like_count: int
     comment_count: int
+    viewer_has_liked: bool = False
     started_bucket: str
     ended_bucket: str | None = None
 
@@ -305,8 +338,10 @@ class TripCompleteResponse(BaseModel):
 class PaginatedTripsFeedResponse(BaseModel):
     items: list[TripFeedItemDto]
     total: int
-    page: int
-    page_size: int
+    page: int = 1
+    page_size: int = 20
+    limit: int = 20
+    next_cursor: str | None = None
     has_next: bool
 
 

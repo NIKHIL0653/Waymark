@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import math
 import uuid
 from collections.abc import Sequence
@@ -10,8 +12,20 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationDomainError
-from app.domain.models import Badge, Trip, TripPoint, TripPointBatch, TripVisibility
-from app.domain.privacy import PrivacySanitizer, haversine_meters, trim_route_privacy_buffer
+from app.domain.models import (
+    Badge,
+    Trip,
+    TripCommentRecord,
+    TripPoint,
+    TripPointBatch,
+    TripVisibility,
+)
+from app.domain.privacy import (
+    PrivacySanitizer,
+    bucket_relative_time,
+    haversine_meters,
+    trim_route_privacy_buffer,
+)
 from app.domain.quest_evaluation import Coordinate, EvaluationResult, QuestEvaluationService
 from app.infra.store import InMemoryStore
 
@@ -24,6 +38,32 @@ QUEST_EVAL_LEASE_SECONDS = 60
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def _encode_cursor(ts: datetime, item_id: str) -> str:
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=UTC)
+    payload = json.dumps({"t": ts.isoformat(), "id": item_id}, separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+
+
+def _decode_cursor(cursor: str) -> tuple[datetime, str]:
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        raw = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+        ts = datetime.fromisoformat(str(raw["t"]))
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=UTC)
+        item_id = str(raw["id"])
+        if not item_id:
+            raise ValueError("empty cursor id")
+        return ts, item_id
+    except Exception as exc:
+        raise ValidationDomainError(
+            "Invalid pagination cursor.",
+            code="invalid_cursor",
+            status_code=400,
+        ) from exc
 
 
 def compute_elevation_gain_m(points: Sequence[TripPoint]) -> float:
@@ -188,6 +228,47 @@ class TripRepository(Protocol):
     def release_quest_evaluation_claim(self, *, trip_id: str, claimed_at: datetime) -> None: ...
 
     def list_public_feed(self, *, page: int, page_size: int) -> tuple[list[Trip], int]: ...
+
+    def list_feed_cursor(
+        self,
+        *,
+        scope: str,
+        viewer_id: str | None,
+        following_ids: set[str],
+        blocked_ids: set[str],
+        cursor_ts: datetime | None,
+        cursor_id: str | None,
+        limit: int,
+    ) -> tuple[list[Trip], int, bool]: ...
+
+    def set_trip_like(self, *, trip_id: str, user_id: str, liked: bool) -> int: ...
+
+    def get_liked_trip_ids(self, *, user_id: str, trip_ids: Sequence[str]) -> set[str]: ...
+
+    def add_trip_comment(
+        self,
+        *,
+        trip_id: str,
+        user_id: str,
+        author_handle: str | None,
+        author_name: str,
+        body: str,
+        created_at: datetime,
+    ) -> TripCommentRecord: ...
+
+    def list_trip_comments(
+        self,
+        *,
+        trip_id: str,
+        blocked_ids: set[str],
+        cursor_ts: datetime | None,
+        cursor_id: str | None,
+        limit: int,
+    ) -> tuple[list[TripCommentRecord], bool]: ...
+
+    def delete_trip_comment(
+        self, *, comment_id: str, actor_id: str, deleted_at: datetime
+    ) -> str: ...
 
 
 class InMemoryTripRepository:
@@ -404,10 +485,154 @@ class InMemoryTripRepository:
                 for t in self._store.trips.values()
                 if t.visibility == "public" and t.status == "published"
             ]
-        public_trips.sort(key=lambda t: t.started_at, reverse=True)
+        public_trips.sort(key=lambda t: (t.started_at, t.id), reverse=True)
         total = len(public_trips)
         start = (page - 1) * page_size
         return public_trips[start : start + page_size], total
+
+    def list_feed_cursor(
+        self,
+        *,
+        scope: str,
+        viewer_id: str | None,
+        following_ids: set[str],
+        blocked_ids: set[str],
+        cursor_ts: datetime | None,
+        cursor_id: str | None,
+        limit: int,
+    ) -> tuple[list[Trip], int, bool]:
+        with self._store.lock:
+            candidates: list[Trip] = []
+            for t in self._store.trips.values():
+                if t.status != "published":
+                    continue
+                if t.user_id in blocked_ids:
+                    continue
+                if scope == "following":
+                    if viewer_id is None:
+                        continue
+                    is_own = t.user_id == viewer_id
+                    is_followed = t.user_id in following_ids
+                    if not (is_own or (is_followed and t.visibility in {"public", "followers"})):
+                        continue
+                else:
+                    if t.visibility != "public":
+                        continue
+                candidates.append(t)
+        candidates.sort(key=lambda t: (t.started_at, t.id), reverse=True)
+        total = len(candidates)
+        if cursor_ts is not None and cursor_id is not None:
+            candidates = [
+                t for t in candidates if (t.started_at, t.id) < (cursor_ts, cursor_id)
+            ]
+        page_items = candidates[: limit + 1]
+        has_next = len(page_items) > limit
+        return page_items[:limit], total, has_next
+
+    def set_trip_like(self, *, trip_id: str, user_id: str, liked: bool) -> int:
+        with self._store.lock:
+            trip = self._store.trips.get(trip_id)
+            if trip is None:
+                raise NotFoundError("Trip not found.")
+            likers = self._store.trip_likes_by_trip.setdefault(trip_id, set())
+            changed = False
+            if liked and user_id not in likers:
+                likers.add(user_id)
+                changed = True
+            elif not liked and user_id in likers:
+                likers.discard(user_id)
+                changed = True
+            if changed:
+                next_count = max(0, trip.like_count + (1 if liked else -1))
+                trip = trip.model_copy(update={"like_count": next_count})
+                self._store.trips[trip_id] = trip
+            return trip.like_count
+
+    def get_liked_trip_ids(self, *, user_id: str, trip_ids: Sequence[str]) -> set[str]:
+        with self._store.lock:
+            return {
+                tid
+                for tid in trip_ids
+                if user_id in self._store.trip_likes_by_trip.get(tid, set())
+            }
+
+    def add_trip_comment(
+        self,
+        *,
+        trip_id: str,
+        user_id: str,
+        author_handle: str | None,
+        author_name: str,
+        body: str,
+        created_at: datetime,
+    ) -> TripCommentRecord:
+        with self._store.lock:
+            trip = self._store.trips.get(trip_id)
+            if trip is None:
+                raise NotFoundError("Trip not found.")
+            record = TripCommentRecord(
+                id=str(uuid.uuid4()),
+                trip_id=trip_id,
+                user_id=user_id,
+                author_handle=author_handle,
+                author_name=author_name,
+                body=body,
+                created_at=created_at,
+            )
+            self._store.trip_comments_by_trip.setdefault(trip_id, []).append(record)
+            self._store.trip_comment_index[record.id] = trip_id
+            self._store.trips[trip_id] = trip.model_copy(
+                update={"comment_count": trip.comment_count + 1}
+            )
+            return record
+
+    def list_trip_comments(
+        self,
+        *,
+        trip_id: str,
+        blocked_ids: set[str],
+        cursor_ts: datetime | None,
+        cursor_id: str | None,
+        limit: int,
+    ) -> tuple[list[TripCommentRecord], bool]:
+        with self._store.lock:
+            items = [
+                c
+                for c in self._store.trip_comments_by_trip.get(trip_id, [])
+                if c.deleted_at is None and c.user_id not in blocked_ids
+            ]
+        items.sort(key=lambda c: (c.created_at, c.id), reverse=True)
+        if cursor_ts is not None and cursor_id is not None:
+            items = [c for c in items if (c.created_at, c.id) < (cursor_ts, cursor_id)]
+        page_items = items[: limit + 1]
+        has_next = len(page_items) > limit
+        return page_items[:limit], has_next
+
+    def delete_trip_comment(
+        self, *, comment_id: str, actor_id: str, deleted_at: datetime
+    ) -> str:
+        with self._store.lock:
+            trip_id = self._store.trip_comment_index.get(comment_id)
+            if trip_id is None:
+                raise NotFoundError("Comment not found.")
+            trip = self._store.trips.get(trip_id)
+            if trip is None:
+                raise NotFoundError("Trip not found.")
+            comments = self._store.trip_comments_by_trip.get(trip_id, [])
+            idx = next(
+                (i for i, c in enumerate(comments) if c.id == comment_id and c.deleted_at is None),
+                None,
+            )
+            if idx is None:
+                raise NotFoundError("Comment not found.")
+            target = comments[idx]
+            if target.user_id != actor_id and trip.user_id != actor_id:
+                raise ForbiddenError("Only the comment author or trip owner can delete this comment.")
+            comments[idx] = target.model_copy(update={"deleted_at": deleted_at})
+            self._store.trips[trip_id] = trip.model_copy(
+                update={"comment_count": max(0, trip.comment_count - 1)}
+            )
+            return trip_id
 
 
 class PostGISTripRepository:
@@ -802,6 +1027,263 @@ class PostGISTripRepository:
             )
             return [_row_to_trip(r) for r in rows], total
 
+    def list_feed_cursor(
+        self,
+        *,
+        scope: str,
+        viewer_id: str | None,
+        following_ids: set[str],
+        blocked_ids: set[str],
+        cursor_ts: datetime | None,
+        cursor_id: str | None,
+        limit: int,
+    ) -> tuple[list[Trip], int, bool]:
+        from sqlalchemy import and_, func, or_, select, tuple_
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import TripRow
+
+        with session_scope(self._session_factory) as session:
+            filters: list[Any] = [TripRow.status == "published"]
+            if blocked_ids:
+                blocked_uuids = [uuid.UUID(b) for b in blocked_ids]
+                filters.append(TripRow.user_id.notin_(blocked_uuids))
+            if scope == "following":
+                if viewer_id is None:
+                    return [], 0, False
+                viewer_uuid = uuid.UUID(viewer_id)
+                follow_uuids = [uuid.UUID(f) for f in following_ids]
+                conds = [TripRow.user_id == viewer_uuid]
+                if follow_uuids:
+                    conds.append(
+                        and_(
+                            TripRow.user_id.in_(follow_uuids),
+                            TripRow.visibility.in_(["public", "followers"]),
+                        )
+                    )
+                filters.append(or_(*conds))
+            else:
+                filters.append(TripRow.visibility == "public")
+
+            base = select(TripRow).where(*filters)
+            total = int(
+                session.execute(select(func.count()).select_from(base.subquery())).scalar_one()
+            )
+            paged = base
+            if cursor_ts is not None and cursor_id is not None:
+                paged = paged.where(
+                    tuple_(TripRow.started_at, TripRow.id)
+                    < (cursor_ts, uuid.UUID(cursor_id))
+                )
+            rows = (
+                session.execute(
+                    paged.order_by(TripRow.started_at.desc(), TripRow.id.desc()).limit(limit + 1)
+                )
+                .scalars()
+                .all()
+            )
+            has_next = len(rows) > limit
+            return [_row_to_trip(r) for r in rows[:limit]], total, has_next
+
+    def set_trip_like(self, *, trip_id: str, user_id: str, liked: bool) -> int:
+        from sqlalchemy import delete, select
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import LikeRow, TripRow
+
+        try:
+            trip_uuid = uuid.UUID(trip_id)
+            user_uuid = uuid.UUID(user_id)
+        except ValueError as exc:
+            raise NotFoundError("Trip not found.") from exc
+
+        with session_scope(self._session_factory) as session:
+            trip = session.execute(
+                select(TripRow).where(TripRow.id == trip_uuid).with_for_update()
+            ).scalar_one_or_none()
+            if trip is None:
+                raise NotFoundError("Trip not found.")
+            if liked:
+                inserted = session.execute(
+                    pg_insert(LikeRow)
+                    .values(user_id=user_uuid, trip_id=trip_uuid)
+                    .on_conflict_do_nothing(index_elements=["user_id", "trip_id"])
+                    .returning(LikeRow.user_id)
+                ).scalar_one_or_none()
+                if inserted is not None:
+                    trip.like_count = int(trip.like_count or 0) + 1
+            else:
+                deleted = session.execute(
+                    delete(LikeRow)
+                    .where(LikeRow.user_id == user_uuid, LikeRow.trip_id == trip_uuid)
+                    .returning(LikeRow.user_id)
+                ).scalar_one_or_none()
+                if deleted is not None:
+                    trip.like_count = max(0, int(trip.like_count or 0) - 1)
+            session.flush()
+            return int(trip.like_count)
+
+    def get_liked_trip_ids(self, *, user_id: str, trip_ids: Sequence[str]) -> set[str]:
+        from sqlalchemy import select
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import LikeRow
+
+        if not trip_ids:
+            return set()
+        try:
+            user_uuid = uuid.UUID(user_id)
+            trip_uuids = [uuid.UUID(t) for t in trip_ids]
+        except ValueError:
+            return set()
+        with session_scope(self._session_factory) as session:
+            rows = session.execute(
+                select(LikeRow.trip_id).where(
+                    LikeRow.user_id == user_uuid,
+                    LikeRow.trip_id.in_(trip_uuids),
+                )
+            ).scalars()
+            return {str(tid) for tid in rows}
+
+    def add_trip_comment(
+        self,
+        *,
+        trip_id: str,
+        user_id: str,
+        author_handle: str | None,
+        author_name: str,
+        body: str,
+        created_at: datetime,
+    ) -> TripCommentRecord:
+        from sqlalchemy import select
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import TripCommentRow, TripRow
+
+        try:
+            trip_uuid = uuid.UUID(trip_id)
+            user_uuid = uuid.UUID(user_id)
+        except ValueError as exc:
+            raise NotFoundError("Trip not found.") from exc
+
+        comment_uuid = uuid.uuid4()
+        with session_scope(self._session_factory) as session:
+            trip = session.execute(
+                select(TripRow).where(TripRow.id == trip_uuid).with_for_update()
+            ).scalar_one_or_none()
+            if trip is None:
+                raise NotFoundError("Trip not found.")
+            row = TripCommentRow(
+                id=comment_uuid,
+                trip_id=trip_uuid,
+                user_id=user_uuid,
+                body=body,
+                created_at=created_at,
+            )
+            session.add(row)
+            trip.comment_count = int(trip.comment_count or 0) + 1
+            session.flush()
+        return TripCommentRecord(
+            id=str(comment_uuid),
+            trip_id=trip_id,
+            user_id=user_id,
+            author_handle=author_handle,
+            author_name=author_name,
+            body=body,
+            created_at=created_at,
+        )
+
+    def list_trip_comments(
+        self,
+        *,
+        trip_id: str,
+        blocked_ids: set[str],
+        cursor_ts: datetime | None,
+        cursor_id: str | None,
+        limit: int,
+    ) -> tuple[list[TripCommentRecord], bool]:
+        from sqlalchemy import select, tuple_
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import TripCommentRow
+
+        try:
+            trip_uuid = uuid.UUID(trip_id)
+        except ValueError:
+            return [], False
+        with session_scope(self._session_factory) as session:
+            stmt = select(TripCommentRow).where(
+                TripCommentRow.trip_id == trip_uuid,
+                TripCommentRow.deleted_at.is_(None),
+            )
+            if blocked_ids:
+                stmt = stmt.where(TripCommentRow.user_id.notin_([uuid.UUID(b) for b in blocked_ids]))
+            if cursor_ts is not None and cursor_id is not None:
+                stmt = stmt.where(
+                    tuple_(TripCommentRow.created_at, TripCommentRow.id)
+                    < (cursor_ts, uuid.UUID(cursor_id))
+                )
+            rows = (
+                session.execute(
+                    stmt.order_by(
+                        TripCommentRow.created_at.desc(), TripCommentRow.id.desc()
+                    ).limit(limit + 1)
+                )
+                .scalars()
+                .all()
+            )
+            has_next = len(rows) > limit
+            records = [
+                TripCommentRecord(
+                    id=str(r.id),
+                    trip_id=str(r.trip_id),
+                    user_id=str(r.user_id),
+                    author_handle=None,
+                    author_name="Explorer",
+                    body=str(r.body),
+                    created_at=r.created_at,
+                    deleted_at=r.deleted_at,
+                )
+                for r in rows[:limit]
+            ]
+            return records, has_next
+
+    def delete_trip_comment(
+        self, *, comment_id: str, actor_id: str, deleted_at: datetime
+    ) -> str:
+        from sqlalchemy import select
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import TripCommentRow, TripRow
+
+        try:
+            comment_uuid = uuid.UUID(comment_id)
+        except ValueError as exc:
+            raise NotFoundError("Comment not found.") from exc
+        with session_scope(self._session_factory) as session:
+            comment = session.execute(
+                select(TripCommentRow)
+                .where(
+                    TripCommentRow.id == comment_uuid,
+                    TripCommentRow.deleted_at.is_(None),
+                )
+                .with_for_update()
+            ).scalar_one_or_none()
+            if comment is None:
+                raise NotFoundError("Comment not found.")
+            trip = session.execute(
+                select(TripRow).where(TripRow.id == comment.trip_id).with_for_update()
+            ).scalar_one_or_none()
+            if trip is None:
+                raise NotFoundError("Trip not found.")
+            if str(comment.user_id) != actor_id and str(trip.user_id) != actor_id:
+                raise ForbiddenError("Only the comment author or trip owner can delete this comment.")
+            comment.deleted_at = deleted_at
+            trip.comment_count = max(0, int(trip.comment_count or 0) - 1)
+            session.flush()
+            return str(trip.id)
+
 
 def _row_to_trip(row: Any) -> Trip:
     return Trip(
@@ -910,16 +1392,155 @@ class TripService:
             "xp_earned": eval_result.xp_earned,
         }
 
-    def list_feed(self, *, page: int = 1, page_size: int = 20) -> dict[str, Any]:
-        trips, total = self._repo.list_public_feed(page=page, page_size=page_size)
-        items = [self._serialize_feed_item(t) for t in trips]
+    def list_feed(
+        self,
+        *,
+        scope: str = "discover",
+        cursor: str | None = None,
+        limit: int = 20,
+        page: int = 1,
+        page_size: int = 20,
+        viewer_id: str | None = None,
+    ) -> dict[str, Any]:
+        cursor_ts: datetime | None = None
+        cursor_id: str | None = None
+        if cursor:
+            cursor_ts, cursor_id = _decode_cursor(cursor)
+
+        with self._store.lock:
+            following_ids = (
+                set(self._store.follows_by_user.get(viewer_id, set())) if viewer_id else set()
+            )
+            blocked_ids = (
+                set(self._store.blocks_by_user.get(viewer_id, set())) if viewer_id else set()
+            )
+
+        effective_limit = max(1, min(limit, 50))
+        if cursor is not None or scope == "following" or viewer_id is not None or page == 1:
+            trips, total, has_next = self._repo.list_feed_cursor(
+                scope=scope,
+                viewer_id=viewer_id,
+                following_ids=following_ids,
+                blocked_ids=blocked_ids,
+                cursor_ts=cursor_ts,
+                cursor_id=cursor_id,
+                limit=effective_limit,
+            )
+        else:
+            trips, total = self._repo.list_public_feed(page=page, page_size=page_size)
+            has_next = page * page_size < total
+
+        liked_ids = (
+            self._repo.get_liked_trip_ids(
+                user_id=viewer_id,
+                trip_ids=[t.id for t in trips],
+            )
+            if viewer_id
+            else set()
+        )
+        items = [
+            self._serialize_feed_item(t, viewer_has_liked=(t.id in liked_ids)) for t in trips
+        ]
+        next_cursor = (
+            _encode_cursor(trips[-1].started_at, trips[-1].id)
+            if has_next and trips
+            else None
+        )
         return {
             "items": items,
             "total": total,
             "page": page,
             "page_size": page_size,
-            "has_next": page * page_size < total,
+            "limit": effective_limit,
+            "next_cursor": next_cursor,
+            "has_next": has_next,
         }
+
+    def like_trip(self, *, trip_id: str, user_id: str) -> dict[str, Any]:
+        trip = self._repo.get_trip(trip_id)
+        if trip is None:
+            raise NotFoundError("Trip not found.")
+        if not self._can_view(trip, viewer_id=user_id):
+            raise ForbiddenError("You do not have permission to like this trip.")
+        like_count = self._repo.set_trip_like(trip_id=trip_id, user_id=user_id, liked=True)
+        return {"trip_id": trip_id, "liked": True, "like_count": like_count}
+
+    def unlike_trip(self, *, trip_id: str, user_id: str) -> dict[str, Any]:
+        trip = self._repo.get_trip(trip_id)
+        if trip is None:
+            raise NotFoundError("Trip not found.")
+        like_count = self._repo.set_trip_like(trip_id=trip_id, user_id=user_id, liked=False)
+        return {"trip_id": trip_id, "liked": False, "like_count": like_count}
+
+    def list_comments(
+        self,
+        *,
+        trip_id: str,
+        viewer_id: str | None,
+        cursor: str | None = None,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        trip = self._repo.get_trip(trip_id)
+        if trip is None:
+            raise NotFoundError("Trip not found.")
+        if not self._can_view(trip, viewer_id=viewer_id):
+            raise ForbiddenError("You do not have permission to view comments on this trip.")
+        cursor_ts: datetime | None = None
+        cursor_id: str | None = None
+        if cursor:
+            cursor_ts, cursor_id = _decode_cursor(cursor)
+        with self._store.lock:
+            blocked_ids = (
+                set(self._store.blocks_by_user.get(viewer_id, set())) if viewer_id else set()
+            )
+        effective_limit = max(1, min(limit, 50))
+        records, has_next = self._repo.list_trip_comments(
+            trip_id=trip_id,
+            blocked_ids=blocked_ids,
+            cursor_ts=cursor_ts,
+            cursor_id=cursor_id,
+            limit=effective_limit,
+        )
+        items = [self._serialize_comment(c) for c in records]
+        next_cursor = (
+            _encode_cursor(records[-1].created_at, records[-1].id)
+            if has_next and records
+            else None
+        )
+        return {
+            "items": items,
+            "next_cursor": next_cursor,
+            "has_next": has_next,
+            "limit": effective_limit,
+        }
+
+    def add_comment(self, *, trip_id: str, user_id: str, body: str) -> dict[str, Any]:
+        clean = body.strip()
+        if not (1 <= len(clean) <= 400):
+            raise ValidationDomainError("Comment must be between 1 and 400 characters.")
+        trip = self._repo.get_trip(trip_id)
+        if trip is None:
+            raise NotFoundError("Trip not found.")
+        if not self._can_view(trip, viewer_id=user_id):
+            raise ForbiddenError("You do not have permission to comment on this trip.")
+        handle, name, _ = self._author_info(user_id)
+        record = self._repo.add_trip_comment(
+            trip_id=trip_id,
+            user_id=user_id,
+            author_handle=handle,
+            author_name=name,
+            body=clean,
+            created_at=_utcnow(),
+        )
+        return self._serialize_comment(record)
+
+    def delete_comment(self, *, comment_id: str, user_id: str) -> dict[str, Any]:
+        self._repo.delete_trip_comment(
+            comment_id=comment_id,
+            actor_id=user_id,
+            deleted_at=_utcnow(),
+        )
+        return {"deleted": True, "comment_id": comment_id}
 
     def get_trip_detail(self, *, trip_id: str, viewer_id: str | None) -> dict[str, Any]:
         trip = self._repo.get_trip(trip_id)
@@ -949,13 +1570,33 @@ class TripService:
             return None, "Explorer", "pine_compass"
         return profile.handle, profile.display_name, profile.avatar_preset_id
 
-    def _serialize_feed_item(self, trip: Trip) -> dict[str, Any]:
+    def _serialize_feed_item(
+        self, trip: Trip, *, viewer_has_liked: bool = False
+    ) -> dict[str, Any]:
         handle, name, avatar = self._author_info(trip.user_id)
         return PrivacySanitizer.sanitize_trip_feed_item(
             trip,
             author_handle=handle,
             author_name=name,
             author_avatar_preset=avatar,
+            viewer_has_liked=viewer_has_liked,
+        )
+
+    def _serialize_comment(self, record: TripCommentRecord) -> dict[str, Any]:
+        handle = record.author_handle
+        name = record.author_name
+        if handle is None and name == "Explorer":
+            handle, name, _ = self._author_info(record.user_id)
+        return PrivacySanitizer.sanitize_comment(
+            {
+                "id": record.id,
+                "trip_id": record.trip_id,
+                "user_id": record.user_id,
+                "author_handle": handle,
+                "author_name": name,
+                "body": record.body,
+                "time_bucket": bucket_relative_time(record.created_at),
+            }
         )
 
     def _serialize_detail(self, trip: Trip, *, viewer_id: str | None) -> dict[str, Any]:

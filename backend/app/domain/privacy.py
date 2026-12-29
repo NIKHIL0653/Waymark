@@ -177,6 +177,7 @@ class PrivacySanitizer:
         author_handle: str | None,
         author_name: str,
         author_avatar_preset: str = "pine_compass",
+        viewer_has_liked: bool = False,
     ) -> dict[str, Any]:
         """Public feed payload: returns feed_polyline ONLY (never raw points, route_geom, or detail_polyline)."""
         payload: dict[str, Any] = {
@@ -193,6 +194,7 @@ class PrivacySanitizer:
             "elevation_gain_m": round(trip.elevation_gain_m, 2),
             "like_count": trip.like_count,
             "comment_count": trip.comment_count,
+            "viewer_has_liked": viewer_has_liked,
             "started_bucket": bucket_relative_time(trip.started_at),
             "ended_bucket": bucket_relative_time(trip.ended_at) if trip.ended_at else None,
         }

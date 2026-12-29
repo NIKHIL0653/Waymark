@@ -56,6 +56,17 @@ class CommentRecord(BaseModel):
     deleted_at: datetime | None = None
 
 
+class TripCommentRecord(BaseModel):
+    id: str
+    trip_id: str
+    user_id: str
+    author_handle: str | None = None
+    author_name: str
+    body: str
+    created_at: datetime
+    deleted_at: datetime | None = None
+
+
 class NotificationRecord(BaseModel):
     id: str
     recipient_id: str

@@ -28,6 +28,7 @@ from app.api.v1.schemas import (
     ReportCreateRequest,
     SignupRequest,
     SpotNominationRequest,
+    TripCommentCreateRequest,
     TripPointBatchRequest,
 )
 from app.core.errors import AuthenticationError, DomainError
@@ -498,22 +499,22 @@ def get_public_profile(
     return _ok(request, _profile_service(request).get_public_profile_by_handle(handle))
 
 
-@router.post("/users/{handle}/follow", response_model=ApiEnvelope)
+@router.post("/users/{user_id_or_handle}/follow", response_model=ApiEnvelope)
 def follow_user(
-    handle: str,
+    user_id_or_handle: str,
     request: Request,
     user_id: str = Depends(require_user_id),
 ) -> ApiEnvelope:
-    return _ok(request, _social_service(request).follow(user_id, handle))
+    return _ok(request, _social_service(request).follow(user_id, user_id_or_handle))
 
 
-@router.delete("/users/{handle}/follow", response_model=ApiEnvelope)
+@router.delete("/users/{user_id_or_handle}/follow", response_model=ApiEnvelope)
 def unfollow_user(
-    handle: str,
+    user_id_or_handle: str,
     request: Request,
     user_id: str = Depends(require_user_id),
 ) -> ApiEnvelope:
-    return _ok(request, _social_service(request).unfollow(user_id, handle))
+    return _ok(request, _social_service(request).unfollow(user_id, user_id_or_handle))
 
 
 @router.post("/users/{handle}/block", response_model=ApiEnvelope)
@@ -775,12 +776,94 @@ def complete_trip(
 @router.get("/trips/feed", response_model=ApiEnvelope)
 def get_trips_feed(
     request: Request,
+    scope: str = Query(default="discover", pattern="^(following|discover)$"),
+    cursor: str | None = Query(default=None, max_length=256),
+    limit: int | None = Query(default=None, ge=1, le=50),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=50),
     user_id: str | None = Depends(optional_user_id),
 ) -> ApiEnvelope:
-    del user_id
-    return _ok(request, _trip_service(request).list_feed(page=page, page_size=page_size))
+    effective_limit = limit if limit is not None else page_size
+    return _ok(
+        request,
+        _trip_service(request).list_feed(
+            scope=scope,
+            cursor=cursor,
+            limit=effective_limit,
+            page=page,
+            page_size=page_size,
+            viewer_id=user_id,
+        ),
+    )
+
+
+@router.post("/trips/{trip_id}/like", response_model=ApiEnvelope)
+def like_trip(
+    trip_id: str,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _trip_service(request).like_trip(trip_id=trip_id, user_id=user_id))
+
+
+@router.delete("/trips/{trip_id}/like", response_model=ApiEnvelope)
+def unlike_trip(
+    trip_id: str,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(request, _trip_service(request).unlike_trip(trip_id=trip_id, user_id=user_id))
+
+
+@router.get("/trips/{trip_id}/comments", response_model=ApiEnvelope)
+def list_trip_comments(
+    trip_id: str,
+    request: Request,
+    cursor: str | None = Query(default=None, max_length=256),
+    limit: int = Query(default=20, ge=1, le=50),
+    user_id: str | None = Depends(optional_user_id),
+) -> ApiEnvelope:
+    return _ok(
+        request,
+        _trip_service(request).list_comments(
+            trip_id=trip_id,
+            viewer_id=user_id,
+            cursor=cursor,
+            limit=limit,
+        ),
+    )
+
+
+@router.post("/trips/{trip_id}/comments", response_model=ApiEnvelope)
+def add_trip_comment(
+    trip_id: str,
+    body: TripCommentCreateRequest,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(
+        request,
+        _trip_service(request).add_comment(
+            trip_id=trip_id,
+            user_id=user_id,
+            body=body.body,
+        ),
+    )
+
+
+@router.delete("/comments/{comment_id}", response_model=ApiEnvelope)
+def delete_trip_comment(
+    comment_id: str,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(
+        request,
+        _trip_service(request).delete_comment(
+            comment_id=comment_id,
+            user_id=user_id,
+        ),
+    )
 
 
 @router.get("/trips/{trip_id}", response_model=ApiEnvelope)

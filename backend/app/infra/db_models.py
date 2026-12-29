@@ -351,3 +351,80 @@ class TripPointBatchRow(Base):
     )
 
     trip: Mapped[TripRow] = relationship(back_populates="batches")
+
+
+class FollowRow(Base):
+    """M5 social graph directed follow edge (`app.follows`)."""
+
+    __tablename__ = "follows"
+    __table_args__ = (
+        CheckConstraint("follower_id <> followee_id", name="ck_follows_no_self_follow"),
+        Index("idx_follows_followee", "followee_id"),
+        {"schema": "app"},
+    )
+
+    follower_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("app.users_profile.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    followee_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("app.users_profile.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class LikeRow(Base):
+    """M5 idempotent trip like (`app.likes`)."""
+
+    __tablename__ = "likes"
+    __table_args__ = (
+        Index("idx_likes_trip_id", "trip_id"),
+        {"schema": "app"},
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("app.users_profile.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    trip_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("app.trips.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class TripCommentRow(Base):
+    """M5 soft-deletable trip comments (`app.trip_comments`)."""
+
+    __tablename__ = "trip_comments"
+    __table_args__ = (
+        CheckConstraint("char_length(btrim(body)) >= 1", name="ck_trip_comments_body_nonempty"),
+        Index("idx_trip_comments_trip_created", "trip_id", "created_at", "id"),
+        {"schema": "app"},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    trip_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("app.trips.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("app.users_profile.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    body: Mapped[str] = mapped_column(String(400), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

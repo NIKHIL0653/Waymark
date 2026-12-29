@@ -34,6 +34,7 @@ from app.domain.models import (
     SpotNomination,
     TravelingRelic,
     Trip,
+    TripCommentRecord,
     TripPoint,
     TripPointBatch,
     UserBadge,
@@ -198,3 +199,6 @@ class InMemoryStore:
         self.trips: dict[str, Trip] = {}
         self.trip_points_by_trip: dict[str, dict[int, TripPoint]] = {}
         self.trip_point_batches: dict[str, TripPointBatch] = {}
+        self.trip_likes_by_trip: dict[str, set[str]] = {}
+        self.trip_comments_by_trip: dict[str, list[TripCommentRecord]] = {}
+        self.trip_comment_index: dict[str, str] = {}
