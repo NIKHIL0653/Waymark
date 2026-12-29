@@ -5,6 +5,7 @@ import { ApiError, apiRequest, pingBackend, setTokenRefreshHandler } from '@/ser
 import { MediaUploadError, MediaUploadState, uploadMediaPresigned } from '@/services/mediaUpload';
 import {
   isSupabaseAuthConfigured,
+  SupabaseAuthError,
   supabaseRefresh,
   supabaseSignIn,
   supabaseSignOut,
@@ -34,6 +35,22 @@ import {
 
 const STORAGE_KEY = 'waymark_state_v1';
 export const DEMO_MODE_ENABLED = process.env.EXPO_PUBLIC_DEMO_MODE === 'true';
+
+/** Returns true when a JWT's exp claim is missing, expired, or within skewSeconds of expiring. */
+function isJwtExpiringSoon(token: string, skewSeconds = 60): boolean {
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    if (typeof globalThis.atob !== 'function') return false;
+    const decoded = JSON.parse(globalThis.atob(padded)) as { exp?: unknown };
+    if (typeof decoded.exp !== 'number') return false;
+    return decoded.exp <= Math.floor(Date.now() / 1000) + skewSeconds;
+  } catch {
+    return false;
+  }
+}
 
 interface BoardResponse {
   profile: ProfilePublic;
@@ -241,14 +258,69 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
             setSyncError('Could not reach the Waymark server. Check your connection and retry.');
           } else {
             try {
+              let sessionToken = hydratedToken;
+              if (
+                nextHydrated.refreshToken &&
+                isJwtExpiringSoon(hydratedToken)
+              ) {
+                try {
+                  if (nextHydrated.authProvider === 'supabase' && isSupabaseAuthConfigured()) {
+                    const refreshed = await supabaseRefresh(nextHydrated.refreshToken);
+                    sessionToken = refreshed.access_token;
+                    nextHydrated = {
+                      ...nextHydrated,
+                      token: refreshed.access_token,
+                      refreshToken: refreshed.refresh_token,
+                    };
+                    await persist(nextHydrated);
+                  } else {
+                    const refreshed = await apiRequest<{ access_token: string; refresh_token: string }>(
+                      '/v1/auth/refresh',
+                      { method: 'POST', body: { refresh_token: nextHydrated.refreshToken } },
+                    );
+                    sessionToken = refreshed.access_token;
+                    nextHydrated = {
+                      ...nextHydrated,
+                      token: refreshed.access_token,
+                      refreshToken: refreshed.refresh_token,
+                    };
+                    await persist(nextHydrated);
+                  }
+                } catch (refreshErr) {
+                  const isExplicitAuthFailure =
+                    (refreshErr instanceof ApiError &&
+                      (refreshErr.status === 401 || refreshErr.status === 403)) ||
+                    (refreshErr instanceof SupabaseAuthError &&
+                      (refreshErr.status === 400 ||
+                        refreshErr.status === 401 ||
+                        refreshErr.status === 403));
+                  if (isExplicitAuthFailure) {
+                    await AsyncStorage.removeItem(STORAGE_KEY);
+                    await clearOfflineQueue();
+                    if (active) {
+                      setPendingWelcome(false);
+                      setPendingOfflineCount(0);
+                      setSyncError(null);
+                      setState(DEFAULT_STATE);
+                      showToast({
+                        kind: 'info',
+                        title: 'Session expired',
+                        description: 'Please sign in again.',
+                      });
+                    }
+                    return;
+                  }
+                  throw refreshErr;
+                }
+              }
               const [board, nearbyQuests, myBadges, pulse, stories] = await Promise.all([
-                apiRequest<BoardResponse>('/v1/me/board', { token: hydratedToken }),
+                apiRequest<BoardResponse>('/v1/me/board', { token: sessionToken }),
                 apiRequest<PaginatedQuestsResponse>('/v1/quests/nearby?page=1&page_size=50', {
-                  token: hydratedToken,
+                  token: sessionToken,
                 }),
-                apiRequest<UserBadgeModel[]>('/v1/users/me/badges', { token: hydratedToken }),
-                apiRequest<PulsePostModel[]>('/v1/pulse', { token: hydratedToken }),
-                apiRequest<PulsePostModel[]>('/v1/pulse/stories', { token: hydratedToken }),
+                apiRequest<UserBadgeModel[]>('/v1/users/me/badges', { token: sessionToken }),
+                apiRequest<PulsePostModel[]>('/v1/pulse', { token: sessionToken }),
+                apiRequest<PulsePostModel[]>('/v1/pulse/stories', { token: sessionToken }),
               ]);
               if (active) {
                 setSyncError(null);

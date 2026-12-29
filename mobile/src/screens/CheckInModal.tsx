@@ -1163,11 +1163,7 @@ export function CheckInModal({
                 </Text>
               ) : null}
 
-              {saveError ? (
-                <View style={styles.errorBanner}>
-                  <Text style={styles.errorBannerText}>{saveError}</Text>
-                </View>
-              ) : null}
+              {saveError ? <ErrorBanner message={saveError} /> : null}
 
               <Button
                 label={

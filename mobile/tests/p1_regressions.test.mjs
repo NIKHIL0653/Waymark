@@ -230,3 +230,12 @@ test('M6 P1 #4: BoardScreen preserves More sub-tab with Export my data, Sign out
   assert.match(boardSrc, /Sign out/);
   assert.match(boardSrc, /Delete account/);
 });
+
+// M6 P1 #3: BoardScreen Export my data must pass the exportMyData() payload to Share.share with web download fallback
+test('M6 P1 #3: BoardScreen shares exportMyData() JSON payload with web download fallback', () => {
+  const boardSrc = readMobileFile('src/screens/BoardScreen.tsx');
+  assert.match(boardSrc, /const payload = exportMyData\(\);/);
+  assert.match(boardSrc, /Share\.share\(\{\s*message:\s*payload,\s*title:\s*'Waymark data export'\s*\}\)/);
+  assert.match(boardSrc, /anchor\.download\s*=\s*'waymark-export\.json'/);
+  assert.match(boardSrc, /URL\.revokeObjectURL\(url\)/);
+});

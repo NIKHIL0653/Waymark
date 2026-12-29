@@ -57,7 +57,7 @@ export function PulseScreen({
   onPressProfile?: () => void;
 }): React.ReactElement {
   const insets = useSafeAreaInsets();
-  const { profile, pulse, stories, quests, token, demoMode, toggleKudos, refreshFeed } = useApp();
+  const { profile, pulse, stories, quests, token, demoMode, hydrating, toggleKudos, refreshFeed } = useApp();
   const { showToast } = useToast();
   const [refreshing, setRefreshing] = useState(false);
   const [storyViewerOpen, setStoryViewerOpen] = useState(false);
@@ -82,7 +82,7 @@ export function PulseScreen({
   };
 
   useEffect(() => {
-    if (!token || demoMode) return;
+    if (hydrating || !token || demoMode) return;
     void loadRecentTrips();
     apiRequest<string[]>('/v1/users/me/following', { token })
       .then((handles) => setFollowedHandles(handles))
@@ -94,7 +94,7 @@ export function PulseScreen({
         });
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [demoMode, showToast, token]);
+  }, [demoMode, hydrating, showToast, token]);
   const [commentPost, setCommentPost] = useState<PulsePostModel | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -444,19 +444,20 @@ export function PulseScreen({
                   ) : null}
                 </View>
 
-                {/* Full-Bleed Edge-to-Edge Media (real photo or lightweight vector polyline) */}
+                {/* Full-Bleed Edge-to-Edge Media (real photo and/or lightweight vector polyline) */}
                 {photoUrl || (post.route_points && post.route_points.length >= 2) ? (
                   <View style={styles.mediaFull}>
                     {photoUrl ? (
                       <Image source={{ uri: photoUrl }} style={styles.mediaImg} resizeMode="cover" />
-                    ) : (
+                    ) : null}
+                    {post.route_points && post.route_points.length >= 2 ? (
                       <RoutePolyline
                         points={post.route_points as Array<[number, number]>}
                         strokeColor={theme.colors.accent}
-                        height={210}
+                        height={photoUrl ? 140 : 210}
                         accessibilityLabel={`Route preview for ${post.spot_name}`}
                       />
-                    )}
+                    ) : null}
                   </View>
                 ) : null}
 

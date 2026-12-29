@@ -1,4 +1,5 @@
 import { apiRequest, apiRequestWithStatus } from '@/services/api';
+import type { components } from '@/types/api.generated';
 
 export type MediaUploadState = 'idle' | 'uploading' | 'processing' | 'ready' | 'error';
 
@@ -19,12 +20,7 @@ const PUT_TIMEOUT_MS = 30_000;
 const POLL_INTERVAL_MS = 800;
 const MAX_POLL_ATTEMPTS = 10;
 
-interface MediaPresignResponse {
-  media_id: string;
-  upload_url: string;
-  object_key: string;
-  expires_in: number;
-}
+type MediaPresignResponse = components['schemas']['MediaPresignResponse'];
 
 interface MediaFinalizeResponse {
   media_id: string;
@@ -71,20 +67,29 @@ async function putBinaryToPresignedUrl(
   uploadUrl: string,
   blob: Blob,
   contentType: AllowedMediaContentType,
+  requiredHeaders?: Record<string, string>,
 ): Promise<void> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), PUT_TIMEOUT_MS);
+  const headers: Record<string, string> = {
+    'Content-Type': contentType,
+    'x-goog-content-length-range': `1,${MAX_MEDIA_BYTES}`,
+    ...(requiredHeaders ?? {}),
+  };
   try {
     const res = await fetch(uploadUrl, {
       method: 'PUT',
       signal: controller.signal,
-      headers: {
-        'Content-Type': contentType,
-        'x-goog-content-length-range': `1,${MAX_MEDIA_BYTES}`,
-      },
+      headers,
       body: blob,
     });
     if (!res.ok) {
+      if (res.status === 403) {
+        throw new MediaUploadError(
+          'Upload signature or headers were rejected by storage (HTTP 403). Please retry.',
+          'media_put_rejected',
+        );
+      }
       if (res.status >= 400 && res.status < 500) {
         throw new MediaUploadError(
           `Direct media upload rejected (HTTP ${res.status}).`,
@@ -156,7 +161,12 @@ export async function uploadMediaPresigned(
       },
     });
 
-    await putBinaryToPresignedUrl(presign.upload_url, blob, contentType);
+    await putBinaryToPresignedUrl(
+      presign.upload_url,
+      blob,
+      contentType,
+      presign.required_headers,
+    );
 
     onStateChange?.('processing');
     const { status: httpStatus, data: finalizeData } =

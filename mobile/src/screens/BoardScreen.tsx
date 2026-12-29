@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { apiRequest } from '@/services/api';
-import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import {
@@ -105,6 +105,7 @@ export function BoardScreen(): React.ReactElement {
     profile,
     token,
     demoMode,
+    hydrating,
     quests,
     pulse,
     badges,
@@ -156,10 +157,11 @@ export function BoardScreen(): React.ReactElement {
   };
 
   useEffect(() => {
+    if (hydrating || !token || demoMode) return;
     loadFollowing();
     loadCompletedTrips();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [demoMode, profile?.id, token]);
+  }, [demoMode, hydrating, profile?.id, token]);
 
   const myPosts = useMemo(
     () => pulse.filter((p) => p.author_handle === profile?.handle),
@@ -538,12 +540,54 @@ export function BoardScreen(): React.ReactElement {
             <View style={styles.plainList}>
               <Pressable
                 onPress={() => {
-                  exportMyData();
-                  showToast({
-                    kind: 'success',
-                    title: 'Export ready',
-                    description: 'Data summary generated.',
-                  });
+                  const payload = exportMyData();
+                  if (
+                    Platform.OS === 'web' &&
+                    typeof navigator !== 'undefined' &&
+                    typeof navigator.share !== 'function' &&
+                    typeof document !== 'undefined'
+                  ) {
+                    try {
+                      const blob = new Blob([payload], { type: 'application/json' });
+                      const url = URL.createObjectURL(blob);
+                      const anchor = document.createElement('a');
+                      anchor.href = url;
+                      anchor.download = 'waymark-export.json';
+                      document.body.appendChild(anchor);
+                      anchor.click();
+                      document.body.removeChild(anchor);
+                      setTimeout(() => URL.revokeObjectURL(url), 1000);
+                      showToast({
+                        kind: 'success',
+                        title: 'Export ready',
+                        description: 'Your data export was downloaded.',
+                      });
+                    } catch (err) {
+                      showToast({
+                        kind: 'error',
+                        title: 'Could not export data',
+                        description: err instanceof Error ? err.message : 'Please try again.',
+                      });
+                    }
+                    return;
+                  }
+                  void Share.share({ message: payload, title: 'Waymark data export' })
+                    .then((result) => {
+                      if (result.action === Share.sharedAction) {
+                        showToast({
+                          kind: 'success',
+                          title: 'Export ready',
+                          description: 'Your data export was shared.',
+                        });
+                      }
+                    })
+                    .catch((err) => {
+                      showToast({
+                        kind: 'error',
+                        title: 'Could not export data',
+                        description: err instanceof Error ? err.message : 'Please try again.',
+                      });
+                    });
                 }}
                 style={({ pressed }) => [styles.plainRow, pressed && { opacity: 0.55 }]}
               >

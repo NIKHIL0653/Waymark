@@ -326,3 +326,168 @@ def test_postgis_trip_repository_roundtrip() -> None:
         assert any(t.id == trip.id for t in feed)
     finally:
         engine.dispose()
+
+
+def test_m6_profiles_safety_postgres_and_downgrade() -> None:
+    """Verify list_user_trips visibility, delete_user_account_data recomputation, and Alembic 0005 downgrade."""
+    import uuid
+    from datetime import UTC, datetime, timedelta
+    from pathlib import Path
+
+    import psycopg
+    from alembic.config import Config
+
+    from alembic import command
+    from app.domain.trip_service import PostGISTripRepository
+    from app.infra.database import create_db_engine, create_session_factory
+
+    backend_dir = Path(__file__).resolve().parents[1]
+    alembic_cfg = Config(str(backend_dir / "alembic.ini"))
+    alembic_cfg.set_main_option("script_location", str(backend_dir / "alembic"))
+    alembic_cfg.set_main_option("sqlalchemy.url", DATABASE_URL)
+    command.upgrade(alembic_cfg, "head")
+
+    owner_id = str(uuid.uuid4())
+    actor_id = str(uuid.uuid4())
+    other_id = str(uuid.uuid4())
+    now = datetime.now(UTC)
+
+    with psycopg.connect(DATABASE_URL, autocommit=True) as conn, conn.cursor() as cur:
+        for uid, name in (
+            (owner_id, "M6 Owner"),
+            (actor_id, "M6 Actor"),
+            (other_id, "M6 Other"),
+        ):
+            cur.execute(
+                "INSERT INTO app.users_profile (id, display_name) VALUES (%s, %s)",
+                (uid, name),
+            )
+
+    engine = create_db_engine(DATABASE_URL)
+    try:
+        repo = PostGISTripRepository(create_session_factory(engine))
+
+        pub_trip = repo.create_trip(
+            user_id=owner_id,
+            title="Public Ridge",
+            description=None,
+            visibility="public",
+            started_at=now - timedelta(hours=3),
+        )
+        fol_trip = repo.create_trip(
+            user_id=owner_id,
+            title="Followers Ridge",
+            description=None,
+            visibility="followers",
+            started_at=now - timedelta(hours=2),
+        )
+        priv_trip = repo.create_trip(
+            user_id=owner_id,
+            title="Private Ridge",
+            description=None,
+            visibility="private",
+            started_at=now - timedelta(hours=1),
+        )
+        rec_trip = repo.create_trip(
+            user_id=owner_id,
+            title="Recording Ridge",
+            description=None,
+            visibility="public",
+            started_at=now,
+        )
+        with psycopg.connect(DATABASE_URL, autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute(
+                "UPDATE app.trips SET status = 'published' WHERE id IN (%s, %s, %s)",
+                (pub_trip.id, fol_trip.id, priv_trip.id),
+            )
+
+        assert [
+            t.id
+            for t in repo.list_user_trips(
+                owner_id=owner_id, include_private=False, include_followers=False
+            )
+        ] == [pub_trip.id]
+        assert {
+            t.id
+            for t in repo.list_user_trips(
+                owner_id=owner_id, include_private=False, include_followers=True
+            )
+        } == {pub_trip.id, fol_trip.id}
+        assert {
+            t.id
+            for t in repo.list_user_trips(
+                owner_id=owner_id, include_private=True, include_followers=False
+            )
+        } == {pub_trip.id, fol_trip.id, priv_trip.id, rec_trip.id}
+
+        # Actor and other both like and comment on owner's public trip; actor also owns a trip, block, and report.
+        repo.set_trip_like(trip_id=pub_trip.id, user_id=actor_id, liked=True)
+        repo.set_trip_like(trip_id=pub_trip.id, user_id=other_id, liked=True)
+        repo.add_trip_comment(
+            trip_id=pub_trip.id,
+            user_id=actor_id,
+            comment_id=str(uuid.uuid4()),
+            body="Actor comment",
+            created_at=now,
+        )
+        repo.add_trip_comment(
+            trip_id=pub_trip.id,
+            user_id=other_id,
+            comment_id=str(uuid.uuid4()),
+            body="Other comment",
+            created_at=now,
+        )
+        actor_trip = repo.create_trip(
+            user_id=actor_id,
+            title="Actor Trip",
+            description=None,
+            visibility="public",
+            started_at=now,
+        )
+        report_id = str(uuid.uuid4())
+        with psycopg.connect(DATABASE_URL, autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO app.blocks (blocker_id, blocked_id) VALUES (%s, %s)",
+                (actor_id, owner_id),
+            )
+            cur.execute(
+                """
+                INSERT INTO app.reports (id, reporter_id, target_kind, target_id, reason)
+                VALUES (%s, %s, 'trip', %s, 'spam')
+                """,
+                (report_id, actor_id, pub_trip.id),
+            )
+
+        repo.delete_user_account_data(user_id=actor_id, deleted_at=now)
+
+        refreshed = repo.get_trip(pub_trip.id)
+        assert refreshed is not None
+        assert refreshed.like_count == 1
+        assert refreshed.comment_count == 1
+        assert repo.get_trip(actor_trip.id) is None
+
+        with psycopg.connect(DATABASE_URL) as conn, conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM app.users_profile WHERE id = %s", (actor_id,))
+            assert cur.fetchone() == (0,)
+            cur.execute("SELECT COUNT(*) FROM app.blocks WHERE blocker_id = %s", (actor_id,))
+            assert cur.fetchone() == (0,)
+            cur.execute("SELECT COUNT(*) FROM app.reports WHERE id = %s", (report_id,))
+            assert cur.fetchone() == (0,)
+
+        # Verify Alembic 0005 downgrade handles existing target_kind='trip' rows without CheckViolation.
+        trip_report_id = str(uuid.uuid4())
+        with psycopg.connect(DATABASE_URL, autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO app.reports (id, reporter_id, target_kind, target_id, reason)
+                VALUES (%s, %s, 'trip', %s, 'safety')
+                """,
+                (trip_report_id, other_id, pub_trip.id),
+            )
+        command.downgrade(alembic_cfg, "0004_m5_social_graph")
+        with psycopg.connect(DATABASE_URL) as conn, conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM app.reports WHERE target_kind = 'trip'")
+            assert cur.fetchone() == (0,)
+        command.upgrade(alembic_cfg, "head")
+    finally:
+        engine.dispose()

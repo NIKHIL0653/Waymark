@@ -19,6 +19,7 @@ from app.api.v1.schemas import (
     JoinPartyRequest,
     LoginRequest,
     MediaPresignRequest,
+    MediaPresignResponse,
     MysteryNoteRequest,
     OAuthLoginRequest,
     OnboardingRequest,
@@ -928,7 +929,7 @@ def get_trip_detail(
 # --- M4 Routes: Direct Presigned Media Pipeline ---
 
 
-@router.post("/media/presign", response_model=ApiEnvelope)
+@router.post("/media/presign", response_model=ApiEnvelope[MediaPresignResponse])
 def presign_media_upload(
     body: MediaPresignRequest,
     request: Request,

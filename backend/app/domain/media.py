@@ -210,6 +210,10 @@ class MediaService:
             "upload_url": upload_url,
             "object_key": object_key,
             "expires_in": self._presign_ttl_seconds,
+            "required_headers": {
+                "Content-Type": normalized_ct,
+                "x-goog-content-length-range": f"1,{self._max_presigned_bytes}",
+            },
         }
 
     def initiate_finalize(

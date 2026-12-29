@@ -1049,6 +1049,18 @@ export interface components {
             /** Request Id */
             request_id: string;
         };
+        /** ApiEnvelope[MediaPresignResponse] */
+        ApiEnvelope_MediaPresignResponse_: {
+            /** Ok */
+            ok: boolean;
+            data?: components["schemas"]["MediaPresignResponse"] | null;
+            /** Error */
+            error?: {
+                [key: string]: string;
+            } | null;
+            /** Request Id */
+            request_id: string;
+        };
         /** ApiEnvelope[PaginatedTripsFeedResponse] */
         ApiEnvelope_PaginatedTripsFeedResponse_: {
             /** Ok */
@@ -1290,6 +1302,21 @@ export interface components {
             content_type: "image/jpeg" | "image/png" | "image/webp";
             /** Size Bytes */
             size_bytes: number;
+        };
+        /** MediaPresignResponse */
+        MediaPresignResponse: {
+            /** Media Id */
+            media_id: string;
+            /** Upload Url */
+            upload_url: string;
+            /** Object Key */
+            object_key: string;
+            /** Expires In */
+            expires_in: number;
+            /** Required Headers */
+            required_headers?: {
+                [key: string]: string;
+            };
         };
         /** MysteryNoteRequest */
         MysteryNoteRequest: {
@@ -3787,7 +3814,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiEnvelope"];
+                    "application/json": components["schemas"]["ApiEnvelope_MediaPresignResponse_"];
                 };
             };
             /** @description Validation Error */

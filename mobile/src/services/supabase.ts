@@ -11,6 +11,16 @@ export interface SupabaseAuthSession {
   };
 }
 
+export class SupabaseAuthError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'SupabaseAuthError';
+    this.status = status;
+  }
+}
+
 export function isSupabaseAuthConfigured(): boolean {
   return Boolean(SUPABASE_URL && SUPABASE_KEY);
 }
@@ -33,7 +43,7 @@ async function authFetch<T>(path: string, body?: Record<string, unknown>, bearer
     const data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
     if (!res.ok) {
       const msg = String(data.msg || data.error_description || data.message || `Auth failed (HTTP ${res.status})`);
-      throw new Error(msg);
+      throw new SupabaseAuthError(msg, res.status);
     }
     return data as T;
   } finally {

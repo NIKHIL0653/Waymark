@@ -343,3 +343,72 @@ def test_alembic_0005_downgrade_handles_trip_reports() -> None:
     assert delete_idx != -1, "downgrade() must remove target_kind='trip' rows before narrowing CHECK"
     assert constraint_idx != -1, "downgrade() must restore reports_target_kind_check"
     assert delete_idx < constraint_idx
+
+
+def test_delete_user_account_data_uses_set_based_locking_and_distinct() -> None:
+    """Verify delete_user_account_data avoids N+1 session.get loops and locks trips deterministically."""
+    import uuid
+    from datetime import UTC, datetime
+
+    from sqlalchemy.dialects import postgresql
+
+    from app.domain.trip_service import PostGISTripRepository
+
+    user_id = str(uuid.uuid4())
+    trip_a = uuid.UUID("11111111-1111-1111-1111-111111111111")
+    trip_b = uuid.UUID("22222222-2222-2222-2222-222222222222")
+    executed_sql: list[str] = []
+
+    class _FakeResult:
+        def __init__(self, rows: list[Any]) -> None:
+            self._rows = rows
+
+        def scalars(self) -> Any:
+            return self
+
+        def all(self) -> list[Any]:
+            return self._rows
+
+    class _FakeSession:
+        def execute(self, stmt: Any) -> _FakeResult:
+            compiled = str(stmt.compile(dialect=postgresql.dialect()))
+            executed_sql.append(compiled)
+            if "FROM app.likes" in compiled and compiled.startswith("SELECT"):
+                return _FakeResult([trip_b, trip_a, trip_b])
+            if "FROM app.trip_comments" in compiled and compiled.startswith("SELECT"):
+                return _FakeResult([trip_b])
+            return _FakeResult([])
+
+        def get(self, *args: Any, **kwargs: Any) -> None:
+            raise AssertionError("delete_user_account_data must not call session.get in an N+1 loop")
+
+        def commit(self) -> None:
+            pass
+
+        def rollback(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    repo = PostGISTripRepository(lambda: _FakeSession())  # type: ignore[arg-type]
+    repo.delete_user_account_data(user_id=user_id, deleted_at=datetime.now(UTC))
+
+    # 1) liked_trip_ids must use DISTINCT
+    like_selects = [s for s in executed_sql if s.startswith("SELECT") and "FROM app.likes" in s]
+    assert len(like_selects) == 1
+    assert "DISTINCT" in like_selects[0]
+
+    # 2) Surviving trips must be locked with deterministic ORDER BY ... FOR UPDATE before child deletes
+    lock_stmts = [s for s in executed_sql if "FOR UPDATE" in s]
+    assert len(lock_stmts) == 1
+    assert "ORDER BY app.trips.id ASC" in lock_stmts[0]
+    lock_idx = next(i for i, s in enumerate(executed_sql) if "FOR UPDATE" in s)
+    first_delete_idx = next(i for i, s in enumerate(executed_sql) if s.startswith("DELETE FROM app."))
+    assert lock_idx < first_delete_idx
+
+    # 3) Counts must be recomputed via two single set-based UPDATE statements
+    trip_updates = [s for s in executed_sql if s.startswith("UPDATE app.trips")]
+    assert len(trip_updates) == 2
+    assert any("like_count=" in s for s in trip_updates)
+    assert any("comment_count=" in s for s in trip_updates)

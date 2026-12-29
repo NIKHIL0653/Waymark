@@ -1364,7 +1364,7 @@ class PostGISTripRepository:
             return [_row_to_trip(r) for r in rows]
 
     def delete_user_account_data(self, *, user_id: str, deleted_at: datetime) -> None:
-        from sqlalchemy import delete, func, or_, select
+        from sqlalchemy import delete, func, or_, select, update
 
         from app.infra.database import session_scope
         from app.infra.db_models import (
@@ -1382,26 +1382,42 @@ class PostGISTripRepository:
         except ValueError:
             return
         with session_scope(self._session_factory) as session:
-            # Capture other users' trips affected by this user's likes/comments before deleting.
-            liked_trip_ids = list(
-                session.execute(
-                    select(LikeRow.trip_id).where(LikeRow.user_id == user_uuid)
-                )
-                .scalars()
-                .all()
-            )
-            commented_trip_ids = list(
-                session.execute(
-                    select(TripCommentRow.trip_id)
-                    .where(
-                        TripCommentRow.user_id == user_uuid,
-                        TripCommentRow.deleted_at.is_(None),
+            # Capture distinct trip IDs affected by this user's likes/comments before deleting.
+            liked_trip_ids = sorted(
+                set(
+                    session.execute(
+                        select(LikeRow.trip_id).where(LikeRow.user_id == user_uuid).distinct()
                     )
-                    .distinct()
+                    .scalars()
+                    .all()
                 )
-                .scalars()
-                .all()
             )
+            commented_trip_ids = sorted(
+                set(
+                    session.execute(
+                        select(TripCommentRow.trip_id)
+                        .where(
+                            TripCommentRow.user_id == user_uuid,
+                            TripCommentRow.deleted_at.is_(None),
+                        )
+                        .distinct()
+                    )
+                    .scalars()
+                    .all()
+                )
+            )
+
+            # Lock surviving affected trips in deterministic ascending ID order BEFORE deleting
+            # child like/comment rows so lock order matches parent-then-child writers and avoids
+            # deadlocks or lost updates.
+            all_affected_ids = sorted(set(liked_trip_ids) | set(commented_trip_ids))
+            if all_affected_ids:
+                session.execute(
+                    select(TripRow.id)
+                    .where(TripRow.id.in_(all_affected_ids))
+                    .order_by(TripRow.id.asc())
+                    .with_for_update()
+                ).all()
 
             session.execute(delete(LikeRow).where(LikeRow.user_id == user_uuid))
             session.execute(delete(TripCommentRow).where(TripCommentRow.user_id == user_uuid))
@@ -1415,33 +1431,37 @@ class PostGISTripRepository:
                 delete(ContentReportRow).where(ContentReportRow.reporter_id == user_uuid)
             )
 
-            # Recompute counts on surviving trips that were liked or commented on by this user.
-            for affected_trip_id in set(liked_trip_ids):
-                trip = session.get(TripRow, affected_trip_id)
-                if trip is not None:
-                    like_total = int(
-                        session.execute(
-                            select(func.count())
-                            .select_from(LikeRow)
-                            .where(LikeRow.trip_id == affected_trip_id)
-                        ).scalar_one()
-                    )
-                    trip.like_count = like_total
+            # Recompute counts via single set-based UPDATE statements (no N+1 loops).
+            if liked_trip_ids:
+                like_count_subq = (
+                    select(func.count())
+                    .select_from(LikeRow)
+                    .where(LikeRow.trip_id == TripRow.id)
+                    .correlate(TripRow)
+                    .scalar_subquery()
+                )
+                session.execute(
+                    update(TripRow)
+                    .where(TripRow.id.in_(liked_trip_ids))
+                    .values(like_count=like_count_subq)
+                )
 
-            for affected_trip_id in set(commented_trip_ids):
-                trip = session.get(TripRow, affected_trip_id)
-                if trip is not None:
-                    comment_total = int(
-                        session.execute(
-                            select(func.count())
-                            .select_from(TripCommentRow)
-                            .where(
-                                TripCommentRow.trip_id == affected_trip_id,
-                                TripCommentRow.deleted_at.is_(None),
-                            )
-                        ).scalar_one()
+            if commented_trip_ids:
+                comment_count_subq = (
+                    select(func.count())
+                    .select_from(TripCommentRow)
+                    .where(
+                        TripCommentRow.trip_id == TripRow.id,
+                        TripCommentRow.deleted_at.is_(None),
                     )
-                    trip.comment_count = comment_total
+                    .correlate(TripRow)
+                    .scalar_subquery()
+                )
+                session.execute(
+                    update(TripRow)
+                    .where(TripRow.id.in_(commented_trip_ids))
+                    .values(comment_count=comment_count_subq)
+                )
 
             # Remove the user profile row so any remaining FK ON DELETE CASCADE tables clean up atomically.
             session.execute(delete(UsersProfileRow).where(UsersProfileRow.id == user_uuid))
