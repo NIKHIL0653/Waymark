@@ -323,7 +323,7 @@ export function PulseScreen({
                         name={displayBadgeName}
                         tier={
                           questMatch
-                            ? resolveBadgeTier(questMatch.badge.tier ?? questMatch.badge.rarity)
+                            ? resolveBadgeTier(questMatch.badge.rarity, questMatch.difficulty)
                             : 'summit'
                         }
                         emblem={resolveBadgeEmblem(
@@ -362,28 +362,6 @@ export function PulseScreen({
                 </View>
 
                 {/* Full-Bleed Edge-to-Edge Media (real photo and/or lightweight vector polyline) */}
-                {/* TODO (Bug 9 - Carousel Integration): Replace single <Image> with <TripMediaCarousel>
-                    Backend schema changes required first:
-                    1. Add media_assets: MediaAssetPublic[] to TripFeedItemDto
-                    2. Add checkpoint_id: string | null to MediaAssetPublic
-                    3. Regenerate mobile/src/types/api.generated.ts
-                    
-                    Then:
-                    1. Import: import { TripMediaCarousel } from '@/components/feed/TripMediaCarousel';
-                    2. Replace this section with:
-                    {post.media_assets && post.media_assets.length > 0 ? (
-                      <TripMediaCarousel
-                        routePoints={post.route_points}
-                        mediaAssets={post.media_assets}
-                        tripTitle={post.title}
-                        onMediaTap={(index) => {
-                          // TODO: Open PhotoLightboxModal
-                        }}
-                      />
-                    ) : post.route_points && post.route_points.length >= 2 ? (
-                      <RouteMapPreview points={post.route_points} ... />
-                    ) : null}
-                */}
                 {photoUrl || (post.route_points && post.route_points.length >= 2) ? (
                   <View style={styles.mediaFull}>
                     {photoUrl ? (

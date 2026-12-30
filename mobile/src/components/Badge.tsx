@@ -24,25 +24,25 @@ export type BadgeState = 'earned' | 'locked' | 'unlocking';
 export type BadgeSize = 64 | 96 | 120;
 
 export const TIER_COLORS: Record<BadgeTier, string> = {
-  bronze: '#2563EB', // easy — blue
-  silver: '#059669', // moderate — green
-  gold: '#DC2626', // hard — red
-  obsidian: '#7C3AED', // extreme — purple
-  starter: '#2563EB',
-  explorer: '#059669',
-  summit: '#DC2626',
-  monster: '#7C3AED',
+  bronze: theme.colors.difficultyTier.easy,
+  silver: theme.colors.difficultyTier.moderate,
+  gold: theme.colors.difficultyTier.hard,
+  obsidian: theme.colors.difficultyTier.extreme,
+  starter: theme.colors.difficultyTier.easy,
+  explorer: theme.colors.difficultyTier.moderate,
+  summit: theme.colors.difficultyTier.hard,
+  monster: theme.colors.difficultyTier.extreme,
 };
 
 const BADGE_ARTWORK: Record<BadgeTier, number> = {
-  bronze: require('../../assets/badges/badge-rookie.png'),
-  starter: require('../../assets/badges/badge-rookie.png'),
-  silver: require('../../assets/badges/badge-explorer.png'),
-  explorer: require('../../assets/badges/badge-explorer.png'),
-  gold: require('../../assets/badges/badge-master.png'),
-  summit: require('../../assets/badges/badge-master.png'),
-  obsidian: require('../../assets/badges/badge-monster.png'),
-  monster: require('../../assets/badges/badge-monster.png'),
+  bronze: require('../../assets/badges/badge-rookie.webp'),
+  starter: require('../../assets/badges/badge-rookie.webp'),
+  silver: require('../../assets/badges/badge-explorer.webp'),
+  explorer: require('../../assets/badges/badge-explorer.webp'),
+  gold: require('../../assets/badges/badge-master.webp'),
+  summit: require('../../assets/badges/badge-master.webp'),
+  obsidian: require('../../assets/badges/badge-monster.webp'),
+  monster: require('../../assets/badges/badge-monster.webp'),
 };
 
 /** Single source of truth mapping backend badge emblem_key/icon to visual SVG emblem. */
@@ -57,21 +57,19 @@ export function resolveBadgeEmblem(icon: string): BadgeEmblem {
   return 'footprint';
 }
 
-/**
- * Canonical badge tier resolver — ALWAYS reads badge.tier from server response.
- * Fallback logic removed to enforce single source of truth (backend serialized badge).
- */
-export function resolveBadgeTier(rarityOrTier: string): BadgeTier {
+export function resolveBadgeTier(rarityOrTier: string, difficulty?: string): BadgeTier {
+  const diff = (difficulty ?? '').toLowerCase();
+  if (diff === 'extreme' || diff === 'challenging') return 'obsidian';
+  if (diff === 'hard') return 'gold';
+  if (diff === 'moderate') return 'silver';
+  if (diff === 'easy') return 'bronze';
   const key = rarityOrTier.toLowerCase();
   if (key === 'bronze' || key === 'silver' || key === 'gold' || key === 'obsidian') {
     return key;
   }
-  if (key === 'starter') return 'bronze';
-  if (key === 'explorer') return 'silver';
-  if (key === 'summit') return 'gold';
-  if (key === 'monster') return 'obsidian';
-  // Fallback for unrecognized tiers (log error so we can detect new tiers from backend)
-  console.error(`[Badge] Unknown badge tier: "${rarityOrTier}", falling back to bronze`);
+  if (key === 'summit' || key === 'monster') return 'obsidian';
+  if (key === 'rare') return 'gold';
+  if (key === 'seasonal' || key === 'explorer') return 'silver';
   return 'bronze';
 }
 

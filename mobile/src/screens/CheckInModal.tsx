@@ -25,7 +25,6 @@ import {
   X,
 } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
-import { apiRequest } from '@/services/api';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
 import { ErrorBanner } from '@/components/ui/StateViews';
@@ -230,7 +229,7 @@ export function CheckInModal({
   onResetSession: () => void;
   onClose: () => void;
 }): React.ReactElement {
-  const { quests, checkInSpot, profile, token } = useApp();
+  const { quests, checkInSpot, profile } = useApp();
   const { showToast } = useToast();
   const reduced = useReduceMotion();
   const [permission, requestPermission] = useCameraPermissions();
@@ -1360,41 +1359,10 @@ export function CheckInModal({
 
         <PostTripSheet
           visible={postTripResult !== null}
-          tripTitle={postTripResult?.result?.trip?.title ?? 'Your Adventure'}
-          defaultVisibility="private"
-          saving={false}
-          onSave={async (visibility) => {
-            if (!postTripResult?.result?.trip?.id || !token) {
-              showToast({
-                kind: 'error',
-                title: 'Failed to update visibility',
-                description: 'Missing trip ID or authentication.',
-              });
-              return;
-            }
-
-            try {
-              await apiRequest(`/trips/${postTripResult.result.trip.id}`, {
-                method: 'PATCH',
-                body: { visibility },
-                token,
-              });
-              showToast({
-                kind: 'success',
-                title: 'Trip saved',
-                description: `Visibility set to ${visibility}`,
-              });
-              setPostTripResult(null);
-              onClose();
-            } catch (err) {
-              const msg = err instanceof Error ? err.message : 'Please try again.';
-              showToast({
-                kind: 'error',
-                title: 'Failed to update visibility',
-                description: msg,
-              });
-            }
-          }}
+          tripResult={postTripResult?.result ?? null}
+          fallbackPoints={postTripResult?.fallbackPoints}
+          durationLabel={postTripResult?.durationLabel ?? '00:00:00'}
+          stopsLabel={postTripResult?.stopsLabel ?? '0'}
           onClose={() => {
             setPostTripResult(null);
             onClose();

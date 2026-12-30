@@ -44,7 +44,7 @@ export function SplashScreen({
 
   return (
     <ImageBackground
-      source={require('../../assets/group-trail.png')}
+      source={require('../../assets/group-trail.webp')}
       style={styles.welcomeRoot}
       imageStyle={styles.welcomeImage}
       resizeMode="cover"

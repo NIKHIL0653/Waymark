@@ -33,8 +33,8 @@ import { AppButton } from '@/components/ui/AppButton';
 import { theme } from '@/theme/tokens';
 import type { QuestModel } from '@/types/domain';
 
-const HERO_EXPEDITION = require('../../assets/triund-trail.png');
-const HERO_GROUP = require('../../assets/group-trail.png');
+const HERO_EXPEDITION = require('../../assets/triund-trail.webp');
+const HERO_GROUP = require('../../assets/group-trail.webp');
 
 export interface QuestDetailModalProps {
   visible: boolean;
@@ -54,7 +54,7 @@ export function QuestDetailModal({
   const insets = useSafeAreaInsets();
   if (!quest) return null;
 
-  const tier = resolveBadgeTier(quest.badge.tier ?? quest.badge.rarity);
+  const tier = resolveBadgeTier(quest.badge.tier ?? quest.badge.rarity, quest.difficulty);
   const emblem = resolveBadgeEmblem(quest.badge.emblem_key ?? quest.badge.icon);
   const required = quest.min_waypoints_required ?? quest.total_spots;
   const completed = required > 0 && quest.cleared_spots >= required;

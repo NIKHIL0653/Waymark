@@ -244,7 +244,7 @@ export function QuestsScreen({
         {/* 2-Column Compact Quest Grid (Strava-style tight spacing) */}
         <View style={styles.grid}>
           {filtered.map((quest) => {
-            const tier = mapRarityToTier(quest.badge.tier ?? quest.badge.rarity);
+            const tier = mapRarityToTier(quest.badge.tier ?? quest.badge.rarity, quest.difficulty);
             const emblem = mapBadgeIconToEmblem(quest.badge.emblem_key ?? quest.badge.icon);
             const required = quest.min_waypoints_required ?? quest.total_spots;
             const completed = required > 0 && quest.cleared_spots >= required;
