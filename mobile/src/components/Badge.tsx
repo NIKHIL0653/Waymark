@@ -70,7 +70,8 @@ export function resolveBadgeTier(rarityOrTier: string): BadgeTier {
   if (key === 'explorer') return 'silver';
   if (key === 'summit') return 'gold';
   if (key === 'monster') return 'obsidian';
-  // Fallback for legacy badges (should never occur with canonical serializer)
+  // Fallback for unrecognized tiers (log error so we can detect new tiers from backend)
+  console.error(`[Badge] Unknown badge tier: "${rarityOrTier}", falling back to bronze`);
   return 'bronze';
 }
 

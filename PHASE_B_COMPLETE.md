@@ -288,14 +288,28 @@ const [lightboxState, setLightboxState] = useState<{
 ```typescript
 {post.media_assets && post.media_assets.length > 0 ? (
   <TripMediaCarousel
-    routePoints={post.route_points}
-    mediaAssets={post.media_assets}
-    tripTitle={post.title}
-    onMediaTap={(index) => setLightboxState({
-      visible: true,
-      assets: post.media_assets,
-      initialIndex: index,
-    })}
+    slides={[
+      {
+        type: 'map',
+        points: post.route_points,
+        label: post.title,
+      },
+      ...post.media_assets.map((asset, idx) => ({
+        type: 'photo' as const,
+        photoUrl: asset.url,
+        label: asset.checkpoint_name ?? `Photo ${idx + 1}`,
+      })),
+    ]}
+    onPhotoPress={(index) => {
+      // Slide 0 is map, photos start at index 1
+      if (index > 0) {
+        setLightboxState({
+          visible: true,
+          assets: post.media_assets,
+          initialIndex: index - 1,
+        });
+      }
+    }}
   />
 ) : post.route_points && post.route_points.length >= 2 ? (
   <RouteMapPreview points={post.route_points} ... />

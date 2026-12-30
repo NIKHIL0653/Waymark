@@ -61,51 +61,57 @@ let nextPointId = 1;
 async function getDb(): Promise<IDBPDatabase<WaymarkGpsDB> | null> {
   if (useMemoryFallback) return null;
   if (db) return db;
-  if (dbInitPromise) return dbInitPromise;
-
-  dbInitPromise = (async () => {
-    try {
-      const idb = await openDB<WaymarkGpsDB>('waymark_gps', 1, {
-        upgrade(database: any) {
-          if (!database.objectStoreNames.contains('local_trips')) {
-            const tripStore = database.createObjectStore('local_trips', { keyPath: 'local_id' });
-            tripStore.createIndex('by_status', 'status');
-            tripStore.createIndex('by_owner', 'owner_user_id');
-          }
-          if (!database.objectStoreNames.contains('pending_points')) {
-            const pointStore = database.createObjectStore('pending_points', {
-              keyPath: 'id',
-              autoIncrement: true,
-            });
-            pointStore.createIndex('by_trip', 'local_trip_id');
-            pointStore.createIndex('by_trip_seq', ['local_trip_id', 'seq'], { unique: true });
-            pointStore.createIndex('by_batch', 'client_batch_id');
-          }
-          if (!database.objectStoreNames.contains('pending_checkpoints')) {
-            const ckptStore = database.createObjectStore('pending_checkpoints', {
-              keyPath: 'id',
-              autoIncrement: true,
-            });
-            ckptStore.createIndex('by_trip', 'local_trip_id');
-            ckptStore.createIndex('by_event_id', 'client_event_id', { unique: true });
-          }
-          if (!database.objectStoreNames.contains('pending_media')) {
-            const mediaStore = database.createObjectStore('pending_media', {
-              keyPath: 'local_media_id',
-            });
-            mediaStore.createIndex('by_trip', 'local_trip_id');
-            mediaStore.createIndex('by_checkpoint', 'checkpoint_client_id');
-          }
-        },
-      });
-      db = idb;
-      return idb;
-    } catch (err) {
-      console.warn('IndexedDB unavailable, falling back to memory:', err);
-      useMemoryFallback = true;
-      return null;
-    }
-  })();
+  if (!dbInitPromise) {
+    dbInitPromise = (async () => {
+      try {
+        const idb = await openDB<WaymarkGpsDB>('waymark_gps', 1, {
+          upgrade(database: any) {
+            if (!database.objectStoreNames.contains('local_trips')) {
+              const tripStore = database.createObjectStore('local_trips', { keyPath: 'local_id' });
+              tripStore.createIndex('by_status', 'status');
+              tripStore.createIndex('by_owner', 'owner_user_id');
+            }
+            if (!database.objectStoreNames.contains('pending_points')) {
+              const pointStore = database.createObjectStore('pending_points', {
+                keyPath: 'id',
+                autoIncrement: true,
+              });
+              pointStore.createIndex('by_trip', 'local_trip_id');
+              pointStore.createIndex('by_trip_seq', ['local_trip_id', 'seq'], { unique: true });
+              pointStore.createIndex('by_batch', 'client_batch_id');
+            }
+            if (!database.objectStoreNames.contains('pending_checkpoints')) {
+              const ckptStore = database.createObjectStore('pending_checkpoints', {
+                keyPath: 'id',
+                autoIncrement: true,
+              });
+              ckptStore.createIndex('by_trip', 'local_trip_id');
+              ckptStore.createIndex('by_event_id', 'client_event_id', { unique: true });
+            }
+            if (!database.objectStoreNames.contains('pending_media')) {
+              const mediaStore = database.createObjectStore('pending_media', {
+                keyPath: 'local_media_id',
+              });
+              mediaStore.createIndex('by_trip', 'local_trip_id');
+              mediaStore.createIndex('by_checkpoint', 'checkpoint_client_id');
+              // Prevent duplicate uploads using content fingerprint (checkpoint + size + timestamp)
+              mediaStore.createIndex(
+                'by_content_fingerprint',
+                ['checkpoint_client_id', 'size_bytes', 'captured_at_ms'],
+                { unique: false }  // Non-unique to allow multiple photos per checkpoint with different sizes/timestamps
+              );
+            }
+          },
+        });
+        db = idb;
+        return idb;
+      } catch (err) {
+        console.warn('IndexedDB unavailable, falling back to memory:', err);
+        useMemoryFallback = true;
+        return null;
+      }
+    })();
+  }
 
   return dbInitPromise;
 }

@@ -993,7 +993,8 @@ export interface paths {
         get: operations["get_trip_detail_v1_trips__trip_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Trip */
+        delete: operations["delete_trip_v1_trips__trip_id__delete"];
         options?: never;
         head?: never;
         /** Update Trip Visibility */
@@ -3892,6 +3893,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiEnvelope_TripDetailDto_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_trip_v1_trips__trip_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                trip_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope"];
                 };
             };
             /** @description Validation Error */

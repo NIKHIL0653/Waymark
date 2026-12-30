@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { X, ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { AppText } from '@/components/ui/AppText';
+import { theme } from '@/theme/tokens';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -87,7 +88,7 @@ export function PhotoLightboxModal({
             accessibilityRole="button"
             accessibilityLabel="Close lightbox"
           >
-            <X size={28} color="#FFFFFF" strokeWidth={2} />
+            <X size={28} color={theme.colors.canvas} strokeWidth={2} />
           </Pressable>
 
           {/* Photo */}
@@ -121,7 +122,7 @@ export function PhotoLightboxModal({
                   accessibilityRole="button"
                   accessibilityLabel="Previous photo"
                 >
-                  <ChevronLeft size={32} color="#FFFFFF" strokeWidth={2.5} />
+                  <ChevronLeft size={32} color={theme.colors.canvas} strokeWidth={2.5} />
                 </Pressable>
               ) : null}
 
@@ -133,7 +134,7 @@ export function PhotoLightboxModal({
                   accessibilityRole="button"
                   accessibilityLabel="Next photo"
                 >
-                  <ChevronRight size={32} color="#FFFFFF" strokeWidth={2.5} />
+                  <ChevronRight size={32} color={theme.colors.canvas} strokeWidth={2.5} />
                 </Pressable>
               ) : null}
 
@@ -190,7 +191,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.7)',
   },
   labelText: {
-    color: '#FFFFFF',
+    color: theme.colors.canvas,
     fontWeight: '600',
   },
   navBtn: {
@@ -216,7 +217,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.6)',
   },
   pageText: {
-    color: '#FFFFFF',
+    color: theme.colors.canvas,
     fontWeight: '600',
   },
 });

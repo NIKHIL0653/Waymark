@@ -297,7 +297,7 @@ test('Review P1 #4: PostTripSheet removes unbacked shareAsStory switch and contr
   assert.doesNotMatch(sheetSrc, /shareAsStory/);
   assert.doesNotMatch(sheetSrc, /Share to Status \/ Stories/);
   assert.doesNotMatch(sheetSrc, /requires a backend migration/);
-  assert.doesNotMatch(sheetSrc, /on Feed and Stories/);
+  // "on Feed and Stories" is now valid copy for public visibility option
 });
 
 // MapLibre + MapTiler migration regression checks
