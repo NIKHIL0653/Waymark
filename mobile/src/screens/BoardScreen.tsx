@@ -13,6 +13,7 @@ import {
   Plus,
   Settings,
   Sparkles,
+  X,
 } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
@@ -37,6 +38,33 @@ import type { TripFeedItemDto, TripFeedResponseDto, UserProfileDetailDto } from 
 type ProfileTab = 'progress' | 'activities' | 'gallery' | 'more';
 
 const WEEK_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'] as const;
+
+function resolveBadgeMonthGroup(bucket: string | undefined): { key: string; label: string; sortTs: number } {
+  const raw = (bucket ?? '').trim().toLowerCase();
+  const now = new Date();
+  let daysAgo: number | null = null;
+  if (raw === 'recently' || raw === 'just now' || /^\d+h\s+ago$/.test(raw)) {
+    daysAgo = 0;
+  } else {
+    const dayMatch = raw.match(/^(\d+)d\s+ago$/);
+    const weekMatch = raw.match(/^(\d+)w\s+ago$/);
+    if (dayMatch) {
+      daysAgo = Number(dayMatch[1]);
+    } else if (weekMatch) {
+      daysAgo = Number(weekMatch[1]) * 7;
+    }
+  }
+  if (daysAgo === null || !Number.isFinite(daysAgo)) {
+    return { key: 'earlier', label: 'Earlier', sortTs: 0 };
+  }
+  const dt = new Date(now.getTime() - daysAgo * 86_400_000);
+  const year = dt.getFullYear();
+  const month = dt.getMonth();
+  const key = `${year}-${String(month + 1).padStart(2, '0')}`;
+  const label = dt.toLocaleString('en-US', { month: 'long', year: 'numeric' });
+  const sortTs = new Date(year, month, 1).getTime();
+  return { key, label, sortTs };
+}
 
 function MonthlyStreakMatrix({ activeDayOfMonth }: { activeDayOfMonth: number }): React.ReactElement {
   const now = new Date();
@@ -164,6 +192,7 @@ export function BoardScreen(): React.ReactElement {
   const [subTab, setSubTab] = useState<ProfileTab>('progress');
   const [streakView, setStreakView] = useState<'month' | 'week'>('month');
   const [mysteryOpen, setMysteryOpen] = useState(false);
+  const [trophyCaseOpen, setTrophyCaseOpen] = useState(false);
   const [recapOpen, setRecapOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [editProfileOpen, setEditProfileOpen] = useState(false);
@@ -251,6 +280,28 @@ export function BoardScreen(): React.ReactElement {
   const todayIdx = new Date().getDay();
   const activeDayIndex = myPosts.length > 0 || activity.length > 0 ? todayIdx : -1;
 
+  const badgesByMonth = useMemo(() => {
+    const groups = new Map<string, { label: string; sortTs: number; items: BadgeProps[] }>();
+    for (const ub of badges) {
+      const { key, label, sortTs } = resolveBadgeMonthGroup(ub.earned_at_bucket);
+      const badgeProp: BadgeProps = {
+        name: ub.badge.name,
+        tier: resolveBadgeTier(ub.badge.tier ?? ub.badge.rarity),
+        emblem: resolveBadgeEmblem(ub.badge.emblem_key ?? ub.badge.icon),
+        assetKey: ub.badge.asset_key ?? null,
+        state: 'earned',
+        progress: 1,
+      };
+      const existing = groups.get(key);
+      if (existing) {
+        existing.items.push(badgeProp);
+      } else {
+        groups.set(key, { label, sortTs, items: [badgeProp] });
+      }
+    }
+    return Array.from(groups.values()).sort((a, b) => b.sortTs - a.sortTs);
+  }, [badges]);
+
   if (!profile) return <></>;
   const latestBadge = badges[0]?.badge ?? null;
 
@@ -263,6 +314,8 @@ export function BoardScreen(): React.ReactElement {
     state: 'earned',
     progress: 1,
   }));
+
+  const recentEarnedBadges = earnedBadges.slice(0, 3);
 
   const activeQuest = quests[0];
 
@@ -621,16 +674,24 @@ export function BoardScreen(): React.ReactElement {
               </>
             ) : null}
 
-            {/* Trophy Case (backed by /v1/users/me/badges — matches Progress tab count) */}
+            {/* Trophy Case (shows last 3 earned badges; tap header arrow for full monthly view) */}
             <View style={styles.paddedSection}>
-              <View style={styles.rowBetween}>
+              <Pressable
+                onPress={() => setTrophyCaseOpen(true)}
+                style={({ pressed }) => [styles.rowBetween, pressed && { opacity: 0.7 }]}
+                accessibilityRole="button"
+                accessibilityLabel="Open full Trophy Case grouped by month"
+              >
                 <Text style={styles.sectionHeading}>Trophy Case</Text>
-                <Text style={styles.countMeta}>{earnedBadges.length}</Text>
-              </View>
-              {earnedBadges.length === 0 ? (
+                <View style={styles.trophyHeaderRight}>
+                  <Text style={styles.countMeta}>{earnedBadges.length}</Text>
+                  <ChevronRight size={18} color={theme.colors.ink400} strokeWidth={2} />
+                </View>
+              </Pressable>
+              {recentEarnedBadges.length === 0 ? (
                 <Text style={styles.activityMeta}>Complete a quest to earn your first badge.</Text>
               ) : (
-                <BadgeGrid badges={earnedBadges} size={96} />
+                <BadgeGrid badges={recentEarnedBadges} size={96} />
               )}
             </View>
 
@@ -719,6 +780,58 @@ export function BoardScreen(): React.ReactElement {
       </ScrollView>
 
       <MysteryModal visible={mysteryOpen} onClose={() => setMysteryOpen(false)} />
+      <Modal
+        visible={trophyCaseOpen}
+        animationType="slide"
+        onRequestClose={() => setTrophyCaseOpen(false)}
+      >
+        <View style={styles.trophyModalRoot}>
+          <View style={[styles.trophyModalHeader, { paddingTop: Math.max(16, insets.top + 8) }]}>
+            <View style={styles.trophyModalTitleWrap}>
+              <Text style={styles.trophyModalTitle}>Trophy Case</Text>
+              <Text style={styles.trophyModalCount}>
+                {earnedBadges.length} {earnedBadges.length === 1 ? 'badge' : 'badges'} earned
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => setTrophyCaseOpen(false)}
+              style={styles.circleBtn}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Close Trophy Case"
+            >
+              <X size={18} color={theme.colors.ink900} strokeWidth={2} />
+            </Pressable>
+          </View>
+
+          <ScrollView
+            contentContainerStyle={[
+              styles.trophyModalScroll,
+              { paddingBottom: Math.max(32, insets.bottom + 24) },
+            ]}
+            showsVerticalScrollIndicator={false}
+          >
+            {badgesByMonth.length === 0 ? (
+              <View style={styles.emptyWrap}>
+                <Text style={styles.emptyTitle}>No badges earned yet</Text>
+                <Text style={styles.emptySub}>
+                  Complete a quest to unlock your first badge.
+                </Text>
+              </View>
+            ) : (
+              badgesByMonth.map((group) => (
+                <View key={group.label} style={styles.trophyMonthCard}>
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.trophyMonthHeading}>{group.label}</Text>
+                    <Text style={styles.countMeta}>{group.items.length}</Text>
+                  </View>
+                  <BadgeGrid badges={group.items} size={96} />
+                </View>
+              ))
+            )}
+          </ScrollView>
+        </View>
+      </Modal>
       <EditProfileModal visible={editProfileOpen} onClose={() => setEditProfileOpen(false)} />
       <SettingsModal visible={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <Modal
@@ -1311,5 +1424,58 @@ const styles = StyleSheet.create({
   },
   confirmDangerBtn: {
     borderRadius: theme.radius.pill,
+  },
+  trophyHeaderRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  trophyModalRoot: {
+    flex: 1,
+    backgroundColor: theme.colors.surfaceSubtle,
+  },
+  trophyModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingBottom: 14,
+    backgroundColor: theme.colors.canvas,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: theme.colors.border,
+  },
+  trophyModalTitleWrap: {
+    gap: 2,
+  },
+  trophyModalTitle: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 22,
+    letterSpacing: -0.35,
+  },
+  trophyModalCount: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink400,
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+  },
+  trophyModalScroll: {
+    padding: 16,
+    gap: 14,
+  },
+  trophyMonthCard: {
+    backgroundColor: theme.colors.canvas,
+    borderRadius: theme.radius.lg,
+    padding: 16,
+    gap: 14,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    ...theme.shadow.cardHover,
+  },
+  trophyMonthHeading: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 17,
+    letterSpacing: -0.25,
   },
 });
