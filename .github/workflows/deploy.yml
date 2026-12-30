@@ -218,6 +218,8 @@ jobs:
           EXPO_PUBLIC_GOOGLE_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_CLIENT_ID }}
           EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+          EXPO_PUBLIC_MAPTILER_KEY: ${{ secrets.EXPO_PUBLIC_MAPTILER_KEY }}
+          EXPO_PUBLIC_MAP_STYLE_URL: ${{ vars.EXPO_PUBLIC_MAP_STYLE_URL }}
         run: |
           node -e "const fs=require('fs');const p='app.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.expo.experiments={...(c.expo.experiments||{}),baseUrl:'/Waymark'};fs.writeFileSync(p,JSON.stringify(c,null,2));"
           npx expo export --platform web --output-dir dist

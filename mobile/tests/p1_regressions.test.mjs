@@ -299,3 +299,85 @@ test('Review P1 #4: PostTripSheet removes unbacked shareAsStory switch and contr
   assert.doesNotMatch(sheetSrc, /requires a backend migration/);
   assert.doesNotMatch(sheetSrc, /on Feed and Stories/);
 });
+
+// MapLibre + MapTiler migration regression checks
+function listSourceFiles(dir) {
+  const results = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...listSourceFiles(full));
+    } else if (/\.(ts|tsx|js|jsx|mjs)$/.test(entry.name)) {
+      results.push(full);
+    }
+  }
+  return results;
+}
+
+test('Map stack: LiveMapView.web mounts once, updates via setData, cleans up on unmount, and falls back gracefully', () => {
+  const webMapSrc = readMobileFile('src/components/ui/LiveMapView.web.tsx');
+
+  // Mount-once MapLibre instance with GeoJSON setData updates
+  assert.match(webMapSrc, /new maplibregl\.Map\(/);
+  assert.match(webMapSrc, /source\.setData\(data\)/);
+  assert.doesNotMatch(webMapSrc, /<iframe|createElement\('iframe'/);
+
+  // Strict unmount cleanup & WebGL context loss handling
+  assert.match(webMapSrc, /map\.remove\(\)/);
+  assert.match(webMapSrc, /removeEventListener\('webglcontextlost'/);
+  assert.match(webMapSrc, /clearTimeout\(fitTimerRef\.current\)/);
+
+  // Credit protection: clamped zoom, debounced camera, background pause
+  assert.match(webMapSrc, /FIT_DEBOUNCE_MS/);
+  assert.match(webMapSrc, /document\.hidden/);
+
+  // Graceful fallback to RoutePolyline on missing styleUrl or mapFailed
+  assert.match(webMapSrc, /if \(!styleUrl \|\| mapFailed/);
+  assert.match(webMapSrc, /<RoutePolyline/);
+});
+
+test('Map stack: scrolling lists and Share Studio stay SVG-only (zero MapLibre/LiveMapView/RouteMapPreview)', () => {
+  const svgOnlyFiles = [
+    'src/screens/PulseScreen.tsx',
+    'src/screens/BoardScreen.tsx',
+    'src/screens/ExplorerProfileModal.tsx',
+    'src/components/share/ShareCardTemplates.tsx',
+  ];
+
+  for (const rel of svgOnlyFiles) {
+    const src = readMobileFile(rel);
+    assert.doesNotMatch(src, /RouteMapPreview/, `${rel} must not use RouteMapPreview`);
+    assert.doesNotMatch(src, /LiveMapView/, `${rel} must not use LiveMapView`);
+    assert.doesNotMatch(src, /maplibre-gl/, `${rel} must not import maplibre-gl`);
+  }
+
+  const shareTemplatesSrc = readMobileFile('src/components/share/ShareCardTemplates.tsx');
+  assert.match(shareTemplatesSrc, /<RoutePolyline[\s\S]*?animated=\{false\}/);
+});
+
+test('Map stack: zero tile.openstreetmap.org or unpkg.com/leaflet references remain in mobile/src', () => {
+  const srcRoot = path.join(mobileRoot, 'src');
+  const files = listSourceFiles(srcRoot);
+  for (const file of files) {
+    const content = fs.readFileSync(file, 'utf8');
+    const rel = path.relative(mobileRoot, file);
+    assert.doesNotMatch(content, /tile\.openstreetmap\.org/, `${rel} still references tile.openstreetmap.org`);
+    assert.doesNotMatch(content, /unpkg\.com\/leaflet/, `${rel} still references unpkg.com/leaflet`);
+  }
+});
+
+test('Map stack: RouteMapPreview is static non-interactive and falls back to RoutePolyline when unconfigured', () => {
+  const previewSrc = readMobileFile('src/components/ui/RouteMapPreview.tsx');
+  assert.match(previewSrc, /interactive=\{false\}/);
+  assert.match(previewSrc, /resolveMapStyleUrl\(\)/);
+  assert.match(previewSrc, /if \(Platform\.OS !== 'web' \|\| !styleUrl\)/);
+  assert.match(previewSrc, /<RoutePolyline/);
+});
+
+test('Map stack: mapConfig resolves validated env vars without hardcoded keys', () => {
+  const cfgSrc = readMobileFile('src/config/mapConfig.ts');
+  assert.match(cfgSrc, /EXPO_PUBLIC_MAP_STYLE_URL/);
+  assert.match(cfgSrc, /EXPO_PUBLIC_MAPTILER_KEY/);
+  assert.match(cfgSrc, /MIN_MAP_ZOOM\s*=\s*3/);
+  assert.match(cfgSrc, /MAX_MAP_ZOOM\s*=\s*17/);
+});

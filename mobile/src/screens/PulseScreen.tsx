@@ -26,7 +26,7 @@ import { apiRequest } from '@/services/api';
 import { Avatar } from '@/components/ui/Avatar';
 import { Badge, resolveBadgeEmblem, resolveBadgeTier } from '@/components/Badge';
 import { BadgeIcon } from '@/components/BadgeIcon';
-import { RouteMapPreview } from '@/components/ui/RouteMapPreview';
+import { RoutePolyline } from '@/components/ui/RoutePolyline';
 import { ReportBlockMenu } from '@/components/ui/ReportBlockMenu';
 import { SkeletonShimmer } from '@/components/ui/MotionPrimitives';
 import { CommentsSheet } from '@/screens/CommentsSheet';
@@ -369,7 +369,7 @@ export function PulseScreen({
                       <Image source={{ uri: photoUrl }} style={styles.mediaImg} resizeMode="cover" />
                     ) : null}
                     {post.route_points && post.route_points.length >= 2 ? (
-                      <RouteMapPreview
+                      <RoutePolyline
                         points={post.route_points as Array<[number, number]>}
                         strokeColor={theme.colors.accent}
                         height={photoUrl ? 140 : 210}

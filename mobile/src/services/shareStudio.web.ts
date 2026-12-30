@@ -102,87 +102,6 @@ function projectToBox(
   return { project, zoom, centerLat, centerLng };
 }
 
-function loadCorsImage(url: string): Promise<HTMLImageElement | null> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    const timer = setTimeout(() => resolve(null), 4000);
-    img.onload = () => {
-      clearTimeout(timer);
-      resolve(img);
-    };
-    img.onerror = () => {
-      clearTimeout(timer);
-      resolve(null);
-    };
-    img.src = url;
-  });
-}
-
-async function drawMapTilesOnCanvas(
-  ctx: CanvasRenderingContext2D,
-  centerLat: number,
-  centerLng: number,
-  zoom: number,
-  boxX: number,
-  boxY: number,
-  boxW: number,
-  boxH: number,
-): Promise<boolean> {
-  const scale = Math.pow(2, zoom);
-  const tileSize = 256;
-  const centerWorldX = ((centerLng + 180) / 360) * tileSize * scale;
-  const rad = (centerLat * Math.PI) / 180;
-  const centerWorldY =
-    ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * tileSize * scale;
-
-  const leftWorld = centerWorldX - boxW / 2;
-  const topWorld = centerWorldY - boxH / 2;
-  const minTx = Math.floor(leftWorld / tileSize);
-  const maxTx = Math.floor((leftWorld + boxW) / tileSize);
-  const minTy = Math.floor(topWorld / tileSize);
-  const maxTy = Math.floor((topWorld + boxH) / tileSize);
-
-  const tasks: Array<{ tx: number; ty: number; dx: number; dy: number }> = [];
-  for (let tx = minTx; tx <= maxTx; tx += 1) {
-    for (let ty = minTy; ty <= maxTy; ty += 1) {
-      if (ty < 0 || ty >= scale) continue;
-      tasks.push({
-        tx: ((tx % scale) + scale) % scale,
-        ty,
-        dx: boxX + tx * tileSize - leftWorld,
-        dy: boxY + ty * tileSize - topWorld,
-      });
-    }
-  }
-  if (tasks.length === 0 || tasks.length > 25) return false;
-
-  const imgs = await Promise.all(
-    tasks.map((t) => loadCorsImage(`https://tile.openstreetmap.org/${zoom}/${t.tx}/${t.ty}.png`)),
-  );
-  let loaded = 0;
-  ctx.save();
-  roundRect(ctx, boxX, boxY, boxW, boxH, 32);
-  ctx.clip();
-  imgs.forEach((img, i) => {
-    if (!img) return;
-    ctx.drawImage(img, tasks[i].dx, tasks[i].dy, tileSize, tileSize);
-    loaded += 1;
-  });
-  ctx.restore();
-
-  if (loaded > 0) {
-    ctx.save();
-    ctx.font = '500 18px Inter, -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.fillStyle = 'rgba(20,18,26,0.68)';
-    ctx.textAlign = 'right';
-    ctx.fillText('© OpenStreetMap', boxX + boxW - 18, boxY + boxH - 16);
-    ctx.restore();
-    return true;
-  }
-  return false;
-}
-
 function drawRouteOnCanvas(
   ctx: CanvasRenderingContext2D,
   coords: Array<[number, number]>,
@@ -289,7 +208,7 @@ async function renderCardToPngBlob(
   const coords = resolveCoords(payload);
   let mapFallback = false;
   if (coords.length >= 2) {
-    const { project, zoom, centerLat, centerLng } = projectToBox(
+    const { project } = projectToBox(
       coords,
       pad,
       stageTop,
@@ -298,19 +217,7 @@ async function renderCardToPngBlob(
       17,
     );
     if (!isSticker && includeMap) {
-      const rendered = await drawMapTilesOnCanvas(
-        ctx,
-        centerLat,
-        centerLng,
-        zoom,
-        pad,
-        stageTop,
-        stageW,
-        stageH,
-      );
-      if (!rendered) {
-        mapFallback = true;
-      }
+      mapFallback = true;
     }
     drawRouteOnCanvas(ctx, coords, project, isSticker ? 16 : 12);
   }
@@ -385,7 +292,7 @@ async function renderCardToPngBlob(
 
 /**
  * Direct Canvas PNG export on Web PWA (avoids html2canvas SVG issues).
- * Renders CORS-safe OpenStreetMap tiles when enabled; falls back cleanly to vector-only on taint/load error.
+ * Renders vector-only route cards with zero external tile fetches (capture-safe).
  * Uses Web Share API file sharing when supported, falling back to PNG download.
  */
 export async function exportAndShareCard(

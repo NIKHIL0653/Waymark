@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (Map Stack — MapLibre + MapTiler Light Mode)
+- Replaced Leaflet + `tile.openstreetmap.org` iframe maps in `LiveMapView` and `RouteMapPreview` with a platform-split **MapLibre (`maplibre-gl`) + MapTiler** architecture (`LiveMapView.types.ts`, `LiveMapView.web.tsx`, `LiveMapView.native.tsx`, `mobile/src/config/mapConfig.ts`).
+- Added 12-Factor map provider config reading `EXPO_PUBLIC_MAPTILER_KEY` and `EXPO_PUBLIC_MAP_STYLE_URL` with clean fallback to SVG `RoutePolyline` when unconfigured, offline, on style/tile error, or on `webglcontextlost`.
+- Enforced free-tier & leak protections: mount-once GeoJSON `setData` updates (no remount on GPS ticks), strict `map.remove()` unmount cleanup, debounced `fitBounds`/`easeTo` (`350ms`), clamped zoom (`3–17`), background tab pause (`document.hidden`), and static non-interactive `RouteMapPreview`.
+- Switched scrolling lists (`PulseScreen`, `BoardScreen`, `ExplorerProfileModal`) and Share Studio (`ShareCardTemplates`, `shareStudio.web.ts`) strictly to `RoutePolyline` / vector-only Canvas rendering (0 WebGL map loads, 0 `tile.openstreetmap.org` or `unpkg.com/leaflet` references remaining).
+- Added `EXPO_PUBLIC_MAPTILER_KEY` / `EXPO_PUBLIC_MAP_STYLE_URL` placeholders to `mobile/.env.example`, full setup guide in `docs/MAP_SETUP.md`, and regression tests in `mobile/tests/p1_regressions.test.mjs`.
+
 ### Added (M7 — Push Notifications, Real Content, Observability & Polish)
 - Added Alembic migration `backend/alembic/versions/0006_m7_push_notifications.py` (`app.device_push_tokens` and `app.notifications` with RLS policies and `app_user` grants) and matching SQLAlchemy ORM models (`DevicePushTokenRow`, `NotificationRow`) in `backend/app/infra/db_models.py`.
 - Added `POST /v1/users/me/push-token` and `DELETE /v1/users/me/push-token`, plus `backend/app/infra/push.py` (`ExpoPushNotifier` non-blocking daemon-thread dispatch with timeout & bounded retries, `NoOpPushNotifier` for tests).

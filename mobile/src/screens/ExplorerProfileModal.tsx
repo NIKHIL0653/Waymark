@@ -14,7 +14,7 @@ import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
 import { Avatar } from '@/components/ui/Avatar';
 import { ReportBlockMenu } from '@/components/ui/ReportBlockMenu';
-import { RouteMapPreview } from '@/components/ui/RouteMapPreview';
+import { RoutePolyline } from '@/components/ui/RoutePolyline';
 import { ErrorBanner } from '@/components/ui/StateViews';
 import { SurfaceCard } from '@/components/ui/SurfaceCard';
 import { useToast } from '@/components/ui/ToastProvider';
@@ -241,7 +241,7 @@ export function ExplorerProfileModal({
                             {(trip.distance_m / 1000).toFixed(2)} km · {Math.round(trip.elevation_gain_m)} m
                           </AppText>
                           {trip.feed_polyline ? (
-                            <RouteMapPreview
+                            <RoutePolyline
                               encodedPolyline={trip.feed_polyline}
                               strokeColor={theme.colors.accent}
                               height={140}
