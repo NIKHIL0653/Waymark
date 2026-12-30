@@ -50,6 +50,69 @@ def upgrade() -> None:
         );
         """
     )
+    # Reconcile legacy app.notifications created by migrations/003_social_prod.sql
+    # (recipient_id, kind, entity_id, title NOT NULL) and 004_rls_and_app_user.sql policy.
+    op.execute(
+        """
+        DROP POLICY IF EXISTS notifications_owner_only ON app.notifications;
+
+        DO $$
+        BEGIN
+            IF EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'app' AND table_name = 'notifications' AND column_name = 'recipient_id'
+            ) AND NOT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'app' AND table_name = 'notifications' AND column_name = 'user_id'
+            ) THEN
+                ALTER TABLE app.notifications RENAME COLUMN recipient_id TO user_id;
+            END IF;
+
+            IF EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'app' AND table_name = 'notifications' AND column_name = 'kind'
+            ) AND NOT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'app' AND table_name = 'notifications' AND column_name = 'type'
+            ) THEN
+                ALTER TABLE app.notifications DROP CONSTRAINT IF EXISTS notifications_kind_check;
+                ALTER TABLE app.notifications RENAME COLUMN kind TO type;
+                ALTER TABLE app.notifications ALTER COLUMN type TYPE VARCHAR(32);
+            END IF;
+
+            IF NOT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'app' AND table_name = 'notifications' AND column_name = 'payload_json'
+            ) THEN
+                ALTER TABLE app.notifications
+                    ADD COLUMN payload_json JSONB NOT NULL DEFAULT '{}'::jsonb;
+            END IF;
+
+            IF EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'app' AND table_name = 'notifications' AND column_name = 'title'
+            ) THEN
+                UPDATE app.notifications
+                SET payload_json = jsonb_strip_nulls(
+                    jsonb_build_object(
+                        'title', title,
+                        'entity_id', entity_id
+                    )
+                )
+                WHERE payload_json = '{}'::jsonb;
+                ALTER TABLE app.notifications ALTER COLUMN title DROP NOT NULL;
+            END IF;
+        END $$;
+
+        ALTER TABLE app.notifications DROP CONSTRAINT IF EXISTS notifications_kind_check;
+        ALTER TABLE app.notifications DROP CONSTRAINT IF EXISTS notifications_type_check;
+        ALTER TABLE app.notifications DROP CONSTRAINT IF EXISTS ck_notifications_type;
+        ALTER TABLE app.notifications
+            ADD CONSTRAINT ck_notifications_type CHECK (
+                type IN ('follow', 'like', 'comment', 'badge_earned', 'kudos', 'badge', 'squad_invite')
+            );
+        """
+    )
     op.execute(
         "CREATE INDEX IF NOT EXISTS idx_notifications_user_created "
         "ON app.notifications (user_id, created_at DESC);"

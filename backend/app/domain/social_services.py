@@ -58,7 +58,11 @@ class SocialService:
                     text(
                         """
                         SELECT app.upsert_device_push_token(
-                            :id, :user_id, :token, :platform, :now
+                            CAST(:id AS uuid),
+                            CAST(:user_id AS uuid),
+                            CAST(:token AS varchar(255)),
+                            CAST(:platform AS varchar(16)),
+                            CAST(:now AS timestamptz)
                         )
                         """
                     ),
@@ -204,7 +208,11 @@ class SocialService:
                         text(
                             """
                             SELECT app.insert_system_notification(
-                                :id, :user_id, :type, CAST(:payload_json AS jsonb), :created_at
+                                CAST(:id AS uuid),
+                                CAST(:user_id AS uuid),
+                                CAST(:type AS varchar(32)),
+                                CAST(:payload_json AS jsonb),
+                                CAST(:created_at AS timestamptz)
                             )
                             """
                         ),

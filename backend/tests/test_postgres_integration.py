@@ -515,21 +515,21 @@ def test_m7_push_token_rls_handoff_and_notification_insert_policy() -> None:
         cur.execute("SET ROLE app_user")
         cur.execute("SELECT set_config('app.actor_id', %s, false)", (user_a,))
         cur.execute(
-            "SELECT app.upsert_device_push_token(%s, %s, %s, %s, %s)",
+            "SELECT app.upsert_device_push_token(%s::uuid, %s::uuid, %s::varchar(255), %s::varchar(16), %s::timestamptz)",
             (str(uuid.uuid4()), user_a, token, "android", now),
         )
 
         # User B takes over the same device token cleanly via SECURITY DEFINER function.
         cur.execute("SELECT set_config('app.actor_id', %s, false)", (user_b,))
         cur.execute(
-            "SELECT app.upsert_device_push_token(%s, %s, %s, %s, %s)",
+            "SELECT app.upsert_device_push_token(%s::uuid, %s::uuid, %s::varchar(255), %s::varchar(16), %s::timestamptz)",
             (str(uuid.uuid4()), user_b, token, "ios", now),
         )
 
         # User B cannot register a token on behalf of User A.
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             cur.execute(
-                "SELECT app.upsert_device_push_token(%s, %s, %s, %s, %s)",
+                "SELECT app.upsert_device_push_token(%s::uuid, %s::uuid, %s::varchar(255), %s::varchar(16), %s::timestamptz)",
                 (str(uuid.uuid4()), user_a, f"{token}-spoof", "ios", now),
             )
 
@@ -537,27 +537,27 @@ def test_m7_push_token_rls_handoff_and_notification_insert_policy() -> None:
         cur.execute("SELECT set_config('app.actor_id', '', false)")
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             cur.execute(
-                "SELECT app.upsert_device_push_token(%s, %s, %s, %s, %s)",
+                "SELECT app.upsert_device_push_token(%s::uuid, %s::uuid, %s::varchar(255), %s::varchar(16), %s::timestamptz)",
                 (str(uuid.uuid4()), user_a, f"{token}-unset", "ios", now),
             )
 
         # User A can record their own badge_earned system notification via SECURITY DEFINER helper.
         cur.execute("SELECT set_config('app.actor_id', %s, false)", (user_a,))
         cur.execute(
-            "SELECT app.insert_system_notification(%s, %s, 'badge_earned', %s::jsonb, %s)",
+            "SELECT app.insert_system_notification(%s::uuid, %s::uuid, 'badge_earned'::varchar(32), %s::jsonb, %s::timestamptz)",
             (str(uuid.uuid4()), user_a, '{"badge_id":"b1"}', now),
         )
 
         # Non-badge_earned types and cross-user system notifications must be rejected.
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             cur.execute(
-                "SELECT app.insert_system_notification(%s, %s, 'follow', '{}'::jsonb, %s)",
+                "SELECT app.insert_system_notification(%s::uuid, %s::uuid, 'follow'::varchar(32), '{}'::jsonb, %s::timestamptz)",
                 (str(uuid.uuid4()), user_a, now),
             )
         cur.execute("SELECT set_config('app.actor_id', %s, false)", (user_b,))
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             cur.execute(
-                "SELECT app.insert_system_notification(%s, %s, 'badge_earned', '{}'::jsonb, %s)",
+                "SELECT app.insert_system_notification(%s::uuid, %s::uuid, 'badge_earned'::varchar(32), '{}'::jsonb, %s::timestamptz)",
                 (str(uuid.uuid4()), user_a, now),
             )
 
