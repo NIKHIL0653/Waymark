@@ -12,7 +12,57 @@ export type { LiveMapViewProps, MapCheckpoint, MapPoint } from './LiveMapView.ty
 const DEFAULT_CENTER: MapPoint = { lat: 22.527571, lng: 88.388681 };
 const FIT_DEBOUNCE_MS = 350;
 const EARTH_RADIUS_M = 6371000;
-const RECORD_MAP_FIT_PADDING = { top: 110, bottom: 320, left: 56, right: 56 };
+
+function computeRecordFitPadding(map: maplibregl.Map): maplibregl.PaddingOptions {
+  const height = map.getContainer()?.clientHeight ?? 760;
+  const width = map.getContainer()?.clientWidth ?? 390;
+  return {
+    top: Math.max(96, Math.round(height * 0.14)),
+    bottom: Math.min(Math.max(290, Math.round(height * 0.48)), Math.round(height * 0.56)),
+    left: Math.max(48, Math.round(width * 0.13)),
+    right: Math.max(48, Math.round(width * 0.13)),
+  };
+}
+
+function extendBoundsWithCheckpoint(bounds: maplibregl.LngLatBounds, cp: MapCheckpoint): void {
+  const padMeters = Math.max(cp.radiusMeters || 40, 25);
+  const latRad = (cp.lat * Math.PI) / 180;
+  const dLat = (padMeters / EARTH_RADIUS_M) * (180 / Math.PI);
+  const dLng = dLat / Math.max(Math.cos(latRad), 0.01);
+  bounds.extend([cp.lng - dLng, cp.lat - dLat]);
+  bounds.extend([cp.lng + dLng, cp.lat + dLat]);
+}
+
+function fitCheckpointsInView(
+  map: maplibregl.Map,
+  checkpoints: MapCheckpoint[],
+  maxZoom: number,
+  animate: boolean,
+): void {
+  if (checkpoints.length === 0) return;
+  if (typeof map.resize === 'function') {
+    map.resize();
+  }
+  const cpBounds = new maplibregl.LngLatBounds();
+  for (const cp of checkpoints) {
+    extendBoundsWithCheckpoint(cpBounds, cp);
+  }
+  const fitPadding = computeRecordFitPadding(map);
+  const effectiveFitMaxZoom = checkpoints.length > 1 ? Math.min(maxZoom, 16) : Math.min(maxZoom, 15.5);
+  if (animate) {
+    map.fitBounds(cpBounds, {
+      padding: fitPadding,
+      maxZoom: effectiveFitMaxZoom,
+      duration: 450,
+    });
+  } else {
+    map.fitBounds(cpBounds, {
+      padding: fitPadding,
+      maxZoom: effectiveFitMaxZoom,
+      animate: false,
+    });
+  }
+}
 
 function createGpsArrowElement(): HTMLDivElement {
   const wrap = document.createElement('div');
@@ -465,26 +515,7 @@ export function LiveMapView({
 
         const cps = latestPayloadRef.current.checkpoints;
         if (interactive && cps.length > 0) {
-          const cpBounds = new maplibregl.LngLatBounds();
-          for (const cp of cps) {
-            cpBounds.extend([cp.lng, cp.lat]);
-          }
-          if (
-            cpBounds.getNorth() !== cpBounds.getSouth() ||
-            cpBounds.getEast() !== cpBounds.getWest()
-          ) {
-            map.fitBounds(cpBounds, {
-              padding: RECORD_MAP_FIT_PADDING,
-              maxZoom: latestPayloadRef.current.maxZoom,
-              animate: false,
-            });
-          } else {
-            const single = cpBounds.getCenter();
-            map.jumpTo({
-              center: [single.lng, single.lat],
-              zoom: Math.min(16, latestPayloadRef.current.maxZoom),
-            });
-          }
+          fitCheckpointsInView(map, cps, latestPayloadRef.current.maxZoom, false);
           lastCheckpointsKeyRef.current = cps
             .map((cp) => `${cp.id}:${cp.lat.toFixed(4)},${cp.lng.toFixed(4)}`)
             .join('|');
@@ -495,7 +526,7 @@ export function LiveMapView({
             const pad = latestPayloadRef.current.padding;
             if (!bounds.isEmpty() && (bounds.getNorth() !== bounds.getSouth() || bounds.getEast() !== bounds.getWest())) {
               map.fitBounds(bounds, {
-                padding: interactive ? RECORD_MAP_FIT_PADDING : pad,
+                padding: interactive ? computeRecordFitPadding(map) : pad,
                 maxZoom: latestPayloadRef.current.maxZoom,
                 animate: false,
               });
@@ -598,28 +629,8 @@ export function LiveMapView({
 
       if (interactive && checkpointsKey && checkpointsKey !== lastCheckpointsKeyRef.current) {
         lastCheckpointsKeyRef.current = checkpointsKey;
-        // Always frame ALL quest checkpoints centered in the visible map area above the sheet.
-        const questBounds = new maplibregl.LngLatBounds();
-        for (const cp of safeCheckpoints) {
-          questBounds.extend([cp.lng, cp.lat]);
-        }
-        if (
-          questBounds.getNorth() !== questBounds.getSouth() ||
-          questBounds.getEast() !== questBounds.getWest()
-        ) {
-          activeMap.fitBounds(questBounds, {
-            padding: RECORD_MAP_FIT_PADDING,
-            maxZoom: payload.maxZoom,
-            duration: 450,
-          });
-        } else {
-          const single = questBounds.getCenter();
-          activeMap.easeTo({
-            center: [single.lng, single.lat],
-            zoom: Math.min(16, payload.maxZoom),
-            duration: 450,
-          });
-        }
+        // Always frame ALL quest checkpoints (including geofence radius) centered above the sheet.
+        fitCheckpointsInView(activeMap, safeCheckpoints, payload.maxZoom, true);
         hasFittedRef.current = true;
         return;
       }
@@ -629,7 +640,7 @@ export function LiveMapView({
         if (bounds) {
           if (bounds.getNorth() !== bounds.getSouth() || bounds.getEast() !== bounds.getWest()) {
             activeMap.fitBounds(bounds, {
-              padding: interactive ? RECORD_MAP_FIT_PADDING : payload.padding,
+              padding: interactive ? computeRecordFitPadding(activeMap) : payload.padding,
               maxZoom: payload.maxZoom,
               animate: false,
             });

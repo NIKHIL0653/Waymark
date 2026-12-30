@@ -359,8 +359,11 @@ export function BoardScreen(): React.ReactElement {
   const activeQuest = quests[0];
 
   return (
-    <View style={styles.root}>
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+    <View style={[styles.root, subTab === 'progress' && styles.rootProgress]}>
+      <ScrollView
+        contentContainerStyle={[styles.scroll, subTab === 'progress' && styles.scrollProgress]}
+        showsVerticalScrollIndicator={false}
+      >
         {/* Top Utility Icons (subtle cool-mist fade bar matching Strava proportions) */}
         <View style={[styles.topUtility, { paddingTop: Math.max(12, insets.top + 6) }]}>
           <Pressable
@@ -976,6 +979,10 @@ export function BoardScreen(): React.ReactElement {
               : prev,
           );
         }}
+        onDeleted={(deletedId) => {
+          setCompletedTrips((prev) => prev.filter((item) => item.id !== deletedId));
+          setSelectedTrip(null);
+        }}
         onClose={() => setSelectedTrip(null)}
       />
     </View>
@@ -984,13 +991,16 @@ export function BoardScreen(): React.ReactElement {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.colors.canvas },
+  rootProgress: { backgroundColor: theme.colors.surfaceSubtle },
   scroll: { paddingBottom: 112 },
+  scrollProgress: { flexGrow: 1, paddingBottom: 0, backgroundColor: theme.colors.surfaceSubtle },
   topUtility: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingBottom: 6,
+    backgroundColor: theme.colors.canvas,
   },
   topCenterName: {
     fontFamily: theme.font.sansSemibold,
@@ -1013,6 +1023,7 @@ const styles = StyleSheet.create({
     paddingTop: 6,
     paddingBottom: 16,
     gap: 10,
+    backgroundColor: theme.colors.canvas,
   },
   identityRow: {
     flexDirection: 'row',
@@ -1115,11 +1126,12 @@ const styles = StyleSheet.create({
   },
   flatBody: { backgroundColor: theme.colors.canvas },
   progressCanvas: {
+    flex: 1,
     backgroundColor: theme.colors.surfaceSubtle,
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 24,
-    gap: 14,
+    paddingHorizontal: 10,
+    paddingTop: 10,
+    paddingBottom: 120,
+    gap: 8,
   },
   floatingCard: {
     backgroundColor: theme.colors.canvas,

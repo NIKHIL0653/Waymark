@@ -1011,6 +1011,21 @@ def update_trip_visibility(
     )
 
 
+@router.delete("/trips/{trip_id}", response_model=ApiEnvelope)
+def delete_trip(
+    trip_id: str,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(
+        request,
+        _trip_service(request).delete_trip(
+            trip_id=trip_id,
+            user_id=user_id,
+        ),
+    )
+
+
 # --- M4 Routes: Direct Presigned Media Pipeline ---
 
 

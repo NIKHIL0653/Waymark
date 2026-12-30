@@ -527,7 +527,7 @@ const styles = StyleSheet.create({
     width: '48.5%',
     marginHorizontal: '0.75%',
     marginBottom: 8,
-    minHeight: 224,
+    minHeight: 262,
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
     padding: 12,

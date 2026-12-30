@@ -7,7 +7,7 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
-import { Globe, Lock, Share2, Users, X } from 'lucide-react-native';
+import { Globe, Lock, MoreVertical, Share2, Trash2, Users, X } from 'lucide-react-native';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
 import { ReportBlockMenu } from '@/components/ui/ReportBlockMenu';
@@ -57,6 +57,7 @@ export interface TripDetailModalProps {
   tripId: string | null;
   initialTrip?: TripDetailDto | TripFeedItemDto | null;
   onVisibilityChanged?: (updated: TripDetailDto) => void;
+  onDeleted?: (tripId: string) => void;
   onClose: () => void;
 }
 
@@ -65,6 +66,7 @@ export function TripDetailModal({
   tripId,
   initialTrip = null,
   onVisibilityChanged,
+  onDeleted,
   onClose,
 }: TripDetailModalProps): React.ReactElement {
   const { token, profile, refreshFeed } = useApp();
@@ -75,6 +77,9 @@ export function TripDetailModal({
   const [visError, setVisError] = useState<string | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [updatingVis, setUpdatingVis] = useState(false);
+  const [ownerMenuOpen, setOwnerMenuOpen] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [authorProfileHandle, setAuthorProfileHandle] = useState<string | null>(null);
 
   const isOwner = Boolean(
@@ -83,6 +88,35 @@ export function TripDetailModal({
       (trip.author_handle === profile.handle ||
         (!trip.author_handle && trip.author_name === profile.display_name)),
   );
+
+  const handleDeleteTrip = async () => {
+    if (!trip || deleting) return;
+    setDeleting(true);
+    try {
+      await apiRequest(`/v1/trips/${encodeURIComponent(trip.id)}`, {
+        method: 'DELETE',
+        token,
+      });
+      setConfirmDeleteOpen(false);
+      setOwnerMenuOpen(false);
+      onDeleted?.(trip.id);
+      void refreshFeed();
+      showToast({
+        kind: 'success',
+        title: 'Activity deleted',
+        description: 'Removed from your profile and feeds.',
+      });
+      onClose();
+    } catch (err) {
+      showToast({
+        kind: 'error',
+        title: 'Could not delete activity',
+        description: err instanceof Error ? err.message : 'Please try again.',
+      });
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const handleChangeVisibility = async (nextVisibility: TripVisibility) => {
     if (!trip || updatingVis || trip.visibility === nextVisibility) return;
@@ -160,17 +194,49 @@ export function TripDetailModal({
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.root}>
+        {/* Full-screen Map Hero */}
+        <View style={styles.fullMapWrap}>
+          {trip ? (
+            <RouteMapPreview
+              encodedPolyline={polyline}
+              height={460}
+              strokeColor={theme.colors.accent}
+              strokeWidth={3.5}
+              animated
+              showBorder={false}
+              showAttribution={false}
+              accessibilityLabel={`Route map for ${trip.title}`}
+            />
+          ) : loading ? (
+            <View style={styles.loadingWrap}>
+              <ActivityIndicator color={theme.colors.accent} />
+            </View>
+          ) : null}
+        </View>
+
+        {/* Top Floating Bar: Back/Close + Title + 3-dots Owner Delete / Report menu */}
         <View style={styles.header}>
-          <View style={styles.headerText}>
-            <AppText variant="caption" color="muted" style={styles.eyebrow}>
-              TRIP DETAIL
-            </AppText>
-            <AppText variant="h2" numberOfLines={1}>
-              {trip?.title ?? 'Trip'}
-            </AppText>
-          </View>
+          <Pressable
+            onPress={onClose}
+            style={styles.closeBtn}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Close trip detail"
+          >
+            <X size={18} color={theme.colors.textPrimary} strokeWidth={2} />
+          </Pressable>
           <View style={styles.headerActions}>
-            {trip && trip.author_handle && trip.author_handle !== profile?.handle ? (
+            {trip && isOwner ? (
+              <Pressable
+                onPress={() => setOwnerMenuOpen((v) => !v)}
+                style={styles.closeBtn}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Activity options"
+              >
+                <MoreVertical size={18} color={theme.colors.textPrimary} strokeWidth={2} />
+              </Pressable>
+            ) : trip && trip.author_handle && trip.author_handle !== profile?.handle ? (
               <ReportBlockMenu
                 targetKind="trip"
                 targetId={trip.id}
@@ -179,147 +245,179 @@ export function TripDetailModal({
                 onBlocked={onClose}
               />
             ) : null}
-            <Pressable
-              onPress={onClose}
-              style={styles.closeBtn}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Close trip detail"
-            >
-              <X size={18} color={theme.colors.textPrimary} strokeWidth={2} />
-            </Pressable>
           </View>
         </View>
 
-        <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-          {loading && !trip ? (
-            <View style={styles.loadingWrap}>
-              <ActivityIndicator color={theme.colors.accent} />
-            </View>
-          ) : null}
+        {/* Owner 3-dots Dropdown Menu */}
+        {ownerMenuOpen && trip && isOwner ? (
+          <View style={styles.ownerMenuCard}>
+            <Pressable
+              onPress={() => {
+                setOwnerMenuOpen(false);
+                setConfirmDeleteOpen(true);
+              }}
+              style={({ pressed }) => [styles.ownerMenuItem, pressed && { opacity: 0.72 }]}
+              accessibilityRole="button"
+              accessibilityLabel="Delete activity"
+            >
+              <Trash2 size={16} color={theme.colors.danger} strokeWidth={2} />
+              <AppText variant="body" style={styles.deleteMenuLabel}>
+                Delete post
+              </AppText>
+            </Pressable>
+          </View>
+        ) : null}
 
-          {error ? <ErrorBanner message={error} onRetry={() => void loadDetail()} /> : null}
+        {/* Bottom Trip Details Sheet */}
+        <View style={styles.bottomSheet}>
+          <View style={styles.sheetGrabber} />
+          <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+            {error ? <ErrorBanner message={error} onRetry={() => void loadDetail()} /> : null}
 
-          {trip ? (
-            <>
-              <View style={styles.routeCard}>
-                <RouteMapPreview
-                  encodedPolyline={polyline}
-                  height={240}
-                  strokeColor={theme.colors.accent}
-                  strokeWidth={3.5}
-                  animated
-                  showBorder={false}
-                  accessibilityLabel={`Route map for ${trip.title}`}
-                />
-              </View>
-
-              <View style={styles.statGrid}>
-                <View style={styles.statCell}>
+            {trip ? (
+              <>
+                <View style={styles.titleBlock}>
                   <AppText variant="caption" color="muted" style={styles.eyebrow}>
-                    DISTANCE
+                    TRIP DETAIL
                   </AppText>
-                  <AppText variant="body" style={styles.statValue}>
-                    {distanceLabel}
+                  <AppText variant="h2" numberOfLines={2}>
+                    {trip.title}
                   </AppText>
+                  <Pressable
+                    disabled={!trip.author_handle}
+                    onPress={() => trip.author_handle && setAuthorProfileHandle(trip.author_handle)}
+                  >
+                    <AppText variant="caption" color="secondary">
+                      {trip.author_name} · {trip.started_bucket}
+                      {durationLabel !== '—' ? ` · ${durationLabel}` : ''}
+                    </AppText>
+                  </Pressable>
                 </View>
-                <View style={styles.statDivider} />
-                <View style={styles.statCell}>
-                  <AppText variant="caption" color="muted" style={styles.eyebrow}>
-                    ELEVATION
-                  </AppText>
-                  <AppText variant="body" style={styles.statValue}>
-                    {elevationLabel}
-                  </AppText>
-                </View>
-                <View style={styles.statDivider} />
-                <View style={styles.statCell}>
-                  <AppText variant="caption" color="muted" style={styles.eyebrow}>
-                    LIKES
-                  </AppText>
-                  <AppText variant="body" style={styles.statValue}>
-                    {trip.like_count}
-                  </AppText>
-                </View>
-              </View>
 
-              <View style={styles.metaSection}>
-                <Pressable
-                  disabled={!trip.author_handle}
-                  onPress={() => trip.author_handle && setAuthorProfileHandle(trip.author_handle)}
-                >
-                  <AppText variant="body" color="secondary">
-                    {trip.author_name} · {trip.started_bucket}
-                  </AppText>
-                </Pressable>
+                <View style={styles.statGrid}>
+                  <View style={styles.statCell}>
+                    <AppText variant="caption" color="muted" style={styles.eyebrow}>
+                      DISTANCE
+                    </AppText>
+                    <AppText variant="body" style={styles.statValue}>
+                      {distanceLabel}
+                    </AppText>
+                  </View>
+                  <View style={styles.statDivider} />
+                  <View style={styles.statCell}>
+                    <AppText variant="caption" color="muted" style={styles.eyebrow}>
+                      ELEVATION
+                    </AppText>
+                    <AppText variant="body" style={styles.statValue}>
+                      {elevationLabel}
+                    </AppText>
+                  </View>
+                  <View style={styles.statDivider} />
+                  <View style={styles.statCell}>
+                    <AppText variant="caption" color="muted" style={styles.eyebrow}>
+                      LIKES
+                    </AppText>
+                    <AppText variant="body" style={styles.statValue}>
+                      {trip.like_count}
+                    </AppText>
+                  </View>
+                </View>
+
                 {trip.description ? (
                   <AppText variant="body" color="primary">
                     {trip.description}
                   </AppText>
                 ) : null}
-              </View>
 
-              {isOwner ? (
-                <View style={styles.visSection}>
-                  <AppText variant="caption" color="muted" style={styles.eyebrow}>
-                    VISIBILITY
-                  </AppText>
-                  <View style={styles.visSegmented}>
-                    {VISIBILITY_OPTIONS.map((opt) => {
-                      const active = trip.visibility === opt.value;
-                      const Icon =
-                        opt.value === 'private' ? Lock : opt.value === 'followers' ? Users : Globe;
-                      return (
-                        <Pressable
-                          key={opt.value}
-                          disabled={updatingVis}
-                          onPress={() => {
-                            void triggerLightHaptic();
-                            void handleChangeVisibility(opt.value);
-                          }}
-                          style={[
-                            styles.visBtn,
-                            active && styles.visBtnActive,
-                            updatingVis && styles.visBtnDisabled,
-                          ]}
-                          accessibilityRole="radio"
-                          accessibilityState={{ selected: active, disabled: updatingVis }}
-                        >
-                          <Icon
-                            size={14}
-                            color={active ? theme.colors.accentDark : theme.colors.textSecondary}
-                            strokeWidth={2}
-                          />
-                          <AppText
-                            variant="caption"
-                            style={[styles.visLabel, active && styles.visLabelActive]}
+                {isOwner ? (
+                  <View style={styles.visSection}>
+                    <AppText variant="caption" color="muted" style={styles.eyebrow}>
+                      VISIBILITY
+                    </AppText>
+                    <View style={styles.visSegmented}>
+                      {VISIBILITY_OPTIONS.map((opt) => {
+                        const active = trip.visibility === opt.value;
+                        const Icon =
+                          opt.value === 'private' ? Lock : opt.value === 'followers' ? Users : Globe;
+                        return (
+                          <Pressable
+                            key={opt.value}
+                            disabled={updatingVis}
+                            onPress={() => {
+                              void triggerLightHaptic();
+                              void handleChangeVisibility(opt.value);
+                            }}
+                            style={[
+                              styles.visBtn,
+                              active && styles.visBtnActive,
+                              updatingVis && styles.visBtnDisabled,
+                            ]}
+                            accessibilityRole="radio"
+                            accessibilityState={{ selected: active, disabled: updatingVis }}
                           >
-                            {opt.label}
-                          </AppText>
-                        </Pressable>
-                      );
-                    })}
+                            <Icon
+                              size={14}
+                              color={active ? theme.colors.accentDark : theme.colors.textSecondary}
+                              strokeWidth={2}
+                            />
+                            <AppText
+                              variant="caption"
+                              style={[styles.visLabel, active && styles.visLabelActive]}
+                            >
+                              {opt.label}
+                            </AppText>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                    <AppText variant="caption" color="secondary" style={styles.visHelper}>
+                      {VISIBILITY_OPTIONS.find((opt) => opt.value === trip.visibility)?.helper ?? ''}
+                    </AppText>
+                    {visError ? <ErrorBanner message={visError} /> : null}
                   </View>
-                  <AppText variant="caption" color="secondary" style={styles.visHelper}>
-                    {VISIBILITY_OPTIONS.find((opt) => opt.value === trip.visibility)?.helper ?? ''}
-                  </AppText>
-                  {visError ? <ErrorBanner message={visError} /> : null}
-                </View>
-              ) : null}
+                ) : null}
 
-              <AppButton
-                label="Share card"
-                variant="primary"
-                fullWidth
-                icon={<Share2 size={16} color={theme.colors.textOnAccent} strokeWidth={2} />}
-                onPress={() => {
-                  void triggerLightHaptic();
-                  setShareOpen(true);
-                }}
-              />
-            </>
-          ) : null}
-        </ScrollView>
+                <AppButton
+                  label="Share card"
+                  variant="primary"
+                  fullWidth
+                  icon={<Share2 size={16} color={theme.colors.textOnAccent} strokeWidth={2} />}
+                  onPress={() => {
+                    void triggerLightHaptic();
+                    setShareOpen(true);
+                  }}
+                />
+              </>
+            ) : null}
+          </ScrollView>
+        </View>
+
+        {/* Delete Post Confirmation Overlay */}
+        {confirmDeleteOpen ? (
+          <View style={styles.confirmBackdrop}>
+            <View style={styles.confirmCard}>
+              <AppText variant="h2">Delete this post?</AppText>
+              <AppText variant="body" color="secondary">
+                This permanently removes the activity from your profile and for all other users.
+              </AppText>
+              <View style={styles.confirmActions}>
+                <AppButton
+                  label="Cancel"
+                  variant="secondary"
+                  onPress={() => setConfirmDeleteOpen(false)}
+                  style={{ flex: 1 }}
+                />
+                <AppButton
+                  label="Delete"
+                  variant="danger"
+                  loading={deleting}
+                  onPress={() => void handleDeleteTrip()}
+                  style={{ flex: 1 }}
+                />
+              </View>
+            </View>
+          </View>
+        ) : null}
 
         {trip ? (
           <ShareStudioModal
@@ -347,22 +445,21 @@ export function TripDetailModal({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: theme.colors.canvas,
+    backgroundColor: theme.colors.mapLand,
+  },
+  fullMapWrap: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: theme.colors.mapLand,
   },
   header: {
+    position: 'absolute',
+    top: theme.spacing[10],
+    left: theme.spacing[4],
+    right: theme.spacing[4],
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: theme.spacing[10],
-    paddingHorizontal: theme.spacing[5],
-    paddingBottom: theme.spacing[4],
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: theme.colors.border,
-  },
-  headerText: {
-    flex: 1,
-    gap: 2,
-    paddingRight: theme.spacing[3],
+    zIndex: 15,
   },
   eyebrow: {
     fontFamily: theme.font.sansMedium,
@@ -376,29 +473,76 @@ const styles = StyleSheet.create({
     gap: theme.space.sm,
   },
   closeBtn: {
-    width: 36,
-    height: 36,
+    width: 38,
+    height: 38,
     borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.surfaceMuted,
+    backgroundColor: theme.colors.canvas,
     borderWidth: 1,
     borderColor: theme.colors.border,
     alignItems: 'center',
     justifyContent: 'center',
+    ...theme.shadow.card,
+  },
+  ownerMenuCard: {
+    position: 'absolute',
+    top: theme.spacing[10] + 46,
+    right: theme.spacing[4],
+    minWidth: 168,
+    backgroundColor: theme.colors.canvas,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    overflow: 'hidden',
+    zIndex: 20,
+    ...theme.shadow.float,
+  },
+  ownerMenuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing[2],
+    paddingHorizontal: theme.spacing[4],
+    paddingVertical: theme.spacing[3],
+  },
+  deleteMenuLabel: {
+    fontFamily: theme.font.sansMedium,
+    color: theme.colors.danger,
+    fontSize: 14,
+  },
+  bottomSheet: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    maxHeight: '58%',
+    backgroundColor: theme.colors.canvas,
+    borderTopLeftRadius: theme.radius.xxl,
+    borderTopRightRadius: theme.radius.xxl,
+    borderTopWidth: 1,
+    borderColor: theme.colors.border,
+    paddingTop: theme.spacing[2],
+    ...theme.shadow.float,
+  },
+  sheetGrabber: {
+    alignSelf: 'center',
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: theme.colors.ink200,
+    marginBottom: theme.spacing[1],
+  },
+  titleBlock: {
+    gap: 3,
   },
   scroll: {
-    padding: theme.spacing[5],
+    paddingHorizontal: theme.spacing[5],
+    paddingTop: theme.spacing[2],
+    paddingBottom: theme.spacing[8],
     gap: theme.spacing[4],
   },
   loadingWrap: {
-    paddingVertical: theme.spacing[10],
+    flex: 1,
     alignItems: 'center',
-  },
-  routeCard: {
-    borderRadius: theme.radius.lg,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surfaceSubtle,
+    justifyContent: 'center',
   },
   statGrid: {
     flexDirection: 'row',
@@ -425,9 +569,6 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     letterSpacing: -0.3,
     fontVariant: ['tabular-nums'],
-  },
-  metaSection: {
-    gap: theme.spacing[2],
   },
   visSection: {
     gap: theme.spacing[2],
@@ -466,5 +607,29 @@ const styles = StyleSheet.create({
   visLabelActive: {
     fontFamily: theme.font.sansSemibold,
     color: theme.colors.accentDark,
+  },
+  confirmBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: theme.colors.surfaceOverlay,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: theme.spacing[6],
+    zIndex: 40,
+  },
+  confirmCard: {
+    width: '100%',
+    maxWidth: 340,
+    backgroundColor: theme.colors.canvas,
+    borderRadius: theme.radius.xl,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    padding: theme.spacing[5],
+    gap: theme.spacing[3],
+    ...theme.shadow.float,
+  },
+  confirmActions: {
+    flexDirection: 'row',
+    gap: theme.spacing[2],
+    marginTop: theme.spacing[1],
   },
 });

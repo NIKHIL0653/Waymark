@@ -205,6 +205,8 @@ class TripRepository(Protocol):
         visibility: TripVisibility,
     ) -> Trip: ...
 
+    def delete_trip(self, *, trip_id: str, user_id: str) -> None: ...
+
     def insert_points_batch(
         self,
         *,
@@ -333,6 +335,18 @@ class InMemoryTripRepository:
             updated = trip.model_copy(update={"visibility": visibility})
             self._store.trips[trip_id] = updated
             return updated
+
+    def delete_trip(self, *, trip_id: str, user_id: str) -> None:
+        with self._store.lock:
+            trip = self._store.trips.get(trip_id)
+            if trip is None:
+                raise NotFoundError("Trip not found.")
+            if trip.user_id != user_id:
+                raise ForbiddenError("You do not have permission to delete this trip.")
+            self._store.trips.pop(trip_id, None)
+            self._store.trip_points_by_trip.pop(trip_id, None)
+            self._store.trip_likes_by_trip.pop(trip_id, None)
+            self._store.trip_comments_by_trip.pop(trip_id, None)
 
     def insert_points_batch(
         self,
@@ -777,6 +791,27 @@ class PostGISTripRepository:
             row.visibility = visibility
             session.flush()
             return _row_to_trip(row)
+
+    def delete_trip(self, *, trip_id: str, user_id: str) -> None:
+        from sqlalchemy import select
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import TripRow
+
+        try:
+            trip_uuid = uuid.UUID(trip_id)
+        except ValueError as exc:
+            raise NotFoundError("Trip not found.") from exc
+        with session_scope(self._session_factory) as session:
+            row = session.execute(
+                select(TripRow).where(TripRow.id == trip_uuid).with_for_update()
+            ).scalar_one_or_none()
+            if row is None:
+                raise NotFoundError("Trip not found.")
+            if str(row.user_id) != user_id:
+                raise ForbiddenError("You do not have permission to delete this trip.")
+            session.delete(row)
+            session.flush()
 
     def insert_points_batch(
         self,
@@ -1810,6 +1845,10 @@ class TripService:
             visibility=visibility,
         )
         return self._serialize_detail(updated, viewer_id=user_id)
+
+    def delete_trip(self, *, trip_id: str, user_id: str) -> dict[str, Any]:
+        self._repo.delete_trip(trip_id=trip_id, user_id=user_id)
+        return {"deleted": True, "trip_id": trip_id}
 
     def _can_view(self, trip: Trip, *, viewer_id: str | None) -> bool:
         if viewer_id is not None and trip.user_id == viewer_id:
