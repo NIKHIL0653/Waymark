@@ -10,8 +10,8 @@ import {
   Flame,
   Grid3x3,
   Menu,
+  Plus,
   Settings,
-  Share2,
   Sparkles,
 } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
@@ -37,6 +37,51 @@ import type { TripFeedItemDto, TripFeedResponseDto, UserProfileDetailDto } from 
 type ProfileTab = 'progress' | 'activities' | 'gallery' | 'more';
 
 const WEEK_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'] as const;
+
+function MonthlyStreakMatrix({ activeDayOfMonth }: { activeDayOfMonth: number }): React.ReactElement {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const firstWeekday = new Date(year, month, 1).getDay();
+  const cells: Array<number | null> = [
+    ...Array.from({ length: firstWeekday }, () => null),
+    ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
+  ];
+  const weeks: Array<Array<number | null>> = [];
+  for (let i = 0; i < cells.length; i += 7) {
+    const slice = cells.slice(i, i + 7);
+    while (slice.length < 7) slice.push(null);
+    weeks.push(slice);
+  }
+  const todayDate = now.getDate();
+
+  return (
+    <View style={styles.monthMatrix}>
+      {weeks.map((row, rIdx) => (
+        <View key={`wk-${rIdx}`} style={styles.monthRow}>
+          {row.map((dayNum, cIdx) => {
+            if (dayNum === null) {
+              return <View key={`empty-${rIdx}-${cIdx}`} style={styles.monthDotSpacer} />;
+            }
+            const isToday = dayNum === todayDate;
+            const isActive = activeDayOfMonth > 0 && dayNum === activeDayOfMonth;
+            return (
+              <View
+                key={`day-${dayNum}`}
+                style={[
+                  styles.monthDot,
+                  isActive && styles.monthDotActive,
+                  isToday && !isActive && styles.monthDotToday,
+                ]}
+              />
+            );
+          })}
+        </View>
+      ))}
+    </View>
+  );
+}
 
 function TrendChart({ points, postsCount }: { points: number; postsCount: number }): React.ReactElement {
   const hasData = points > 0 || postsCount > 0;
@@ -117,6 +162,7 @@ export function BoardScreen(): React.ReactElement {
   } = useApp();
   const { showToast } = useToast();
   const [subTab, setSubTab] = useState<ProfileTab>('progress');
+  const [streakView, setStreakView] = useState<'month' | 'week'>('month');
   const [mysteryOpen, setMysteryOpen] = useState(false);
   const [recapOpen, setRecapOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
@@ -223,9 +269,18 @@ export function BoardScreen(): React.ReactElement {
   return (
     <View style={styles.root}>
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        {/* Top Utility Icons */}
+        {/* Top Utility Icons (subtle cool-mist fade bar matching Strava proportions) */}
         <View style={[styles.topUtility, { paddingTop: Math.max(12, insets.top + 6) }]}>
-          <View style={{ width: 38 }} />
+          <Pressable
+            onPress={() => setShareOpen(true)}
+            style={styles.circleBtn}
+            accessibilityLabel="Share profile"
+          >
+            <Plus size={19} color={theme.colors.ink900} strokeWidth={1.9} />
+          </Pressable>
+          <Text style={styles.topCenterName} numberOfLines={1}>
+            {profile.display_name}
+          </Text>
           <View style={styles.headerIcons}>
             <Pressable
               onPress={() => setRecapOpen(true)}
@@ -233,13 +288,6 @@ export function BoardScreen(): React.ReactElement {
               accessibilityLabel="Recap"
             >
               <Sparkles size={17} color={theme.colors.ink900} strokeWidth={1.85} />
-            </Pressable>
-            <Pressable
-              onPress={() => setShareOpen(true)}
-              style={styles.circleBtn}
-              accessibilityLabel="Share profile"
-            >
-              <Share2 size={17} color={theme.colors.ink900} strokeWidth={1.85} />
             </Pressable>
             <Pressable
               onPress={() => setSettingsOpen(true)}
@@ -330,56 +378,95 @@ export function BoardScreen(): React.ReactElement {
           })}
         </View>
 
-        {/* Tab 1: Progress */}
+        {/* Tab 1: Progress (Strava-style floating cards with subtle blurred shadows) */}
         {subTab === 'progress' ? (
-          <View style={styles.flatBody}>
-            {/* Weekly Activity Streak Tracker */}
-            <View style={styles.paddedSection}>
-              <Text style={styles.sectionHeading}>This week</Text>
-              <View style={styles.weekStrip}>
-                {WEEK_LABELS.map((day, idx) => {
-                  const active = idx === activeDayIndex;
-                  return (
-                    <View key={`${day}_${idx}`} style={styles.dayCol}>
-                      <View style={[styles.dayDot, active && styles.dayDotActive]}>
-                        <Text style={[styles.dayLetter, active && styles.dayLetterActive]}>
-                          {day}
-                        </Text>
-                      </View>
-                    </View>
-                  );
-                })}
+          <View style={styles.progressCanvas}>
+            {/* Card 1: This week snapshot + 12-week trend chart */}
+            <View style={styles.floatingCard}>
+              <View style={styles.cardHeaderRow}>
+                <Text style={styles.cardTitle}>This week</Text>
+                <Text style={styles.cardFilterPill}>Lv. {profile.explorer_level}</Text>
               </View>
-            </View>
 
-            <View style={styles.hairline} />
+              <View style={styles.weekStatsRow}>
+                <View style={styles.weekStatCol}>
+                  <Text style={styles.weekStatLabel}>Distance</Text>
+                  <Text style={styles.weekStatVal}>{totalKms.toFixed(2)} km</Text>
+                </View>
+                <View style={styles.weekStatCol}>
+                  <Text style={styles.weekStatLabel}>Points</Text>
+                  <Text style={styles.weekStatVal}>{profile.total_points}</Text>
+                </View>
+                <View style={styles.weekStatCol}>
+                  <Text style={styles.weekStatLabel}>Quests</Text>
+                  <Text style={styles.weekStatVal}>{completedQuestsCount}</Text>
+                </View>
+              </View>
 
-            {/* Trend Chart */}
-            <View style={styles.paddedSection}>
-              <Text style={styles.statEyebrow}>POINTS</Text>
-              <Text style={styles.bigStat}>{profile.total_points} pts</Text>
               <TrendChart points={profile.total_points} postsCount={myPosts.length} />
             </View>
 
-            <View style={styles.thickDivider} />
+            {/* Card 2: Streak card with toggle between Monthly matrix and Weekly snapshot */}
+            <View style={styles.floatingCard}>
+              <View style={styles.cardHeaderRow}>
+                <Text style={styles.cardTitle}>Streak</Text>
+                <Pressable
+                  onPress={() => {
+                    void triggerLightHaptic();
+                    setStreakView((prev) => (prev === 'month' ? 'week' : 'month'));
+                  }}
+                  style={({ pressed }) => [styles.streakToggleBtn, pressed && { opacity: 0.7 }]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Switch streak view. Currently showing ${streakView === 'month' ? 'this month' : 'this week'}.`}
+                >
+                  <Text style={styles.streakToggleText}>
+                    {streakView === 'month' ? 'This month' : 'This week'}
+                  </Text>
+                  <ChevronRight size={14} color={theme.colors.ink400} strokeWidth={2} />
+                </Pressable>
+              </View>
 
-            {/* Flat 2x2 KPI Grid (no cards, hairline crosshairs) */}
-            <View style={styles.kpiGrid}>
-              <View style={[styles.kpiCell, styles.kpiBorderRight, styles.kpiBorderBottom]}>
-                <Text style={styles.statEyebrow}>EXPLORER LEVEL</Text>
-                <Text style={styles.kpiVal}>Lv. {profile.explorer_level}</Text>
-              </View>
-              <View style={[styles.kpiCell, styles.kpiBorderBottom]}>
-                <Text style={styles.statEyebrow}>KMS TRAVELLED</Text>
-                <Text style={styles.kpiVal}>{totalKms.toFixed(2)} km</Text>
-              </View>
-              <View style={[styles.kpiCell, styles.kpiBorderRight]}>
-                <Text style={styles.statEyebrow}>QUESTS COMPLETED</Text>
-                <Text style={styles.kpiVal}>{completedQuestsCount}</Text>
-              </View>
-              <View style={styles.kpiCell}>
-                <Text style={styles.statEyebrow}>BADGES EARNED</Text>
-                <Text style={styles.kpiVal}>{badges.length}</Text>
+              <View style={styles.streakBodyRow}>
+                <View style={styles.streakLeftBadge}>
+                  <View style={styles.flameCircle}>
+                    <Flame
+                      size={28}
+                      color={profile.current_streak_weeks > 0 ? theme.colors.purple500 : theme.colors.ink400}
+                      fill={profile.current_streak_weeks > 0 ? theme.colors.purple500 : 'transparent'}
+                      strokeWidth={1.8}
+                    />
+                  </View>
+                  <Text style={styles.streakCountNum}>{profile.current_streak_weeks}</Text>
+                  <Text style={styles.streakUnitLabel}>
+                    {profile.current_streak_weeks === 1 ? 'Week' : 'Weeks'}
+                  </Text>
+                </View>
+
+                <View style={styles.streakRightPanel}>
+                  {streakView === 'month' ? (
+                    <MonthlyStreakMatrix activeDayOfMonth={activeDayIndex >= 0 ? new Date().getDate() : -1} />
+                  ) : (
+                    <View style={styles.weekSnapshotWrap}>
+                      <View style={styles.weekStrip}>
+                        {WEEK_LABELS.map((day, idx) => {
+                          const active = idx === activeDayIndex;
+                          return (
+                            <View key={`${day}_${idx}`} style={styles.dayCol}>
+                              <View style={[styles.dayDotCompact, active && styles.dayDotActive]}>
+                                <Text style={[styles.dayLetterCompact, active && styles.dayLetterActive]}>
+                                  {day}
+                                </Text>
+                              </View>
+                            </View>
+                          );
+                        })}
+                      </View>
+                      <Text style={styles.weekSnapshotMeta}>
+                        {myPosts.length + completedTrips.length} logged · {badges.length} badges earned
+                      </Text>
+                    </View>
+                  )}
+                </View>
               </View>
             </View>
           </View>
@@ -861,6 +948,159 @@ const styles = StyleSheet.create({
     color: theme.colors.ink900,
   },
   flatBody: { backgroundColor: theme.colors.canvas },
+  progressCanvas: {
+    backgroundColor: theme.colors.surfaceSubtle,
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 24,
+    gap: 14,
+  },
+  floatingCard: {
+    backgroundColor: theme.colors.canvas,
+    borderRadius: theme.radius.lg,
+    padding: 18,
+    gap: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(229, 231, 235, 0.75)',
+    ...theme.shadow.cardHover,
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  cardTitle: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 19,
+    letterSpacing: -0.3,
+  },
+  cardFilterPill: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.purple600,
+    fontSize: 12,
+    backgroundColor: theme.colors.purple50,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: theme.radius.pill,
+  },
+  weekStatsRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 16,
+  },
+  weekStatCol: {
+    gap: 2,
+    minWidth: 72,
+  },
+  weekStatLabel: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink400,
+    fontSize: 12,
+  },
+  weekStatVal: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 19,
+    fontVariant: ['tabular-nums'],
+    letterSpacing: -0.35,
+  },
+  streakToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingVertical: 4,
+    paddingHorizontal: 6,
+  },
+  streakToggleText: {
+    fontFamily: theme.font.sansMedium,
+    color: theme.colors.ink600,
+    fontSize: 13,
+  },
+  streakBodyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+  },
+  streakLeftBadge: {
+    width: 84,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  flameCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: theme.colors.surfaceMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  streakCountNum: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink900,
+    fontSize: 22,
+    lineHeight: 24,
+    fontVariant: ['tabular-nums'],
+  },
+  streakUnitLabel: {
+    fontFamily: theme.font.sansMedium,
+    color: theme.colors.ink600,
+    fontSize: 12,
+  },
+  streakRightPanel: {
+    flex: 1,
+  },
+  monthMatrix: {
+    gap: 7,
+    alignItems: 'flex-end',
+  },
+  monthRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  monthDotSpacer: {
+    width: 11,
+    height: 11,
+  },
+  monthDot: {
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    backgroundColor: theme.colors.ink100,
+  },
+  monthDotActive: {
+    backgroundColor: theme.colors.purple500,
+  },
+  monthDotToday: {
+    backgroundColor: theme.colors.canvas,
+    borderWidth: 1.5,
+    borderColor: theme.colors.ink900,
+  },
+  weekSnapshotWrap: {
+    gap: 10,
+  },
+  weekSnapshotMeta: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink400,
+    fontSize: 12,
+    textAlign: 'center',
+    fontVariant: ['tabular-nums'],
+  },
+  dayDotCompact: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: theme.colors.ink100,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayLetterCompact: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.ink400,
+    fontSize: 11,
+  },
   paddedSection: { paddingHorizontal: 16, paddingVertical: 18, gap: 12 },
   padX: { paddingHorizontal: 16 },
   sectionHeading: {

@@ -41,6 +41,7 @@ export const colors = {
   // Translucent light glass chrome
   glassFill: 'rgba(255, 255, 255, 0.92)',
   glassFillElevated: 'rgba(255, 255, 255, 0.96)',
+  topBarFade: 'rgba(241, 245, 252, 0.84)',
   glassBorder: '#E5E7EB',
   glassBorderSubtle: '#E5E7EB',
   glassHighlight: '#D1D5DB',
@@ -232,6 +233,13 @@ export const theme = {
       shadowOpacity: 0.04,
       shadowRadius: 4,
       elevation: 1,
+    },
+    cardHover: {
+      shadowColor: '#0F172A',
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.07,
+      shadowRadius: 18,
+      elevation: 4,
     },
     float: {
       shadowColor: '#111827',
