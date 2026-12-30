@@ -12,6 +12,23 @@ export type { LiveMapViewProps, MapCheckpoint, MapPoint } from './LiveMapView.ty
 const DEFAULT_CENTER: MapPoint = { lat: 22.527571, lng: 88.388681 };
 const FIT_DEBOUNCE_MS = 350;
 const EARTH_RADIUS_M = 6371000;
+const RECORD_MAP_FIT_PADDING = { top: 110, bottom: 320, left: 56, right: 56 };
+
+function createGpsArrowElement(): HTMLDivElement {
+  const wrap = document.createElement('div');
+  wrap.style.width = '34px';
+  wrap.style.height = '34px';
+  wrap.style.display = 'flex';
+  wrap.style.alignItems = 'center';
+  wrap.style.justifyContent = 'center';
+  wrap.style.pointerEvents = 'none';
+  wrap.innerHTML =
+    `<div style="position:absolute;width:32px;height:32px;border-radius:999px;background:rgba(88,72,204,0.16);border:1.5px solid rgba(88,72,204,0.28);"></div>` +
+    `<svg width="24" height="24" viewBox="0 0 24 24" style="position:relative;display:block;filter:drop-shadow(0 1px 3px rgba(17,24,39,0.35));" aria-hidden="true">` +
+    `<path d="M12 2.5L20 20.5L12 16.5L4 20.5L12 2.5Z" fill="${theme.colors.purple500}" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/>` +
+    `</svg>`;
+  return wrap;
+}
 
 const SRC_ROUTE = 'wm-route';
 const SRC_ENDPOINTS = 'wm-endpoints';
@@ -215,6 +232,7 @@ function computeBounds(payload: RenderPayload): maplibregl.LngLatBounds | null {
 export function LiveMapView({
   points,
   userLocation = null,
+  userHeading = null,
   checkpoints = [],
   selectedLocation = null,
   center = DEFAULT_CENTER,
@@ -230,6 +248,7 @@ export function LiveMapView({
 }: LiveMapViewProps): React.ReactElement {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const userMarkerRef = useRef<maplibregl.Marker | null>(null);
   const readyRef = useRef(false);
   const hasFittedRef = useRef(false);
   const fitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -422,48 +441,73 @@ export function LiveMapView({
             'circle-stroke-width': 2.5,
           },
         });
-        map.addLayer({
-          id: 'wm-user-halo',
-          type: 'circle',
-          source: SRC_USER,
-          paint: {
-            'circle-radius': 13,
-            'circle-color': theme.colors.purple500,
-            'circle-opacity': 0.2,
-          },
-        });
-        map.addLayer({
-          id: 'wm-user-dot',
-          type: 'circle',
-          source: SRC_USER,
-          paint: {
-            'circle-radius': 6.5,
-            'circle-color': theme.colors.purple500,
-            'circle-stroke-color': theme.colors.canvas,
-            'circle-stroke-width': 2.5,
-          },
-        });
-
+        // User location is rendered as a GPS arrow marker (distinct from circular checkpoints).
         readyRef.current = true;
         applyPayloadToMap(map, latestPayloadRef.current);
 
-        const bounds = computeBounds(latestPayloadRef.current);
-        if (bounds) {
-          const pad = latestPayloadRef.current.padding;
-          if (!bounds.isEmpty() && (bounds.getNorth() !== bounds.getSouth() || bounds.getEast() !== bounds.getWest())) {
-            map.fitBounds(bounds, {
-              padding: interactive ? { top: 100, bottom: 240, left: 36, right: 36 } : pad,
+        if (latestPayloadRef.current.userLocation) {
+          const arrowEl = createGpsArrowElement();
+          const marker = new maplibregl.Marker({
+            element: arrowEl,
+            anchor: 'center',
+            rotationAlignment: 'map',
+          })
+            .setLngLat([
+              latestPayloadRef.current.userLocation.lng,
+              latestPayloadRef.current.userLocation.lat,
+            ])
+            .addTo(map);
+          if (typeof userHeading === 'number' && Number.isFinite(userHeading)) {
+            marker.setRotation(userHeading);
+          }
+          userMarkerRef.current = marker;
+        }
+
+        const cps = latestPayloadRef.current.checkpoints;
+        if (interactive && cps.length > 0) {
+          const cpBounds = new maplibregl.LngLatBounds();
+          for (const cp of cps) {
+            cpBounds.extend([cp.lng, cp.lat]);
+          }
+          if (
+            cpBounds.getNorth() !== cpBounds.getSouth() ||
+            cpBounds.getEast() !== cpBounds.getWest()
+          ) {
+            map.fitBounds(cpBounds, {
+              padding: RECORD_MAP_FIT_PADDING,
               maxZoom: latestPayloadRef.current.maxZoom,
               animate: false,
             });
           } else {
-            const single = bounds.getCenter();
+            const single = cpBounds.getCenter();
             map.jumpTo({
               center: [single.lng, single.lat],
               zoom: Math.min(16, latestPayloadRef.current.maxZoom),
             });
           }
+          lastCheckpointsKeyRef.current = cps
+            .map((cp) => `${cp.id}:${cp.lat.toFixed(4)},${cp.lng.toFixed(4)}`)
+            .join('|');
           hasFittedRef.current = true;
+        } else {
+          const bounds = computeBounds(latestPayloadRef.current);
+          if (bounds) {
+            const pad = latestPayloadRef.current.padding;
+            if (!bounds.isEmpty() && (bounds.getNorth() !== bounds.getSouth() || bounds.getEast() !== bounds.getWest())) {
+              map.fitBounds(bounds, {
+                padding: interactive ? RECORD_MAP_FIT_PADDING : pad,
+                maxZoom: latestPayloadRef.current.maxZoom,
+                animate: false,
+              });
+            } else {
+              const single = bounds.getCenter();
+              map.jumpTo({
+                center: [single.lng, single.lat],
+                zoom: Math.min(16, latestPayloadRef.current.maxZoom),
+              });
+            }
+            hasFittedRef.current = true;
+          }
         }
       });
 
@@ -482,6 +526,10 @@ export function LiveMapView({
       if (canvas) {
         canvas.removeEventListener('webglcontextlost', onContextLost, false);
       }
+      if (userMarkerRef.current) {
+        userMarkerRef.current.remove();
+        userMarkerRef.current = null;
+      }
       if (map) {
         map.remove();
       }
@@ -496,6 +544,28 @@ export function LiveMapView({
 
     const payload = latestPayloadRef.current;
     applyPayloadToMap(map, payload);
+
+    // Sync GPS arrow marker position & optional heading.
+    if (safeUserLoc) {
+      if (!userMarkerRef.current) {
+        const arrowEl = createGpsArrowElement();
+        userMarkerRef.current = new maplibregl.Marker({
+          element: arrowEl,
+          anchor: 'center',
+          rotationAlignment: 'map',
+        })
+          .setLngLat([safeUserLoc.lng, safeUserLoc.lat])
+          .addTo(map);
+      } else {
+        userMarkerRef.current.setLngLat([safeUserLoc.lng, safeUserLoc.lat]);
+      }
+      if (typeof userHeading === 'number' && Number.isFinite(userHeading)) {
+        userMarkerRef.current.setRotation(userHeading);
+      }
+    } else if (userMarkerRef.current) {
+      userMarkerRef.current.remove();
+      userMarkerRef.current = null;
+    }
 
     // Pause camera transitions when tab/window is backgrounded to avoid wasted tile fetches.
     if (typeof document !== 'undefined' && document.hidden) return;
@@ -527,36 +597,31 @@ export function LiveMapView({
       }
 
       if (interactive && checkpointsKey && checkpointsKey !== lastCheckpointsKeyRef.current) {
-        const isFirstCheckpointsSet = lastCheckpointsKeyRef.current === '';
         lastCheckpointsKeyRef.current = checkpointsKey;
-        // Skip moving the camera if all quest locations are already visible inside the screen bounds.
-        const viewBounds = activeMap.getBounds();
-        const allVisible = safeCheckpoints.every((cp) => viewBounds.contains([cp.lng, cp.lat]));
-        if (!allVisible && (!isFirstCheckpointsSet || !hasFittedRef.current)) {
-          const questBounds = new maplibregl.LngLatBounds();
-          for (const cp of safeCheckpoints) {
-            questBounds.extend([cp.lng, cp.lat]);
-          }
-          if (
-            questBounds.getNorth() !== questBounds.getSouth() ||
-            questBounds.getEast() !== questBounds.getWest()
-          ) {
-            activeMap.fitBounds(questBounds, {
-              padding: { top: 100, bottom: 240, left: 40, right: 40 },
-              maxZoom: payload.maxZoom,
-              duration: 450,
-            });
-          } else {
-            const single = questBounds.getCenter();
-            activeMap.easeTo({
-              center: [single.lng, single.lat],
-              zoom: Math.min(16, payload.maxZoom),
-              duration: 450,
-            });
-          }
-          hasFittedRef.current = true;
-          return;
+        // Always frame ALL quest checkpoints centered in the visible map area above the sheet.
+        const questBounds = new maplibregl.LngLatBounds();
+        for (const cp of safeCheckpoints) {
+          questBounds.extend([cp.lng, cp.lat]);
         }
+        if (
+          questBounds.getNorth() !== questBounds.getSouth() ||
+          questBounds.getEast() !== questBounds.getWest()
+        ) {
+          activeMap.fitBounds(questBounds, {
+            padding: RECORD_MAP_FIT_PADDING,
+            maxZoom: payload.maxZoom,
+            duration: 450,
+          });
+        } else {
+          const single = questBounds.getCenter();
+          activeMap.easeTo({
+            center: [single.lng, single.lat],
+            zoom: Math.min(16, payload.maxZoom),
+            duration: 450,
+          });
+        }
+        hasFittedRef.current = true;
+        return;
       }
 
       if (!hasFittedRef.current) {
@@ -564,7 +629,7 @@ export function LiveMapView({
         if (bounds) {
           if (bounds.getNorth() !== bounds.getSouth() || bounds.getEast() !== bounds.getWest()) {
             activeMap.fitBounds(bounds, {
-              padding: interactive ? { top: 100, bottom: 240, left: 36, right: 36 } : payload.padding,
+              padding: interactive ? RECORD_MAP_FIT_PADDING : payload.padding,
               maxZoom: payload.maxZoom,
               animate: false,
             });
@@ -589,6 +654,7 @@ export function LiveMapView({
     safeUserLoc,
     showFinishPin,
     strokeColor,
+    userHeading,
   ]);
 
   const hasAnyGeometry =

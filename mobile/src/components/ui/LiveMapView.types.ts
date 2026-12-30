@@ -16,6 +16,8 @@ export interface MapCheckpoint {
 export interface LiveMapViewProps {
   points: MapPoint[];
   userLocation?: MapPoint | null;
+  /** Optional heading in degrees (0 = north, clockwise) to orient the GPS arrow. */
+  userHeading?: number | null;
   checkpoints?: MapCheckpoint[];
   /** Optional explicitly selected quest/location marker (works even with 0 route points). */
   selectedLocation?: MapPoint | null;

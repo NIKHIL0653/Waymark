@@ -66,7 +66,21 @@ function resolveBadgeMonthGroup(bucket: string | undefined): { key: string; labe
   return { key, label, sortTs };
 }
 
-function MonthlyStreakMatrix({ activeDayOfMonth }: { activeDayOfMonth: number }): React.ReactElement {
+function resolveDaysAgoFromBucket(bucket: string | undefined): number | null {
+  const raw = (bucket ?? '').trim().toLowerCase();
+  if (!raw) return null;
+  if (raw === 'recently' || raw === 'just now' || raw === 'today' || /^\d+(m|h|s)\s+ago$/.test(raw)) {
+    return 0;
+  }
+  if (raw === 'yesterday') return 1;
+  const dayMatch = raw.match(/^(\d+)d\s+ago$/);
+  if (dayMatch) return Number(dayMatch[1]);
+  const weekMatch = raw.match(/^(\d+)w\s+ago$/);
+  if (weekMatch) return Number(weekMatch[1]) * 7;
+  return null;
+}
+
+function MonthlyStreakMatrix({ activeDaysOfMonth }: { activeDaysOfMonth: Set<number> }): React.ReactElement {
   const now = new Date();
   const year = now.getFullYear();
   const month = now.getMonth();
@@ -93,14 +107,14 @@ function MonthlyStreakMatrix({ activeDayOfMonth }: { activeDayOfMonth: number })
               return <View key={`empty-${rIdx}-${cIdx}`} style={styles.monthDotSpacer} />;
             }
             const isToday = dayNum === todayDate;
-            const isActive = activeDayOfMonth > 0 && dayNum === activeDayOfMonth;
+            const hasActivity = activeDaysOfMonth.has(dayNum);
             return (
               <View
                 key={`day-${dayNum}`}
                 style={[
                   styles.monthDot,
-                  isActive && styles.monthDotActive,
-                  isToday && !isActive && styles.monthDotToday,
+                  hasActivity && !isToday && styles.monthDotLogged,
+                  isToday && styles.monthDotToday,
                 ]}
               />
             );
@@ -278,7 +292,32 @@ export function BoardScreen(): React.ReactElement {
   );
 
   const todayIdx = new Date().getDay();
-  const activeDayIndex = myPosts.length > 0 || activity.length > 0 ? todayIdx : -1;
+  const { activeDaysOfMonth, activeWeekdays } = useMemo(() => {
+    const monthDays = new Set<number>();
+    const weekDays = new Set<number>();
+    const now = new Date();
+    const curYear = now.getFullYear();
+    const curMonth = now.getMonth();
+    const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
+    const weekEnd = new Date(weekStart.getTime() + 7 * 86_400_000);
+
+    const recordBucket = (bucket: string | undefined) => {
+      const daysAgo = resolveDaysAgoFromBucket(bucket);
+      if (daysAgo === null || !Number.isFinite(daysAgo)) return;
+      const dt = new Date(now.getTime() - daysAgo * 86_400_000);
+      if (dt.getFullYear() === curYear && dt.getMonth() === curMonth) {
+        monthDays.add(dt.getDate());
+      }
+      if (dt >= weekStart && dt < weekEnd) {
+        weekDays.add(dt.getDay());
+      }
+    };
+
+    for (const post of myPosts) recordBucket(post.posted_bucket);
+    for (const trip of completedTrips) recordBucket(trip.started_bucket);
+    for (const item of activity) recordBucket(item.time_bucket);
+    return { activeDaysOfMonth: monthDays, activeWeekdays: weekDays };
+  }, [activity, completedTrips, myPosts]);
 
   const badgesByMonth = useMemo(() => {
     const groups = new Map<string, { label: string; sortTs: number; items: BadgeProps[] }>();
@@ -497,16 +536,28 @@ export function BoardScreen(): React.ReactElement {
 
                 <View style={styles.streakRightPanel}>
                   {streakView === 'month' ? (
-                    <MonthlyStreakMatrix activeDayOfMonth={activeDayIndex >= 0 ? new Date().getDate() : -1} />
+                    <MonthlyStreakMatrix activeDaysOfMonth={activeDaysOfMonth} />
                   ) : (
                     <View style={styles.weekSnapshotWrap}>
                       <View style={styles.weekStrip}>
                         {WEEK_LABELS.map((day, idx) => {
-                          const active = idx === activeDayIndex;
+                          const isToday = idx === todayIdx;
+                          const hasActivity = activeWeekdays.has(idx);
                           return (
                             <View key={`${day}_${idx}`} style={styles.dayCol}>
-                              <View style={[styles.dayDotCompact, active && styles.dayDotActive]}>
-                                <Text style={[styles.dayLetterCompact, active && styles.dayLetterActive]}>
+                              <View
+                                style={[
+                                  styles.dayDotCompact,
+                                  hasActivity && !isToday && styles.dayDotLogged,
+                                  isToday && styles.dayDotActive,
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.dayLetterCompact,
+                                    (hasActivity || isToday) && styles.dayLetterActive,
+                                  ]}
+                                >
                                   {day}
                                 </Text>
                               </View>
@@ -1188,10 +1239,11 @@ const styles = StyleSheet.create({
   monthDotActive: {
     backgroundColor: theme.colors.purple500,
   },
+  monthDotLogged: {
+    backgroundColor: theme.colors.success,
+  },
   monthDotToday: {
-    backgroundColor: theme.colors.canvas,
-    borderWidth: 1.5,
-    borderColor: theme.colors.ink900,
+    backgroundColor: theme.colors.purple500,
   },
   weekSnapshotWrap: {
     gap: 10,
@@ -1240,6 +1292,9 @@ const styles = StyleSheet.create({
   },
   dayDotActive: {
     backgroundColor: theme.colors.purple500,
+  },
+  dayDotLogged: {
+    backgroundColor: theme.colors.success,
   },
   dayLetter: {
     fontFamily: theme.font.sansSemibold,

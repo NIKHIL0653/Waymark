@@ -84,11 +84,13 @@ export function formatDuration(totalSeconds: number): string {
 function FullBleedMap({
   points,
   userLocation,
+  userHeading,
   checkpoints,
   recording,
 }: {
   points: RoutePoint[];
   userLocation: RoutePoint | null;
+  userHeading?: number | null;
   checkpoints: MapCheckpoint[];
   recording: boolean;
 }): React.ReactElement {
@@ -97,6 +99,7 @@ function FullBleedMap({
       <LiveMapView
         points={points}
         userLocation={userLocation}
+        userHeading={userHeading}
         checkpoints={checkpoints}
         strokeColor={recording ? theme.colors.purple500 : '#8B7BEA'}
         interactive
@@ -267,6 +270,7 @@ export function CheckInModal({
     lng: number;
     accuracyMeters: number;
     isMockLocation: boolean;
+    heading?: number | null;
   } | null>(null);
   const [celebration, setCelebration] = useState<{
     spotName: string;
@@ -362,6 +366,10 @@ export function CheckInModal({
               lng: pos.coords.longitude,
               accuracyMeters: pos.coords.accuracy ?? 15,
               isMockLocation: false,
+              heading:
+                typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading)
+                  ? pos.coords.heading
+                  : null,
             });
             setGpsStatus('locked');
           },
@@ -385,6 +393,10 @@ export function CheckInModal({
               lng: loc.coords.longitude,
               accuracyMeters: loc.coords.accuracy ?? 15,
               isMockLocation: Boolean(loc.mocked),
+              heading:
+                typeof loc.coords.heading === 'number' && Number.isFinite(loc.coords.heading)
+                  ? loc.coords.heading
+                  : null,
             });
             setGpsStatus('locked');
           })
@@ -798,6 +810,7 @@ export function CheckInModal({
             <FullBleedMap
               points={routePoints}
               userLocation={userLocation}
+              userHeading={lastCoords?.heading ?? null}
               checkpoints={checkpoints}
               recording={recording}
             />
@@ -883,33 +896,56 @@ export function CheckInModal({
                 </Text>
               </View>
 
-              {/* Inline Quest & Checkpoint Picker (shown before starting to record) */}
-              {questPickerOpen && !recording ? (
+              {/* Quest Dropdown Popup (stays inside bottom sheet, never covers map) + Locations row */}
+              {!recording ? (
                 <View style={styles.pickerWrap}>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.pickerRow}
-                  >
-                    {quests.map((q) => {
-                      const active = q.id === activeQuest?.id;
-                      return (
-                        <Pressable
-                          key={q.id}
-                          onPress={() => {
-                            setQuestId(q.id);
-                            const nextSpot = q.spots.find((s) => !s.cleared) ?? q.spots[0];
-                            if (nextSpot) setSpotId(nextSpot.id);
-                          }}
-                          style={[styles.pickerChip, active && styles.pickerChipActive]}
-                        >
-                          <Text style={[styles.pickerChipText, active && styles.pickerChipTextActive]}>
-                            {q.title}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </ScrollView>
+                  {questPickerOpen ? (
+                    <View style={styles.questPopup}>
+                      <ScrollView
+                        style={styles.questPopupScroll}
+                        nestedScrollEnabled
+                        showsVerticalScrollIndicator
+                      >
+                        {quests.map((q) => {
+                          const active = q.id === activeQuest?.id;
+                          return (
+                            <Pressable
+                              key={q.id}
+                              onPress={() => {
+                                setQuestId(q.id);
+                                const nextSpot = q.spots.find((s) => !s.cleared) ?? q.spots[0];
+                                if (nextSpot) setSpotId(nextSpot.id);
+                                setQuestPickerOpen(false);
+                              }}
+                              style={({ pressed }) => [
+                                styles.questPopupItem,
+                                active && styles.questPopupItemActive,
+                                pressed && { opacity: 0.8 },
+                              ]}
+                            >
+                              <View style={{ flex: 1 }}>
+                                <Text
+                                  style={[
+                                    styles.questPopupTitle,
+                                    active && styles.questPopupTitleActive,
+                                  ]}
+                                  numberOfLines={1}
+                                >
+                                  {q.title}
+                                </Text>
+                                <Text style={styles.questPopupMeta}>
+                                  {q.cleared_spots}/{q.total_spots} checkpoints
+                                </Text>
+                              </View>
+                              {active ? (
+                                <Check size={16} color={theme.colors.purple500} strokeWidth={2.4} />
+                              ) : null}
+                            </Pressable>
+                          );
+                        })}
+                      </ScrollView>
+                    </View>
+                  ) : null}
                   {activeQuest ? (
                     <ScrollView
                       horizontal
@@ -1421,6 +1457,45 @@ const styles = StyleSheet.create({
   },
   pickerWrap: { gap: 8 },
   pickerRow: { gap: 8 },
+  questPopup: {
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.colors.ink200,
+    backgroundColor: theme.colors.surface,
+    overflow: 'hidden',
+    ...theme.shadow.card,
+  },
+  questPopupScroll: {
+    maxHeight: 164,
+  },
+  questPopupItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: theme.colors.ink200,
+  },
+  questPopupItemActive: {
+    backgroundColor: theme.colors.purple50,
+  },
+  questPopupTitle: {
+    fontFamily: theme.font.sansMedium,
+    color: theme.colors.ink900,
+    fontSize: 13.5,
+  },
+  questPopupTitleActive: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.purple700,
+  },
+  questPopupMeta: {
+    fontFamily: theme.font.sans,
+    color: theme.colors.ink400,
+    fontSize: 11.5,
+    marginTop: 1,
+  },
   pickerChip: {
     paddingHorizontal: 12,
     paddingVertical: 7,
