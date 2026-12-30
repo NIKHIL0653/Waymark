@@ -25,9 +25,9 @@ import { DEMO_MODE_ENABLED, useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { apiRequest } from '@/services/api';
 import { Badge, resolveBadgeEmblem as mapBadgeIconToEmblem, resolveBadgeTier as mapRarityToTier } from '@/components/Badge';
-import { QuestDetailSheet } from '@/components/QuestDetailSheet';
 import { Avatar } from '@/components/ui/Avatar';
 import { Button, InputField } from '@/components/ui/Primitives';
+import { QuestDetailModal } from '@/screens/QuestDetailModal';
 import { theme } from '@/theme/tokens';
 import { QuestModel, QuestTrack } from '@/types/domain';
 
@@ -210,7 +210,7 @@ export function QuestsScreen({
                 >
                   <Icon
                     size={14}
-                    color={active ? theme.colors.textOnAccent : theme.colors.ink600}
+                    color={active ? '#FFFFFF' : theme.colors.ink600}
                     strokeWidth={1.85}
                   />
                   <Text style={[styles.pillText, active && styles.pillTextActive]}>{label}</Text>
@@ -241,7 +241,7 @@ export function QuestsScreen({
           </View>
         ) : null}
 
-        {/* 2-Column Quest + Reward Badge Grid (tight spacing, minimal info per Strava screenshot) */}
+        {/* 2-Column Compact Quest Grid (Strava-style: badge, title, reward badge name, Start button) */}
         <View style={styles.grid}>
           {filtered.map((quest) => {
             const tier = mapRarityToTier(quest.badge.tier ?? quest.badge.rarity, quest.difficulty);
@@ -257,38 +257,39 @@ export function QuestsScreen({
                 onPress={() => setSelectedQuest(quest)}
                 style={({ pressed }) => [styles.questCard, pressed && { opacity: 0.92 }]}
               >
-                <View style={styles.badgeTopRow}>
-                  <Badge
-                    assetKey={quest.badge.asset_key ?? null}
-                    name={quest.badge.name}
-                    tier={tier}
-                    emblem={emblem}
-                    state="earned"
-                    progress={progressRatio}
-                    size={64}
-                    showLabel={false}
-                  />
-                  <Pressable
-                    onPress={() => void toggleBookmark(quest.id)}
-                    hitSlop={8}
-                    style={styles.bookmarkBtn}
-                    accessibilityLabel="Bookmark quest"
-                  >
-                    <Bookmark
-                      size={16}
-                      color={quest.bookmarked ? theme.colors.accent : theme.colors.ink400}
-                      fill={quest.bookmarked ? theme.colors.accent : 'transparent'}
-                      strokeWidth={1.8}
+                <View style={styles.cardTop}>
+                  <View style={styles.badgeTopRow}>
+                    <Badge
+                      assetKey={quest.badge.asset_key ?? null}
+                      name={quest.badge.name}
+                      tier={tier}
+                      emblem={emblem}
+                      state="earned"
+                      progress={progressRatio}
+                      size={64}
+                      showLabel={false}
                     />
-                  </Pressable>
-                </View>
+                    <Pressable
+                      onPress={() => void toggleBookmark(quest.id)}
+                      hitSlop={8}
+                      style={styles.bookmarkBtn}
+                      accessibilityLabel="Bookmark quest"
+                    >
+                      <Bookmark
+                        size={16}
+                        color={quest.bookmarked ? theme.colors.purple500 : theme.colors.ink400}
+                        fill={quest.bookmarked ? theme.colors.purple500 : 'transparent'}
+                        strokeWidth={1.8}
+                      />
+                    </Pressable>
+                  </View>
 
-                <View style={styles.cardCopyBlock}>
                   <Text style={styles.cardTitle} numberOfLines={2}>
                     {quest.title}
                   </Text>
+
                   <View style={styles.iconMetaRow}>
-                    <Trophy size={13} color={theme.colors.accent} strokeWidth={1.9} />
+                    <Trophy size={13} color={theme.colors.purple500} strokeWidth={1.9} />
                     <Text style={styles.rewardLabel} numberOfLines={1}>
                       {quest.badge.name}
                     </Text>
@@ -313,13 +314,19 @@ export function QuestsScreen({
         </View>
       </ScrollView>
 
-      {/* Strava-style bottom-to-top Quest Detail Sheet */}
-      <QuestDetailSheet
+      {/* Full-Screen Quest Detail Sheet (Hero image + rounded sheet with all quest locations) */}
+      <QuestDetailModal
         quest={selectedQuest}
         onClose={() => setSelectedQuest(null)}
-        onStartQuest={startQuest}
-        onSelectSpot={onSelectSpot}
-        onToggleBookmark={(questId) => void toggleBookmark(questId)}
+        onStartQuest={(q) => {
+          setSelectedQuest(null);
+          startQuest(q);
+        }}
+        onSelectSpot={(qId, sId) => {
+          setSelectedQuest(null);
+          onSelectSpot(qId, sId);
+        }}
+        onToggleBookmark={(qId) => void toggleBookmark(qId)}
       />
 
       {/* Nominate Safe Spot Sheet */}
@@ -366,10 +373,10 @@ export function QuestsScreen({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: theme.colors.canvas,
+    backgroundColor: theme.colors.ink100,
   },
   topBar: {
-    backgroundColor: theme.colors.canvas,
+    backgroundColor: '#FFFFFF',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -380,9 +387,9 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: theme.colors.surface,
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: theme.colors.border,
+    borderColor: theme.colors.ink200,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -393,7 +400,7 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
   },
   searchWrap: {
-    backgroundColor: theme.colors.canvas,
+    backgroundColor: '#FFFFFF',
     paddingHorizontal: 16,
     paddingBottom: 10,
   },
@@ -413,10 +420,10 @@ const styles = StyleSheet.create({
     color: theme.colors.ink900,
   },
   tabRow: {
-    backgroundColor: theme.colors.canvas,
+    backgroundColor: '#FFFFFF',
     flexDirection: 'row',
     borderBottomWidth: 1,
-    borderBottomColor: theme.colors.border,
+    borderBottomColor: theme.colors.ink200,
   },
   tabItem: {
     flex: 1,
@@ -441,10 +448,10 @@ const styles = StyleSheet.create({
     paddingBottom: 112,
   },
   pillsContainer: {
-    backgroundColor: theme.colors.canvas,
+    backgroundColor: '#FFFFFF',
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: theme.colors.border,
+    borderBottomColor: theme.colors.ink200,
   },
   pillsRow: {
     paddingHorizontal: 16,
@@ -457,9 +464,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.surface,
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: theme.colors.border,
+    borderColor: theme.colors.ink200,
   },
   pillActive: {
     backgroundColor: theme.colors.purple500,
@@ -471,31 +478,31 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   pillTextActive: {
-    color: theme.colors.textOnAccent,
+    color: '#FFFFFF',
   },
   recHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    paddingHorizontal: 10,
+    paddingHorizontal: 14,
     paddingTop: 12,
     paddingBottom: 10,
   },
   recTitle: {
     fontFamily: theme.font.sansSemibold,
     color: theme.colors.ink900,
-    fontSize: 16,
+    fontSize: 15.5,
   },
   recSub: {
     fontFamily: theme.font.sans,
     color: theme.colors.ink400,
-    fontSize: 12.5,
+    fontSize: 12,
   },
   emptyCard: {
-    marginHorizontal: 16,
-    backgroundColor: theme.colors.surface,
+    marginHorizontal: 12,
+    backgroundColor: '#FFFFFF',
     borderRadius: 16,
-    padding: 28,
+    padding: 24,
     alignItems: 'center',
     gap: 6,
   },
@@ -514,13 +521,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     paddingHorizontal: 8,
-    justifyContent: 'space-between',
-    rowGap: 8,
   },
   questCard: {
-    width: '49%',
-    backgroundColor: theme.colors.surface,
-    borderRadius: 14,
+    width: '48%',
+    marginHorizontal: '1%',
+    marginBottom: 8,
+    backgroundColor: theme.colors.canvas,
+    borderRadius: theme.radius.lg,
     padding: 12,
     gap: 10,
     borderWidth: 1,
@@ -528,9 +535,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     ...theme.shadow.cardHover,
   },
-  cardCopyBlock: {
-    gap: 4,
-    flex: 1,
+  cardTop: {
+    gap: 6,
   },
   badgeTopRow: {
     flexDirection: 'row',
@@ -554,26 +560,13 @@ const styles = StyleSheet.create({
   rewardLabel: {
     flex: 1,
     fontFamily: theme.font.sansMedium,
-    color: theme.colors.ink600,
+    color: theme.colors.purple700,
     fontSize: 12,
-  },
-  cardDesc: {
-    fontFamily: theme.font.sans,
-    color: theme.colors.ink600,
-    fontSize: 12,
-    lineHeight: 16,
-  },
-  cardDate: {
-    fontFamily: theme.font.sans,
-    color: theme.colors.ink400,
-    fontSize: 11.5,
-    fontVariant: ['tabular-nums'],
   },
   joinBtn: {
-    marginTop: 2,
     height: 36,
     borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.accent,
+    backgroundColor: theme.colors.purple500,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -584,7 +577,7 @@ const styles = StyleSheet.create({
   },
   joinBtnText: {
     fontFamily: theme.font.sansSemibold,
-    color: theme.colors.textOnAccent,
+    color: '#FFFFFF',
     fontSize: 13.5,
   },
   joinBtnTextDone: {
@@ -593,7 +586,7 @@ const styles = StyleSheet.create({
   sheetBackdrop: { flex: 1, justifyContent: 'flex-end' },
   sheetScrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(20,18,26,0.48)' },
   sheet: {
-    backgroundColor: theme.colors.surface,
+    backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     paddingHorizontal: 20,
