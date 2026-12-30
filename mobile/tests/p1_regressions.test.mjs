@@ -379,3 +379,25 @@ test('Map stack: mapConfig resolves validated env vars without hardcoded keys', 
   assert.match(cfgSrc, /MIN_MAP_ZOOM\s*=\s*3/);
   assert.match(cfgSrc, /MAX_MAP_ZOOM\s*=\s*17/);
 });
+
+test('Audit fixes: RouteMapPreview viewport-gates WebGL via IntersectionObserver', () => {
+  const previewSrc = readMobileFile('src/components/ui/RouteMapPreview.tsx');
+  assert.match(previewSrc, /new IntersectionObserver/);
+  assert.match(previewSrc, /observer\.disconnect\(\)/);
+  assert.match(previewSrc, /inViewport \?/);
+});
+
+test('Audit fixes: Badge and QuestDetailModal use WebP assets and App uses Geist subpath imports', () => {
+  const badgeSrc = readMobileFile('src/components/Badge.tsx');
+  const questModalSrc = readMobileFile('src/screens/QuestDetailModal.tsx');
+  const appSrc = readMobileFile('App.tsx');
+
+  assert.match(badgeSrc, /badge-rookie\.webp/);
+  assert.doesNotMatch(badgeSrc, /badge-.*\.png/);
+  assert.match(badgeSrc, /theme\.colors\.difficultyTier/);
+  assert.match(questModalSrc, /triund-trail\.webp/);
+  assert.match(questModalSrc, /group-trail\.webp/);
+  assert.doesNotMatch(questModalSrc, /(triund|group)-trail\.png/);
+  assert.match(appSrc, /@expo-google-fonts\/geist\/400Regular/);
+  assert.doesNotMatch(appSrc, /from '@expo-google-fonts\/geist';/);
+});

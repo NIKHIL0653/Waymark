@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS app.users_profile (
     pulse_visibility VARCHAR(24) NOT NULL DEFAULT 'public_buffered' CHECK (pulse_visibility IN ('public_buffered', 'friends_only', 'private')),
     total_points INTEGER NOT NULL DEFAULT 0 CHECK (total_points >= 0),
     explorer_level INTEGER NOT NULL DEFAULT 1 CHECK (explorer_level >= 1),
-    current_streak_weeks INTEGER NOT NULL DEFAULT 1 CHECK (current_streak_weeks >= 0),
+    current_streak_weeks INTEGER NOT NULL DEFAULT 0 CHECK (current_streak_weeks >= 0),
     onboarding_completed_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
