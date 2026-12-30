@@ -6,7 +6,7 @@ import { Compass } from 'lucide-react-native';
 import { Button } from '@/components/ui/Primitives';
 import { theme } from '@/theme/tokens';
 
-export function BrandSplashMark({ size = 56, color = theme.colors.accent }: { size?: number; color?: string }): React.ReactElement {
+export function BrandSplashMark({ size = 56, color = '#FFFFFF' }: { size?: number; color?: string }): React.ReactElement {
   return <Compass size={size} color={color} strokeWidth={2} accessibilityLabel="Waymark" />;
 }
 
@@ -35,9 +35,18 @@ export function SplashScreen({
     return (
       <View style={styles.loadingRoot}>
         <StatusBar style="light" />
-        <Animated.Text style={[styles.splashWordmark, { opacity: fade, transform: [{ scale: fade.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }] }]}>
-          Waymark
-        </Animated.Text>
+        <Animated.View
+          style={[
+            styles.splashBrandWrap,
+            {
+              opacity: fade,
+              transform: [{ scale: fade.interpolate({ inputRange: [0, 1], outputRange: [0.95, 1] }) }],
+            },
+          ]}
+        >
+          <BrandSplashMark size={48} color="#FFFFFF" />
+          <Text style={styles.splashWordmark}>WAYMARK</Text>
+        </Animated.View>
       </View>
     );
   }
@@ -92,16 +101,22 @@ export function SplashScreen({
 const styles = StyleSheet.create({
   loadingRoot: {
     flex: 1,
-    backgroundColor: theme.colors.accent,
+    backgroundColor: theme.colors.darkSurface,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  splashBrandWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 14,
+  },
   splashWordmark: {
-    fontFamily: theme.font.family,
-    color: theme.colors.surface,
-    fontSize: 38,
-    fontWeight: '800',
-    letterSpacing: -1.3,
+    fontFamily: 'MILKER',
+    color: '#FFFFFF',
+    fontSize: 40,
+    fontWeight: '900',
+    letterSpacing: 1.5,
+    textTransform: 'uppercase',
   },
   welcomeRoot: { flex: 1, backgroundColor: theme.colors.deep },
   welcomeImage: { width: '100%', height: '100%' },

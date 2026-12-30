@@ -11,8 +11,6 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Bookmark,
-  Check,
-  ChevronRight,
   Compass,
   Footprints,
   MapPin,
@@ -27,6 +25,7 @@ import { DEMO_MODE_ENABLED, useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { apiRequest } from '@/services/api';
 import { Badge, resolveBadgeEmblem as mapBadgeIconToEmblem, resolveBadgeTier as mapRarityToTier } from '@/components/Badge';
+import { QuestDetailSheet } from '@/components/QuestDetailSheet';
 import { Avatar } from '@/components/ui/Avatar';
 import { Button, InputField } from '@/components/ui/Primitives';
 import { theme } from '@/theme/tokens';
@@ -242,7 +241,7 @@ export function QuestsScreen({
           </View>
         ) : null}
 
-        {/* 2-Column Quest + Reward Badge Grid (exact Strava screenshot layout) */}
+        {/* 2-Column Quest + Reward Badge Grid (tight spacing, minimal info per Strava screenshot) */}
         <View style={styles.grid}>
           {filtered.map((quest) => {
             const tier = mapRarityToTier(quest.badge.tier ?? quest.badge.rarity, quest.difficulty);
@@ -258,16 +257,16 @@ export function QuestsScreen({
                 onPress={() => setSelectedQuest(quest)}
                 style={({ pressed }) => [styles.questCard, pressed && { opacity: 0.92 }]}
               >
-                {/* Reward Badge Preview (what user receives upon completion) */}
                 <View style={styles.badgeTopRow}>
                   <Badge
                     assetKey={quest.badge.asset_key ?? null}
                     name={quest.badge.name}
                     tier={tier}
                     emblem={emblem}
-                    state={completed ? 'earned' : 'earned'}
+                    state="earned"
                     progress={progressRatio}
                     size={64}
+                    showLabel={false}
                   />
                   <Pressable
                     onPress={() => void toggleBookmark(quest.id)}
@@ -277,34 +276,25 @@ export function QuestsScreen({
                   >
                     <Bookmark
                       size={16}
-                      color={quest.bookmarked ? theme.colors.purple500 : theme.colors.ink400}
-                      fill={quest.bookmarked ? theme.colors.purple500 : 'transparent'}
+                      color={quest.bookmarked ? theme.colors.accent : theme.colors.ink400}
+                      fill={quest.bookmarked ? theme.colors.accent : 'transparent'}
                       strokeWidth={1.8}
                     />
                   </Pressable>
                 </View>
 
-                <Text style={styles.cardTitle} numberOfLines={2}>
-                  {quest.title}
-                </Text>
-
-                {/* Tiny quest + trophy reward icon row */}
-                <View style={styles.iconMetaRow}>
-                  <Mountain size={14} color={theme.colors.ink600} strokeWidth={1.8} />
-                  <Trophy size={14} color={theme.colors.purple500} strokeWidth={1.8} />
-                  <Text style={styles.rewardLabel} numberOfLines={1}>
-                    {quest.badge.name}
+                <View style={styles.cardCopyBlock}>
+                  <Text style={styles.cardTitle} numberOfLines={2}>
+                    {quest.title}
                   </Text>
+                  <View style={styles.iconMetaRow}>
+                    <Trophy size={13} color={theme.colors.accent} strokeWidth={1.9} />
+                    <Text style={styles.rewardLabel} numberOfLines={1}>
+                      {quest.badge.name}
+                    </Text>
+                  </View>
                 </View>
 
-                <Text style={styles.cardDesc} numberOfLines={2}>
-                  {quest.cleared_spots}/{quest.total_spots} checkpoints · {quest.region}
-                </Text>
-                <Text style={styles.cardDate}>
-                  {quest.difficulty} · {quest.estimated_time}
-                </Text>
-
-                {/* Full-width pill action button */}
                 <Pressable
                   onPress={() => startQuest(quest)}
                   style={({ pressed }) => [
@@ -323,83 +313,14 @@ export function QuestsScreen({
         </View>
       </ScrollView>
 
-      {/* Quest Checkpoints Sheet */}
-      <Modal
-        visible={selectedQuest !== null}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setSelectedQuest(null)}
-      >
-        <View style={styles.sheetBackdrop}>
-          <Pressable style={styles.sheetScrim} onPress={() => setSelectedQuest(null)} />
-          {selectedQuest ? (
-            <View style={styles.sheet}>
-              <View style={styles.grabber} />
-              <View style={styles.sheetHeader}>
-                <Badge
-                  assetKey={selectedQuest.badge.asset_key ?? null}
-                  name={selectedQuest.badge.name}
-                  tier={mapRarityToTier(selectedQuest.badge.tier ?? selectedQuest.badge.rarity, selectedQuest.difficulty)}
-                  emblem={mapBadgeIconToEmblem(selectedQuest.badge.emblem_key ?? selectedQuest.badge.icon)}
-                  state="earned"
-                  size={64}
-                />
-                <View style={{ flex: 1, gap: 3 }}>
-                  <Text style={styles.sheetTitle}>{selectedQuest.title}</Text>
-                  <Text style={styles.cardDesc}>
-                    Earn the <Text style={{ color: theme.colors.purple700, fontFamily: theme.font.sansSemibold }}>{selectedQuest.badge.name}</Text> badge on completion
-                  </Text>
-                </View>
-                <Pressable onPress={() => setSelectedQuest(null)} style={styles.closeSmall}>
-                  <X size={16} color={theme.colors.ink900} />
-                </Pressable>
-              </View>
-
-              <ScrollView style={{ maxHeight: 280 }} contentContainerStyle={{ gap: 10 }}>
-                {selectedQuest.spots.map((spot) => (
-                  <Pressable
-                    key={spot.id}
-                    onPress={() => {
-                      const qId = selectedQuest.id;
-                      setSelectedQuest(null);
-                      onSelectSpot(qId, spot.id);
-                    }}
-                    style={styles.spotRow}
-                  >
-                    <View
-                      style={[
-                        styles.spotCheck,
-                        spot.cleared && {
-                          backgroundColor: theme.colors.purple500,
-                          borderColor: theme.colors.purple500,
-                        },
-                      ]}
-                    >
-                      {spot.cleared ? <Check size={12} color="#FFFFFF" strokeWidth={2.5} /> : null}
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.spotName}>{spot.name}</Text>
-                      <Text style={styles.cardDate}>
-                        {spot.elevation_meters} m · +{spot.points} pts
-                      </Text>
-                    </View>
-                    <ChevronRight size={16} color={theme.colors.ink400} />
-                  </Pressable>
-                ))}
-              </ScrollView>
-
-              <Button
-                label="Start quest"
-                onPress={() => {
-                  const q = selectedQuest;
-                  setSelectedQuest(null);
-                  startQuest(q);
-                }}
-              />
-            </View>
-          ) : null}
-        </View>
-      </Modal>
+      {/* Strava-style bottom-to-top Quest Detail Sheet */}
+      <QuestDetailSheet
+        quest={selectedQuest}
+        onClose={() => setSelectedQuest(null)}
+        onStartQuest={startQuest}
+        onSelectSpot={onSelectSpot}
+        onToggleBookmark={(questId) => void toggleBookmark(questId)}
+      />
 
       {/* Nominate Safe Spot Sheet */}
       <Modal
@@ -555,10 +476,10 @@ const styles = StyleSheet.create({
   recHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingTop: 18,
-    paddingBottom: 14,
+    gap: 10,
+    paddingHorizontal: 10,
+    paddingTop: 12,
+    paddingBottom: 10,
   },
   recTitle: {
     fontFamily: theme.font.sansSemibold,
@@ -592,20 +513,24 @@ const styles = StyleSheet.create({
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    paddingHorizontal: 12,
+    paddingHorizontal: 8,
+    justifyContent: 'space-between',
+    rowGap: 8,
   },
   questCard: {
-    width: '47%',
-    marginHorizontal: '1.5%',
-    marginBottom: 12,
+    width: '49%',
     backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 14,
-    gap: 8,
+    borderRadius: 14,
+    padding: 12,
+    gap: 10,
     borderWidth: 1,
     borderColor: theme.colors.ink200,
     justifyContent: 'space-between',
-    ...theme.shadow.card,
+    ...theme.shadow.cardHover,
+  },
+  cardCopyBlock: {
+    gap: 4,
+    flex: 1,
   },
   badgeTopRow: {
     flexDirection: 'row',
@@ -629,8 +554,8 @@ const styles = StyleSheet.create({
   rewardLabel: {
     flex: 1,
     fontFamily: theme.font.sansMedium,
-    color: theme.colors.purple700,
-    fontSize: 11,
+    color: theme.colors.ink600,
+    fontSize: 12,
   },
   cardDesc: {
     fontFamily: theme.font.sans,
@@ -645,10 +570,10 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   joinBtn: {
-    marginTop: 6,
-    height: 38,
+    marginTop: 2,
+    height: 36,
     borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.purple500,
+    backgroundColor: theme.colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },

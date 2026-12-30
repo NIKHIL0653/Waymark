@@ -8,15 +8,18 @@ import { TextStyle } from 'react-native';
  * primary actions, active navigation, progress, and route polylines.
  */
 export const colors = {
-  // Primary accent — Waymark Indigo Purple
-  purple50: '#F5F3FF', // chart fill
-  purple100: '#EDE9FE', // soft tint
-  purple200: '#DDD6FE',
-  purple300: '#C4B5FD',
-  purple400: '#8B7AE8',
-  purple500: '#5848CC', // primary accent
-  purple600: '#4E3FB8',
-  purple700: '#4335A7', // hover / dark / pressed
+  // Primary accent — Waymark Terracotta (#D97757)
+  purple50: '#FDF3EF', // chart fill
+  purple100: '#FAE4DC', // soft tint
+  purple200: '#F3C5B6',
+  purple300: '#E89D84',
+  purple400: '#E0886B',
+  purple500: '#D97757', // primary accent
+  purple600: '#C56444',
+  purple700: '#A95033', // hover / dark / pressed
+
+  // Dark surface token
+  darkSurface: '#262624',
 
   // Neutrals (crisp slate-gray scale)
   ink900: '#111827', // primary text
@@ -53,13 +56,13 @@ export const colors = {
   textOnAccent: '#FFFFFF',
 
   // Primary accent aliases
-  accent: '#5848CC',
-  accentDark: '#4335A7',
-  accentPressed: '#4335A7',
-  accentSoft: '#EDE9FE',
-  accentChartFill: '#F5F3FF',
-  accentBorder: '#DDD6FE',
-  accentGlow: 'rgba(88, 72, 204, 0.28)',
+  accent: '#D97757',
+  accentDark: '#A95033',
+  accentPressed: '#A95033',
+  accentSoft: '#FAE4DC',
+  accentChartFill: '#FDF3EF',
+  accentBorder: '#F3C5B6',
+  accentGlow: 'rgba(217, 119, 87, 0.30)',
 
   // Semantic colors
   success: '#059669',
@@ -93,14 +96,14 @@ export const colors = {
   goldSoft: '#FFFBEB',
   coral: '#4B5563',
   coralSoft: '#F3F4F6',
-  accentForest: '#5848CC',
-  accentForestSoft: '#F5F3FF',
+  accentForest: '#D97757',
+  accentForestSoft: '#FDF3EF',
   accentAmber: '#D97706',
   accentAmberSoft: '#FFFBEB',
   accentCoral: '#4B5563',
   accentCoralSoft: '#F3F4F6',
   accentSky: '#4B5563',
-  accentViolet: '#5848CC',
+  accentViolet: '#D97757',
 } as const;
 
 export const spacing = {
@@ -249,9 +252,9 @@ export const theme = {
       elevation: 6,
     },
     glowAccent: {
-      shadowColor: '#5848CC',
+      shadowColor: '#D97757',
       shadowOffset: { width: 0, height: 6 },
-      shadowOpacity: 0.28,
+      shadowOpacity: 0.30,
       shadowRadius: 16,
       elevation: 8,
     },
