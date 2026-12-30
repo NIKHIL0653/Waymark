@@ -234,6 +234,7 @@ export function LiveMapView({
   const hasFittedRef = useRef(false);
   const fitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSelectedKeyRef = useRef<string>('');
+  const lastCheckpointsKeyRef = useRef<string>('');
   const errorCountRef = useRef(0);
 
   const [mapFailed, setMapFailed] = useState(false);
@@ -309,8 +310,12 @@ export function LiveMapView({
         minZoom: effectiveMinZoom,
         maxZoom: effectiveMaxZoom,
         interactive,
+        pitch: 0,
+        maxPitch: 0,
+        bearing: 0,
         dragRotate: false,
         pitchWithRotate: false,
+        cancelPendingTileRequestsWhileZooming: true,
         attributionControl: false,
         fadeDuration: 0,
       });
@@ -502,6 +507,9 @@ export function LiveMapView({
     const selectedKey = safeSelected
       ? `${safeSelected.lat.toFixed(5)},${safeSelected.lng.toFixed(5)}`
       : '';
+    const checkpointsKey = safeCheckpoints
+      .map((cp) => `${cp.id}:${cp.lat.toFixed(4)},${cp.lng.toFixed(4)}`)
+      .join('|');
 
     fitTimerRef.current = setTimeout(() => {
       const activeMap = mapRef.current;
@@ -516,6 +524,39 @@ export function LiveMapView({
         });
         hasFittedRef.current = true;
         return;
+      }
+
+      if (interactive && checkpointsKey && checkpointsKey !== lastCheckpointsKeyRef.current) {
+        const isFirstCheckpointsSet = lastCheckpointsKeyRef.current === '';
+        lastCheckpointsKeyRef.current = checkpointsKey;
+        // Skip moving the camera if all quest locations are already visible inside the screen bounds.
+        const viewBounds = activeMap.getBounds();
+        const allVisible = safeCheckpoints.every((cp) => viewBounds.contains([cp.lng, cp.lat]));
+        if (!allVisible && (!isFirstCheckpointsSet || !hasFittedRef.current)) {
+          const questBounds = new maplibregl.LngLatBounds();
+          for (const cp of safeCheckpoints) {
+            questBounds.extend([cp.lng, cp.lat]);
+          }
+          if (
+            questBounds.getNorth() !== questBounds.getSouth() ||
+            questBounds.getEast() !== questBounds.getWest()
+          ) {
+            activeMap.fitBounds(questBounds, {
+              padding: { top: 100, bottom: 240, left: 40, right: 40 },
+              maxZoom: payload.maxZoom,
+              duration: 450,
+            });
+          } else {
+            const single = questBounds.getCenter();
+            activeMap.easeTo({
+              center: [single.lng, single.lat],
+              zoom: Math.min(16, payload.maxZoom),
+              duration: 450,
+            });
+          }
+          hasFittedRef.current = true;
+          return;
+        }
       }
 
       if (!hasFittedRef.current) {
