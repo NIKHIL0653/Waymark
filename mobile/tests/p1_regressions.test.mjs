@@ -336,19 +336,17 @@ test('Map stack: LiveMapView.web mounts once, updates via setData, cleans up on 
   assert.match(webMapSrc, /<RoutePolyline/);
 });
 
-test('Map stack: scrolling lists and Share Studio stay SVG-only (zero MapLibre/LiveMapView/RouteMapPreview)', () => {
-  const svgOnlyFiles = [
+test('Map stack: Feed, Profile Activities, and Share Studio render consistent RouteMapPreview without direct maplibre-gl imports', () => {
+  const previewFiles = [
     'src/screens/PulseScreen.tsx',
     'src/screens/BoardScreen.tsx',
-    'src/screens/ExplorerProfileModal.tsx',
     'src/components/share/ShareCardTemplates.tsx',
   ];
 
-  for (const rel of svgOnlyFiles) {
+  for (const rel of previewFiles) {
     const src = readMobileFile(rel);
-    assert.doesNotMatch(src, /RouteMapPreview/, `${rel} must not use RouteMapPreview`);
-    assert.doesNotMatch(src, /LiveMapView/, `${rel} must not use LiveMapView`);
-    assert.doesNotMatch(src, /maplibre-gl/, `${rel} must not import maplibre-gl`);
+    assert.match(src, /RouteMapPreview/, `${rel} must use RouteMapPreview for map parity`);
+    assert.doesNotMatch(src, /maplibre-gl/, `${rel} must not import maplibre-gl directly`);
   }
 
   const shareTemplatesSrc = readMobileFile('src/components/share/ShareCardTemplates.tsx');
