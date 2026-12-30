@@ -234,6 +234,69 @@
           "track": "expedition"
         }
       }
+    },
+    {
+      "slug": "neighbourhood-trip",
+      "title": "Neighbourhood Trip",
+      "description": "Quick local test loop linking Sminka Family Salon and Ganesh Stores in Picnic Garden.",
+      "region": "Picnic Garden, Kolkata, IN",
+      "track": "city_micro",
+      "difficulty": "easy",
+      "min_waypoints_required": 2,
+      "is_ordered": false,
+      "is_active": true,
+      "valid_from": null,
+      "valid_until": null,
+      "xp_reward": 50,
+      "allow_coop": true,
+      "rules_json": {
+        "estimated_time": "10-15 mins",
+        "accent_color": "#5848CC"
+      },
+      "waypoints": [
+        {
+          "slug": "wp-sminka-salon",
+          "name": "Sminka Family Salon",
+          "lat": 22.527562,
+          "lng": 88.388562,
+          "radius_meters": 18,
+          "order_index": 0,
+          "requires_photo": false,
+          "elevation_meters": 9,
+          "points": 50,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "Daylight / Evening",
+          "safety_note": "Public lane beside Binay Singh Colony, Picnic Garden (Plus Code G9HQ+2C).",
+          "badge_slug": "bdg-neighbourhood-trip"
+        },
+        {
+          "slug": "wp-ganesh-stores",
+          "name": "Ganesh Stores",
+          "lat": 22.52771,
+          "lng": 88.3884,
+          "radius_meters": 18,
+          "order_index": 1,
+          "requires_photo": false,
+          "elevation_meters": 9,
+          "points": 50,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "Daylight / Evening",
+          "safety_note": "153/18 Picnic Garden, Tiljala; just northwest of Sminka Family Salon.",
+          "badge_slug": "bdg-neighbourhood-trip"
+        }
+      ],
+      "badge": {
+        "slug": "bdg-neighbourhood-trip",
+        "name": "Neighbourhood Explorer",
+        "description": "Completed the Neighbourhood Trip loop in Picnic Garden.",
+        "tier": "bronze",
+        "emblem_key": "footprint",
+        "asset_key": null,
+        "design_metadata_json": {
+          "accent_color": "#5848CC",
+          "track": "city_micro"
+        }
+      }
     }
   ],
   "badges": [
