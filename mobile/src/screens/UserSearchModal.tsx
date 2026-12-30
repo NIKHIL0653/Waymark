@@ -15,6 +15,7 @@ import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { Avatar } from '@/components/ui/Avatar';
 import { ErrorBanner } from '@/components/ui/StateViews';
+import { ExplorerProfileModal } from '@/screens/ExplorerProfileModal';
 import { apiRequest } from '@/services/api';
 import { ProfilePublic } from '@/types/domain';
 import { theme } from '@/theme/tokens';
@@ -38,6 +39,7 @@ export function UserSearchModal({
   const [loading, setLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState(0);
+  const [selectedUserIdentifier, setSelectedUserIdentifier] = useState<string | null>(null);
 
   useEffect(() => {
     if (!visible) {
@@ -149,13 +151,23 @@ export function UserSearchModal({
                 const isFollowing = followedHandles.includes(handle);
                 return (
                   <View key={user.id} style={styles.row}>
-                    <Avatar name={user.display_name} size={36} />
-                    <View style={{ flex: 1, gap: 1 }}>
-                      <Text style={styles.name}>{user.display_name}</Text>
-                      <Text style={styles.meta}>
-                        @{handle} · Lv.{user.explorer_level}
-                      </Text>
-                    </View>
+                    <Pressable
+                      onPress={() => {
+                        const target = handle || user.id;
+                        if (target) setSelectedUserIdentifier(target);
+                      }}
+                      style={({ pressed }) => [styles.userInfoPress, pressed && { opacity: 0.72 }]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Open ${user.display_name}'s profile`}
+                    >
+                      <Avatar name={user.display_name} size={36} />
+                      <View style={{ flex: 1, gap: 1 }}>
+                        <Text style={styles.name}>{user.display_name}</Text>
+                        <Text style={styles.meta}>
+                          @{handle} · Lv.{user.explorer_level}
+                        </Text>
+                      </View>
+                    </Pressable>
                     {!isMe && handle ? (
                       <View style={styles.actions}>
                         <Pressable
@@ -191,6 +203,18 @@ export function UserSearchModal({
           </ScrollView>
         </View>
       </View>
+      <ExplorerProfileModal
+        visible={selectedUserIdentifier !== null}
+        identifier={selectedUserIdentifier}
+        onClose={() => setSelectedUserIdentifier(null)}
+        onBlocked={() => {
+          const blocked = selectedUserIdentifier;
+          setSelectedUserIdentifier(null);
+          if (blocked) {
+            setResults((prev) => prev.filter((u) => u.handle !== blocked && u.id !== blocked));
+          }
+        }}
+      />
     </Modal>
   );
 }
@@ -269,6 +293,12 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surfaceMuted,
     borderWidth: 1,
     borderColor: theme.colors.glassBorderSubtle,
+  },
+  userInfoPress: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
   name: {
     fontFamily: theme.font.family,

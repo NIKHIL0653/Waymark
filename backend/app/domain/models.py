@@ -110,7 +110,7 @@ class UserProfile(BaseModel):
     xp: int = 0
     level: int = 1
     country_code: str | None = None
-    current_streak_weeks: int = 1
+    current_streak_weeks: int = 0
     onboarding_completed_at: datetime | None = None
     created_at: datetime
     updated_at: datetime

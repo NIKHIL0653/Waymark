@@ -85,8 +85,9 @@ export function TripDetailModal({
   const isOwner = Boolean(
     trip &&
       profile &&
-      (trip.author_handle === profile.handle ||
-        (!trip.author_handle && trip.author_name === profile.display_name)),
+      trip.author_handle &&
+      profile.handle &&
+      trip.author_handle === profile.handle,
   );
 
   const handleDeleteTrip = async () => {

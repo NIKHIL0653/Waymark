@@ -343,6 +343,8 @@ export function BoardScreen(): React.ReactElement {
 
   if (!profile) return <></>;
   const latestBadge = badges[0]?.badge ?? null;
+  const displayStreakWeeks =
+    activeWeekdays.size > 0 ? Math.max(1, profile.current_streak_weeks) : 0;
 
   // Single source of truth: both Progress KPI and More Trophy Case read from /v1/users/me/badges.
   const earnedBadges: BadgeProps[] = badges.map((ub) => ({
@@ -411,7 +413,7 @@ export function BoardScreen(): React.ReactElement {
           <View style={styles.streakLine}>
             <Flame size={15} color={theme.colors.purple500} fill={theme.colors.purple500} strokeWidth={1.8} />
             <Text style={styles.streakText}>
-              {profile.current_streak_weeks} week streak
+              {displayStreakWeeks} week streak
             </Text>
           </View>
 
@@ -526,14 +528,14 @@ export function BoardScreen(): React.ReactElement {
                   <View style={styles.flameCircle}>
                     <Flame
                       size={28}
-                      color={profile.current_streak_weeks > 0 ? theme.colors.purple500 : theme.colors.ink400}
-                      fill={profile.current_streak_weeks > 0 ? theme.colors.purple500 : 'transparent'}
+                      color={displayStreakWeeks > 0 ? theme.colors.purple500 : theme.colors.ink400}
+                      fill={displayStreakWeeks > 0 ? theme.colors.purple500 : 'transparent'}
                       strokeWidth={1.8}
                     />
                   </View>
-                  <Text style={styles.streakCountNum}>{profile.current_streak_weeks}</Text>
+                  <Text style={styles.streakCountNum}>{displayStreakWeeks}</Text>
                   <Text style={styles.streakUnitLabel}>
-                    {profile.current_streak_weeks === 1 ? 'Week' : 'Weeks'}
+                    {displayStreakWeeks === 1 ? 'Week' : 'Weeks'}
                   </Text>
                 </View>
 

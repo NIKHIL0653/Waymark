@@ -14,14 +14,16 @@ import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
 import { Avatar } from '@/components/ui/Avatar';
 import { ReportBlockMenu } from '@/components/ui/ReportBlockMenu';
-import { RoutePolyline } from '@/components/ui/RoutePolyline';
+import { RouteMapPreview } from '@/components/ui/RouteMapPreview';
 import { ErrorBanner } from '@/components/ui/StateViews';
 import { SurfaceCard } from '@/components/ui/SurfaceCard';
 import { useToast } from '@/components/ui/ToastProvider';
 import { useApp } from '@/context/AppContext';
+import { TripDetailModal } from '@/screens/TripDetailModal';
 import { apiRequest } from '@/services/api';
+import { triggerLightHaptic } from '@/services/shareStudio';
 import { theme } from '@/theme/tokens';
-import type { UserProfileDetailDto } from '@/types/domain';
+import type { TripFeedItemDto, UserProfileDetailDto } from '@/types/domain';
 
 export interface ExplorerProfileModalProps {
   visible: boolean;
@@ -43,6 +45,7 @@ export function ExplorerProfileModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [followBusy, setFollowBusy] = useState(false);
+  const [selectedTrip, setSelectedTrip] = useState<TripFeedItemDto | null>(null);
 
   const loadProfile = useCallback(async () => {
     if (!identifier || demoMode) return;
@@ -225,30 +228,45 @@ export function ExplorerProfileModal({
                   </View>
 
                   {data.trips.length > 0 ? (
-                    <View style={styles.section}>
-                      <AppText variant="h2" color="primary">
-                        Recent Trips
-                      </AppText>
-                      {data.trips.map((trip) => (
-                        <SurfaceCard key={trip.id} variant="outlined" style={styles.tripCard}>
-                          <AppText variant="caption" color="muted">
-                            {trip.started_bucket}
-                          </AppText>
-                          <AppText variant="h2" color="primary">
-                            {trip.title}
-                          </AppText>
-                          <AppText variant="caption" color="secondary" style={styles.tabular}>
-                            {(trip.distance_m / 1000).toFixed(2)} km · {Math.round(trip.elevation_gain_m)} m
-                          </AppText>
+                    <View style={styles.tripsSection}>
+                      <View style={styles.padX}>
+                        <AppText variant="h2" color="primary">
+                          Recent Trips
+                        </AppText>
+                      </View>
+                      {data.trips.map((trip, idx) => (
+                        <Pressable
+                          key={trip.id}
+                          onPress={() => {
+                            void triggerLightHaptic();
+                            setSelectedTrip(trip);
+                          }}
+                          style={({ pressed }) => [styles.flatTripCard, pressed && { opacity: 0.85 }]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`View trip details for ${trip.title}`}
+                        >
+                          <View style={styles.padX}>
+                            <AppText variant="caption" color="muted">
+                              {trip.started_bucket}
+                            </AppText>
+                            <AppText variant="h2" color="primary">
+                              {trip.title}
+                            </AppText>
+                            <AppText variant="caption" color="secondary" style={styles.tabular}>
+                              {(trip.distance_m / 1000).toFixed(2)} km · {Math.round(trip.elevation_gain_m)} m
+                            </AppText>
+                          </View>
                           {trip.feed_polyline ? (
-                            <RoutePolyline
+                            <RouteMapPreview
                               encodedPolyline={trip.feed_polyline}
                               strokeColor={theme.colors.accent}
-                              height={140}
+                              height={230}
+                              showAttribution={false}
                               accessibilityLabel={`Route preview for ${trip.title}`}
                             />
                           ) : null}
-                        </SurfaceCard>
+                          {idx < data.trips.length - 1 ? <View style={styles.tripDivider} /> : null}
+                        </Pressable>
                       ))}
                     </View>
                   ) : null}
@@ -257,6 +275,12 @@ export function ExplorerProfileModal({
             </>
           ) : null}
         </ScrollView>
+        <TripDetailModal
+          visible={selectedTrip !== null}
+          tripId={selectedTrip?.id ?? null}
+          initialTrip={selectedTrip}
+          onClose={() => setSelectedTrip(null)}
+        />
       </View>
     </Modal>
   );
@@ -328,7 +352,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  tripCard: {
-    gap: theme.space.xs,
+  padX: {
+    paddingHorizontal: theme.space.lg,
+  },
+  tripsSection: {
+    marginHorizontal: -theme.space.lg,
+    gap: theme.space.md,
+    marginTop: theme.space.sm,
+  },
+  flatTripCard: {
+    gap: theme.space.sm,
+    paddingTop: theme.space.xs,
+  },
+  tripDivider: {
+    height: 6,
+    backgroundColor: theme.colors.ink100,
+    marginTop: theme.space.sm,
   },
 });

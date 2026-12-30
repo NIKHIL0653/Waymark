@@ -17,6 +17,7 @@ import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { Avatar } from '@/components/ui/Avatar';
 import { ReportBlockMenu } from '@/components/ui/ReportBlockMenu';
+import { ExplorerProfileModal } from '@/screens/ExplorerProfileModal';
 import { apiRequest } from '@/services/api';
 import { CommentModel, PulsePostModel } from '@/types/domain';
 import { theme } from '@/theme/tokens';
@@ -44,6 +45,7 @@ export function CommentsSheet({
   const [submitting, setSubmitting] = useState(false);
   const [draft, setDraft] = useState('');
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [selectedAuthorHandle, setSelectedAuthorHandle] = useState<string | null>(null);
   const isTripMode = Boolean(tripId);
   const targetId = tripId ?? post?.id ?? null;
 
@@ -234,10 +236,28 @@ export function CommentsSheet({
                   (isTripMode && Boolean(tripOwnerHandle) && tripOwnerHandle === profile?.handle);
                 return (
                   <View key={item.id} style={styles.commentRow}>
-                    <Avatar name={item.author_name} size={30} />
+                    <Pressable
+                      disabled={!item.author_handle}
+                      onPress={() => {
+                        if (item.author_handle) setSelectedAuthorHandle(item.author_handle);
+                      }}
+                      hitSlop={4}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Open ${item.author_name}'s profile`}
+                    >
+                      <Avatar name={item.author_name} size={30} />
+                    </Pressable>
                     <View style={{ flex: 1, gap: 2 }}>
                       <View style={styles.commentMeta}>
-                        <Text style={styles.author}>{item.author_name}</Text>
+                        <Pressable
+                          disabled={!item.author_handle}
+                          onPress={() => {
+                            if (item.author_handle) setSelectedAuthorHandle(item.author_handle);
+                          }}
+                          hitSlop={4}
+                        >
+                          <Text style={styles.author}>{item.author_name}</Text>
+                        </Pressable>
                         <Text style={styles.time}>· {item.time_bucket}</Text>
                       </View>
                       <Text style={styles.body}>{item.body}</Text>
@@ -304,6 +324,18 @@ export function CommentsSheet({
           </View>
         </KeyboardAvoidingView>
       </View>
+      <ExplorerProfileModal
+        visible={selectedAuthorHandle !== null}
+        identifier={selectedAuthorHandle}
+        onClose={() => setSelectedAuthorHandle(null)}
+        onBlocked={() => {
+          const blocked = selectedAuthorHandle;
+          setSelectedAuthorHandle(null);
+          if (blocked) {
+            setComments((prev) => prev.filter((c) => c.author_handle !== blocked));
+          }
+        }}
+      />
     </Modal>
   );
 }
