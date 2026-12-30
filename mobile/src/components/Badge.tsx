@@ -57,19 +57,20 @@ export function resolveBadgeEmblem(icon: string): BadgeEmblem {
   return 'footprint';
 }
 
-export function resolveBadgeTier(rarityOrTier: string, difficulty?: string): BadgeTier {
-  const diff = (difficulty ?? '').toLowerCase();
-  if (diff === 'extreme' || diff === 'challenging') return 'obsidian';
-  if (diff === 'hard') return 'gold';
-  if (diff === 'moderate') return 'silver';
-  if (diff === 'easy') return 'bronze';
+/**
+ * Canonical badge tier resolver — ALWAYS reads badge.tier from server response.
+ * Fallback logic removed to enforce single source of truth (backend serialized badge).
+ */
+export function resolveBadgeTier(rarityOrTier: string): BadgeTier {
   const key = rarityOrTier.toLowerCase();
   if (key === 'bronze' || key === 'silver' || key === 'gold' || key === 'obsidian') {
     return key;
   }
-  if (key === 'summit' || key === 'monster') return 'obsidian';
-  if (key === 'rare') return 'gold';
-  if (key === 'seasonal' || key === 'explorer') return 'silver';
+  if (key === 'starter') return 'bronze';
+  if (key === 'explorer') return 'silver';
+  if (key === 'summit') return 'gold';
+  if (key === 'monster') return 'obsidian';
+  // Fallback for legacy badges (should never occur with canonical serializer)
   return 'bronze';
 }
 

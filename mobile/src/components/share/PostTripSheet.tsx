@@ -1,280 +1,168 @@
-import React, { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Award, CheckCircle2, Globe, Lock, Share2, Users, X } from 'lucide-react-native';
+import React, { useState } from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Globe, Lock, Users, X } from 'lucide-react-native';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
-import { RouteMapPreview } from '@/components/ui/RouteMapPreview';
-import { ErrorBanner } from '@/components/ui/StateViews';
-import { ShareStudioModal } from '@/components/share/ShareStudioModal';
-import { useToast } from '@/components/ui/ToastProvider';
-import { useApp } from '@/context/AppContext';
-import { apiRequest } from '@/services/api';
-import { triggerLightHaptic } from '@/services/shareStudio';
 import { theme } from '@/theme/tokens';
-import type { TripCompleteResponseDto, TripDetailDto, TripVisibility } from '@/types/domain';
 
-const VISIBILITY_CHOICES: ReadonlyArray<{
+type TripVisibility = 'private' | 'followers' | 'public';
+
+interface VisibilityOption {
   value: TripVisibility;
   label: string;
+  icon: typeof Lock | typeof Users | typeof Globe;
   helper: string;
-}> = [
-  { value: 'private', label: 'Only me', helper: 'Visible only to you.' },
+}
+
+const VISIBILITY_OPTIONS: ReadonlyArray<VisibilityOption> = [
+  {
+    value: 'private',
+    label: 'Only me',
+    icon: Lock,
+    helper: 'Visible only to you. Perfect for personal records.',
+  },
   {
     value: 'followers',
     label: 'Followers',
+    icon: Users,
     helper: 'Visible to your followers. Hidden from public feeds.',
   },
   {
     value: 'public',
     label: 'Everyone',
-    helper: 'Visible to everyone on Waymark Feed.',
+    icon: Globe,
+    helper: 'Visible to everyone on Feed and Stories.',
   },
 ];
 
 export interface PostTripSheetProps {
   visible: boolean;
-  tripResult: TripCompleteResponseDto | null;
-  fallbackPoints?: ReadonlyArray<readonly [number, number]>;
-  durationLabel: string;
-  stopsLabel?: string;
+  tripTitle: string;
+  defaultVisibility?: TripVisibility;
+  saving?: boolean;
+  onSave: (visibility: TripVisibility) => void;
   onClose: () => void;
 }
 
 export function PostTripSheet({
   visible,
-  tripResult,
-  fallbackPoints,
-  durationLabel,
-  stopsLabel = '0',
+  tripTitle,
+  defaultVisibility = 'private',
+  saving = false,
+  onSave,
   onClose,
-}: PostTripSheetProps): React.ReactElement | null {
-  const { token, refreshFeed } = useApp();
-  const { showToast } = useToast();
-  const [shareOpen, setShareOpen] = useState(false);
-  const [visibility, setVisibility] = useState<TripVisibility>(
-    tripResult?.trip.visibility ?? 'private',
-  );
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+}: PostTripSheetProps): React.ReactElement {
+  const [selectedVisibility, setSelectedVisibility] = useState<TripVisibility>(defaultVisibility);
 
-  useEffect(() => {
-    if (!visible || !tripResult) return;
-    setVisibility(tripResult.trip.visibility ?? 'private');
-    setSaveError(null);
-  }, [tripResult, visible]);
-
-  if (!tripResult) return null;
-
-  const trip = tripResult.trip;
-  const distanceKm = (trip.distance_m / 1000).toFixed(2);
-  const distanceLabel = `${distanceKm} km`;
-  const elevationLabel = `${Math.round(trip.elevation_gain_m)} m`;
-  const primaryBadge = tripResult.newly_awarded_badges[0]?.name ?? null;
-  const polyline = trip.detail_polyline ?? trip.feed_polyline ?? null;
-
-  const handleSaveVisibility = async () => {
-    if (saving) return;
-    setSaving(true);
-    setSaveError(null);
-    try {
-      await apiRequest<TripDetailDto>(`/v1/trips/${encodeURIComponent(trip.id)}`, {
-        method: 'PATCH',
-        token,
-        body: { visibility },
-      });
-      void refreshFeed();
-      showToast({
-        kind: 'success',
-        title: visibility === 'private' ? 'Saved privately' : 'Posted to Waymark Feed',
-        description:
-          visibility === 'private'
-            ? 'Visible only to you.'
-            : visibility === 'followers'
-              ? 'Visible to your followers. Hidden from public feeds.'
-              : 'Visible to everyone on Waymark Feed.',
-      });
-      onClose();
-    } catch (err) {
-      setSaveError(err instanceof Error ? err.message : 'Could not update trip visibility.');
-    } finally {
-      setSaving(false);
-    }
-  };
+  const selectedOption = VISIBILITY_OPTIONS.find((opt) => opt.value === selectedVisibility);
+  const ctaLabel =
+    selectedVisibility === 'private'
+      ? 'Save privately'
+      : selectedVisibility === 'followers'
+        ? 'Share with Followers'
+        : 'Post to Feed';
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
           <View style={styles.header}>
-            <View style={styles.headerLeft}>
-              <CheckCircle2 size={22} color={theme.colors.success} strokeWidth={2.2} />
-              <View>
-                <AppText variant="caption" color="muted" style={styles.eyebrow}>
-                  TRIP SAVED & SYNCED
-                </AppText>
-                <AppText variant="h2" numberOfLines={1}>
-                  {trip.title || 'Waymark Trip'}
-                </AppText>
-              </View>
-            </View>
-            <Pressable
-              onPress={onClose}
-              style={styles.closeBtn}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Close trip summary"
-            >
-              <X size={18} color={theme.colors.textPrimary} strokeWidth={2} />
+            <View style={styles.grabber} />
+            <Pressable onPress={onClose} style={styles.closeBtn} hitSlop={8}>
+              <X size={20} color={theme.colors.ink600} strokeWidth={2} />
             </Pressable>
           </View>
 
-          <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-            <View style={styles.routeWrap}>
-              <RouteMapPreview
-                encodedPolyline={polyline}
-                points={!polyline ? fallbackPoints : undefined}
-                height={200}
-                strokeColor={theme.colors.accent}
-                strokeWidth={3.5}
-                animated
-                showBorder={false}
-                accessibilityLabel="Completed trip route"
-              />
-            </View>
+          <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+            <AppText variant="h2" style={styles.title}>
+              Trip completed!
+            </AppText>
+            <AppText variant="body" color="secondary" style={styles.subtitle}>
+              {tripTitle}
+            </AppText>
 
-            <View style={styles.statGrid}>
-              <View style={styles.statCell}>
-                <AppText variant="caption" color="muted" style={styles.eyebrow}>
-                  DISTANCE
-                </AppText>
-                <AppText variant="body" style={styles.statValue}>
-                  {distanceLabel}
-                </AppText>
-              </View>
-              <View style={styles.statDivider} />
-              <View style={styles.statCell}>
-                <AppText variant="caption" color="muted" style={styles.eyebrow}>
-                  DURATION
-                </AppText>
-                <AppText variant="body" style={styles.statValue}>
-                  {durationLabel}
-                </AppText>
-              </View>
-              <View style={styles.statDivider} />
-              <View style={styles.statCell}>
-                <AppText variant="caption" color="muted" style={styles.eyebrow}>
-                  STOPS
-                </AppText>
-                <AppText variant="body" style={styles.statValue}>
-                  {stopsLabel}
-                </AppText>
-              </View>
-            </View>
+            <View style={styles.divider} />
 
-            {primaryBadge || tripResult.xp_earned > 0 ? (
-              <View style={styles.rewardBanner}>
-                <Award size={18} color={theme.colors.accentDark} strokeWidth={2} />
-                <AppText variant="caption" style={styles.rewardText}>
-                  {primaryBadge
-                    ? `Unlocked ${primaryBadge}${tripResult.xp_earned > 0 ? ` · +${tripResult.xp_earned} XP` : ''}`
-                    : `Earned +${tripResult.xp_earned} XP`}
-                </AppText>
-              </View>
-            ) : null}
+            <AppText variant="caption" color="muted" style={styles.sectionLabel}>
+              WHO CAN SEE THIS?
+            </AppText>
 
-            <View style={styles.visibilitySection}>
-              <AppText variant="caption" color="muted" style={styles.eyebrow}>
-                WHO CAN SEE THIS TRIP
-              </AppText>
-              <View style={styles.visibilitySegmented}>
-                {VISIBILITY_CHOICES.map((opt) => {
-                  const active = visibility === opt.value;
-                  const Icon =
-                    opt.value === 'private' ? Lock : opt.value === 'followers' ? Users : Globe;
-                  return (
-                    <Pressable
-                      key={opt.value}
-                      onPress={() => {
-                        void triggerLightHaptic();
-                        setVisibility(opt.value);
-                      }}
+            {VISIBILITY_OPTIONS.map((option) => {
+              const Icon = option.icon;
+              const isSelected = option.value === selectedVisibility;
+              return (
+                <Pressable
+                  key={option.value}
+                  onPress={() => setSelectedVisibility(option.value)}
+                  style={({ pressed }) => [
+                    styles.optionRow,
+                    isSelected && styles.optionRowActive,
+                    pressed && { opacity: 0.7 },
+                  ]}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: isSelected }}
+                  accessibilityLabel={`${option.label}: ${option.helper}`}
+                >
+                  <View
+                    style={[
+                      styles.iconCircle,
+                      isSelected && { backgroundColor: theme.colors.purple100 },
+                    ]}
+                  >
+                    <Icon
+                      size={20}
+                      color={isSelected ? theme.colors.purple500 : theme.colors.ink400}
+                      strokeWidth={2}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text
                       style={[
-                        styles.visibilityOption,
-                        active && styles.visibilityOptionActive,
+                        styles.optionLabel,
+                        isSelected && { color: theme.colors.purple500 },
                       ]}
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected: active }}
                     >
-                      <Icon
-                        size={14}
-                        color={active ? theme.colors.accentDark : theme.colors.textSecondary}
-                        strokeWidth={2}
-                      />
-                      <AppText
-                        variant="caption"
-                        style={[
-                          styles.visibilityLabel,
-                          active && styles.visibilityLabelActive,
-                        ]}
-                      >
-                        {opt.label}
-                      </AppText>
-                    </Pressable>
-                  );
-                })}
-              </View>
-              <AppText variant="caption" color="secondary">
-                {VISIBILITY_CHOICES.find((opt) => opt.value === visibility)?.helper ?? ''}
-              </AppText>
-            </View>
+                      {option.label}
+                    </Text>
+                    <Text style={styles.optionHelper}>{option.helper}</Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.radio,
+                      isSelected && {
+                        borderColor: theme.colors.purple500,
+                        backgroundColor: theme.colors.purple500,
+                      },
+                    ]}
+                  >
+                    {isSelected ? (
+                      <View style={styles.radioInner} />
+                    ) : null}
+                  </View>
+                </Pressable>
+              );
+            })}
 
-            {saveError ? (
-              <ErrorBanner message={saveError} onRetry={() => void handleSaveVisibility()} />
+            {selectedOption ? (
+              <View style={styles.helperCard}>
+                <AppText variant="caption" color="secondary">
+                  {selectedOption.helper}
+                </AppText>
+              </View>
             ) : null}
           </ScrollView>
 
-          <View style={styles.actions}>
+          <View style={styles.footer}>
             <AppButton
-              label={visibility === 'private' ? 'Save Privately' : 'Post to Feed'}
-              variant="primary"
-              fullWidth
+              label={ctaLabel}
+              onPress={() => onSave(selectedVisibility)}
               loading={saving}
-              onPress={() => void handleSaveVisibility()}
+              fullWidth
+              variant="primary"
             />
-            <View style={styles.secondaryActionsRow}>
-              <AppButton
-                label="Share card"
-                variant="secondary"
-                icon={<Share2 size={15} color={theme.colors.textPrimary} strokeWidth={2} />}
-                onPress={() => {
-                  void triggerLightHaptic();
-                  setShareOpen(true);
-                }}
-                style={styles.secondaryActionBtn}
-              />
-              <AppButton
-                label="Done"
-                variant="ghost"
-                onPress={onClose}
-                style={styles.secondaryActionBtn}
-              />
-            </View>
           </View>
         </View>
       </View>
-
-      <ShareStudioModal
-        visible={shareOpen}
-        title={trip.title || 'Waymark Trip'}
-        subtitle={trip.started_bucket || null}
-        distanceLabel={distanceLabel}
-        elevationLabel={elevationLabel}
-        durationLabel={durationLabel}
-        badgeLabel={primaryBadge}
-        encodedPolyline={polyline}
-        points={!polyline ? fallbackPoints : undefined}
-        onClose={() => setShareOpen(false)}
-      />
     </Modal>
   );
 }
@@ -282,139 +170,113 @@ export function PostTripSheet({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: theme.colors.surfaceOverlay,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
     justifyContent: 'flex-end',
   },
   sheet: {
-    maxHeight: '88%',
     backgroundColor: theme.colors.canvas,
-    borderTopLeftRadius: theme.radius.xxl,
-    borderTopRightRadius: theme.radius.xxl,
-    borderTopWidth: 1,
-    borderColor: theme.colors.border,
-    paddingHorizontal: theme.spacing[5],
-    paddingTop: theme.spacing[5],
-    paddingBottom: theme.spacing[6],
-    gap: theme.spacing[4],
-    ...theme.shadow.float,
+    borderTopLeftRadius: theme.radius.lg,
+    borderTopRightRadius: theme.radius.lg,
+    maxHeight: '85%',
+    paddingBottom: 20,
   },
   header: {
-    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: theme.spacing[3],
+    paddingTop: 8,
+    paddingHorizontal: 20,
+    paddingBottom: 12,
+    position: 'relative',
   },
-  headerLeft: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing[3],
-  },
-  eyebrow: {
-    fontFamily: theme.font.sansMedium,
-    letterSpacing: 0.88,
-    textTransform: 'uppercase',
-    fontSize: 10.5,
+  grabber: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: theme.colors.border,
   },
   closeBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.surfaceMuted,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
+    position: 'absolute',
+    top: 8,
+    right: 20,
+    padding: 8,
   },
-  content: {
-    gap: theme.spacing[4],
+  scroll: {
+    paddingHorizontal: 20,
+    paddingTop: 8,
   },
-  routeWrap: {
-    borderRadius: theme.radius.lg,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surfaceSubtle,
+  title: {
+    marginBottom: 6,
   },
-  statGrid: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: theme.spacing[3],
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: theme.colors.border,
+  subtitle: {
+    marginBottom: 20,
   },
-  statCell: {
-    flex: 1,
-    gap: 3,
-  },
-  statDivider: {
-    width: StyleSheet.hairlineWidth,
-    height: 32,
+  divider: {
+    height: 1,
     backgroundColor: theme.colors.border,
-    marginHorizontal: theme.spacing[2],
+    marginVertical: 20,
   },
-  statValue: {
+  sectionLabel: {
     fontFamily: theme.font.sansSemibold,
-    color: theme.colors.textPrimary,
-    fontSize: 18,
-    lineHeight: 22,
-    letterSpacing: -0.3,
-    fontVariant: ['tabular-nums'],
+    letterSpacing: 0.5,
+    marginBottom: 12,
   },
-  rewardBanner: {
+  optionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing[2],
-    backgroundColor: theme.colors.accentSoft,
+    gap: 14,
+    padding: 14,
     borderRadius: theme.radius.md,
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[2],
+    borderWidth: 1.5,
+    borderColor: theme.colors.border,
+    marginBottom: 10,
   },
-  rewardText: {
-    fontFamily: theme.font.sansSemibold,
-    color: theme.colors.accentDark,
+  optionRowActive: {
+    borderColor: theme.colors.purple500,
+    backgroundColor: theme.colors.purple50,
   },
-  actions: {
-    gap: theme.spacing[2],
-  },
-  secondaryActionsRow: {
-    flexDirection: 'row',
-    gap: theme.spacing[2],
-  },
-  secondaryActionBtn: {
-    flex: 1,
-  },
-  visibilitySection: {
-    gap: theme.spacing[2],
-  },
-  visibilitySegmented: {
-    flexDirection: 'row',
-    backgroundColor: theme.colors.surfaceMuted,
-    borderRadius: theme.radius.md,
-    padding: 3,
-    gap: 4,
-  },
-  visibilityOption: {
-    flex: 1,
-    flexDirection: 'row',
+  iconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: theme.colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingVertical: theme.spacing[2],
-    borderRadius: theme.radius.sm,
   },
-  visibilityOptionActive: {
-    backgroundColor: theme.colors.canvas,
-    ...theme.shadow.card,
-  },
-  visibilityLabel: {
-    fontFamily: theme.font.sansMedium,
-    color: theme.colors.textSecondary,
-    fontSize: 12,
-  },
-  visibilityLabelActive: {
+  optionLabel: {
     fontFamily: theme.font.sansSemibold,
-    color: theme.colors.accentDark,
+    fontSize: 16,
+    color: theme.colors.ink900,
+    marginBottom: 2,
+  },
+  optionHelper: {
+    fontFamily: theme.font.sans,
+    fontSize: 13,
+    lineHeight: 18,
+    color: theme.colors.ink600,
+  },
+  radio: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    borderColor: theme.colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  radioInner: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: theme.colors.canvas,
+  },
+  helperCard: {
+    padding: 14,
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.md,
+    marginTop: 4,
+    marginBottom: 20,
+  },
+  footer: {
+    paddingHorizontal: 20,
+    paddingTop: 16,
   },
 });

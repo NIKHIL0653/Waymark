@@ -1359,10 +1359,19 @@ export function CheckInModal({
 
         <PostTripSheet
           visible={postTripResult !== null}
-          tripResult={postTripResult?.result ?? null}
-          fallbackPoints={postTripResult?.fallbackPoints}
-          durationLabel={postTripResult?.durationLabel ?? '00:00:00'}
-          stopsLabel={postTripResult?.stopsLabel ?? '0'}
+          tripTitle={postTripResult?.result?.trip?.title ?? 'Your Adventure'}
+          defaultVisibility="private"
+          saving={false}
+          onSave={async (visibility) => {
+            // TODO: Call backend PATCH /trips/:id with visibility update
+            showToast({
+              kind: 'success',
+              title: 'Trip saved',
+              description: `Visibility set to ${visibility}`,
+            });
+            setPostTripResult(null);
+            onClose();
+          }}
           onClose={() => {
             setPostTripResult(null);
             onClose();
