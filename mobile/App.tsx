@@ -141,19 +141,7 @@ function Shell(): React.ReactElement {
     return () => clearInterval(timer);
   }, [isRecording]);
 
-  const [minSplashDone, setMinSplashDone] = useState(false);
-  const [splashTimedOut, setSplashTimedOut] = useState(false);
-
-  useEffect(() => {
-    const minTimer = setTimeout(() => setMinSplashDone(true), 1500);
-    const maxTimer = setTimeout(() => setSplashTimedOut(true), 2000);
-    return () => {
-      clearTimeout(minTimer);
-      clearTimeout(maxTimer);
-    };
-  }, []);
-
-  if (!minSplashDone || (hydrating && !splashTimedOut)) {
+  if (hydrating) {
     return <SplashScreen mode="loading" />;
   }
 
@@ -315,7 +303,7 @@ export default function App(): React.ReactElement {
       <SafeAreaProvider>
         <ToastProvider>
           <AppProvider>
-            <StatusBar style="light" />
+            <StatusBar style="dark" />
             <View style={styles.webBackdrop}>
               <View style={[styles.frame, Platform.OS === 'web' && styles.webFrame]}>
                 <Shell />
@@ -350,9 +338,7 @@ const styles = StyleSheet.create({
     bottom: 94,
     height: 44,
     borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.surfaceRaised,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.ink900,
     paddingHorizontal: 16,
     flexDirection: 'row',
     alignItems: 'center',

@@ -8,61 +8,58 @@ import { TextStyle } from 'react-native';
  * primary actions, active navigation, progress, and route polylines.
  */
 export const colors = {
-  // Primary accent — Waymark Cream (#FAF3E3) on #262624 dark mode
-  purple50: '#33312A', // chart fill
-  purple100: '#3D3A31', // soft tint
-  purple200: '#555043',
-  purple300: '#C9BEA5',
-  purple400: '#F2E9D5',
-  purple500: '#FAF3E3', // primary accent
-  purple600: '#EAE0CA',
-  purple700: '#FAF3E3', // readable highlight on dark surface
+  // Primary accent — Waymark Indigo Purple
+  purple50: '#F5F3FF', // chart fill
+  purple100: '#EDE9FE', // soft tint
+  purple200: '#DDD6FE',
+  purple300: '#C4B5FD',
+  purple400: '#8B7AE8',
+  purple500: '#5848CC', // primary accent
+  purple600: '#4E3FB8',
+  purple700: '#4335A7', // hover / dark / pressed
 
-  // Dark surface token
-  darkSurface: '#262624',
-
-  // Neutrals (warm charcoal dark-mode scale anchored at #262624)
-  ink900: '#F5F4F0', // primary text
-  ink600: '#C2C0B8', // secondary text
-  ink400: '#94928A', // muted text
-  ink200: '#3E3E3A', // hairline borders & dividers
-  ink100: '#30302D', // muted surface
+  // Neutrals (crisp slate-gray scale)
+  ink900: '#111827', // primary text
+  ink600: '#4B5563', // secondary text
+  ink400: '#6B7280', // muted text
+  ink200: '#E5E7EB', // hairline borders & dividers
+  ink100: '#F3F4F6', // muted surface
 
   // Surfaces
-  canvas: '#262624',
-  deep: '#1F1F1D',
-  surface: '#2E2E2B',
-  surfaceSubtle: '#21211F',
-  surfaceMuted: '#343431',
-  surfaceRaised: '#343431',
-  surfaceOverlay: 'rgba(12, 12, 11, 0.68)',
+  canvas: '#FFFFFF',
+  deep: '#F3F4F6',
+  surface: '#FFFFFF',
+  surfaceSubtle: '#F8F9FA',
+  surfaceMuted: '#F3F4F6',
+  surfaceRaised: '#FFFFFF',
+  surfaceOverlay: 'rgba(17, 24, 39, 0.48)',
 
   // Borders & dividers
-  border: '#3E3E3A',
-  divider: '#3E3E3A',
+  border: '#E5E7EB',
+  divider: '#E5E7EB',
 
-  // Translucent dark glass chrome
-  glassFill: 'rgba(38, 38, 36, 0.88)',
-  glassFillElevated: 'rgba(46, 46, 43, 0.94)',
-  topBarFade: 'rgba(38, 38, 36, 0.82)',
-  glassBorder: '#3E3E3A',
-  glassBorderSubtle: '#383834',
-  glassHighlight: '#4E4E49',
+  // Translucent light glass chrome
+  glassFill: 'rgba(255, 255, 255, 0.92)',
+  glassFillElevated: 'rgba(255, 255, 255, 0.96)',
+  topBarFade: 'rgba(241, 245, 252, 0.84)',
+  glassBorder: '#E5E7EB',
+  glassBorderSubtle: '#E5E7EB',
+  glassHighlight: '#D1D5DB',
 
   // Typography hierarchy
-  textPrimary: '#F5F4F0',
-  textSecondary: '#C2C0B8',
-  textMuted: '#94928A',
-  textOnAccent: '#262624',
+  textPrimary: '#111827',
+  textSecondary: '#4B5563',
+  textMuted: '#6B7280',
+  textOnAccent: '#FFFFFF',
 
   // Primary accent aliases
-  accent: '#FAF3E3',
-  accentDark: '#FAF3E3',
-  accentPressed: '#E3D7BC',
-  accentSoft: '#3D3A31',
-  accentChartFill: '#33312A',
-  accentBorder: '#555043',
-  accentGlow: 'rgba(250, 243, 227, 0.24)',
+  accent: '#5848CC',
+  accentDark: '#4335A7',
+  accentPressed: '#4335A7',
+  accentSoft: '#EDE9FE',
+  accentChartFill: '#F5F3FF',
+  accentBorder: '#DDD6FE',
+  accentGlow: 'rgba(88, 72, 204, 0.28)',
 
   // Semantic colors
   success: '#059669',
@@ -96,14 +93,14 @@ export const colors = {
   goldSoft: '#FFFBEB',
   coral: '#4B5563',
   coralSoft: '#F3F4F6',
-  accentForest: '#FAF3E3',
-  accentForestSoft: '#33312A',
+  accentForest: '#5848CC',
+  accentForestSoft: '#F5F3FF',
   accentAmber: '#D97706',
   accentAmberSoft: '#FFFBEB',
   accentCoral: '#4B5563',
   accentCoralSoft: '#F3F4F6',
   accentSky: '#4B5563',
-  accentViolet: '#FAF3E3',
+  accentViolet: '#5848CC',
 } as const;
 
 export const spacing = {
@@ -231,30 +228,30 @@ export const theme = {
   typography,
   shadow: {
     card: {
-      shadowColor: '#000000',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.24,
-      shadowRadius: 6,
-      elevation: 2,
+      shadowColor: '#111827',
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: 0.04,
+      shadowRadius: 4,
+      elevation: 1,
     },
     cardHover: {
-      shadowColor: '#000000',
-      shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: 0.34,
+      shadowColor: '#0F172A',
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.07,
       shadowRadius: 18,
-      elevation: 5,
+      elevation: 4,
     },
     float: {
-      shadowColor: '#000000',
-      shadowOffset: { width: 0, height: 10 },
-      shadowOpacity: 0.42,
-      shadowRadius: 22,
-      elevation: 8,
+      shadowColor: '#111827',
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: 0.08,
+      shadowRadius: 20,
+      elevation: 6,
     },
     glowAccent: {
-      shadowColor: '#FAF3E3',
+      shadowColor: '#5848CC',
       shadowOffset: { width: 0, height: 6 },
-      shadowOpacity: 0.20,
+      shadowOpacity: 0.28,
       shadowRadius: 16,
       elevation: 8,
     },
