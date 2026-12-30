@@ -210,7 +210,7 @@ export function QuestsScreen({
                 >
                   <Icon
                     size={14}
-                    color={active ? '#FFFFFF' : theme.colors.ink600}
+                    color={active ? theme.colors.textOnAccent : theme.colors.ink600}
                     strokeWidth={1.85}
                   />
                   <Text style={[styles.pillText, active && styles.pillTextActive]}>{label}</Text>
@@ -471,7 +471,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   pillTextActive: {
-    color: '#FFFFFF',
+    color: theme.colors.textOnAccent,
   },
   recHeader: {
     flexDirection: 'row',
@@ -584,7 +584,7 @@ const styles = StyleSheet.create({
   },
   joinBtnText: {
     fontFamily: theme.font.sansSemibold,
-    color: '#FFFFFF',
+    color: theme.colors.textOnAccent,
     fontSize: 13.5,
   },
   joinBtnTextDone: {

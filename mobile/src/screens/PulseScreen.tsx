@@ -652,7 +652,7 @@ const styles = StyleSheet.create({
   },
   storyCountText: {
     fontFamily: theme.font.sansSemibold,
-    color: '#FFFFFF',
+    color: theme.colors.textOnAccent,
     fontSize: 9.5,
     fontVariant: ['tabular-nums'],
   },

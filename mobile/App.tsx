@@ -141,14 +141,19 @@ function Shell(): React.ReactElement {
     return () => clearInterval(timer);
   }, [isRecording]);
 
+  const [minSplashDone, setMinSplashDone] = useState(false);
   const [splashTimedOut, setSplashTimedOut] = useState(false);
 
   useEffect(() => {
-    const timer = setTimeout(() => setSplashTimedOut(true), 2000);
-    return () => clearTimeout(timer);
+    const minTimer = setTimeout(() => setMinSplashDone(true), 1500);
+    const maxTimer = setTimeout(() => setSplashTimedOut(true), 2000);
+    return () => {
+      clearTimeout(minTimer);
+      clearTimeout(maxTimer);
+    };
   }, []);
 
-  if (hydrating && !splashTimedOut) {
+  if (!minSplashDone || (hydrating && !splashTimedOut)) {
     return <SplashScreen mode="loading" />;
   }
 

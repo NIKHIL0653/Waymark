@@ -8,15 +8,15 @@ import { TextStyle } from 'react-native';
  * primary actions, active navigation, progress, and route polylines.
  */
 export const colors = {
-  // Primary accent — Waymark Terracotta (#D97757) on #262624 dark mode
-  purple50: '#332520', // chart fill
-  purple100: '#3E2B24', // soft tint
-  purple200: '#5A3A2F',
-  purple300: '#8F5542',
-  purple400: '#E0886B',
-  purple500: '#D97757', // primary accent
-  purple600: '#C56444',
-  purple700: '#E69276', // readable highlight on dark surface
+  // Primary accent — Waymark Cream (#FAF3E3) on #262624 dark mode
+  purple50: '#33312A', // chart fill
+  purple100: '#3D3A31', // soft tint
+  purple200: '#555043',
+  purple300: '#C9BEA5',
+  purple400: '#F2E9D5',
+  purple500: '#FAF3E3', // primary accent
+  purple600: '#EAE0CA',
+  purple700: '#FAF3E3', // readable highlight on dark surface
 
   // Dark surface token
   darkSurface: '#262624',
@@ -53,16 +53,16 @@ export const colors = {
   textPrimary: '#F5F4F0',
   textSecondary: '#C2C0B8',
   textMuted: '#94928A',
-  textOnAccent: '#FFFFFF',
+  textOnAccent: '#262624',
 
   // Primary accent aliases
-  accent: '#D97757',
-  accentDark: '#E69276',
-  accentPressed: '#B85D40',
-  accentSoft: '#3E2B24',
-  accentChartFill: '#332520',
-  accentBorder: '#5A3A2F',
-  accentGlow: 'rgba(217, 119, 87, 0.34)',
+  accent: '#FAF3E3',
+  accentDark: '#FAF3E3',
+  accentPressed: '#E3D7BC',
+  accentSoft: '#3D3A31',
+  accentChartFill: '#33312A',
+  accentBorder: '#555043',
+  accentGlow: 'rgba(250, 243, 227, 0.24)',
 
   // Semantic colors
   success: '#059669',
@@ -96,14 +96,14 @@ export const colors = {
   goldSoft: '#FFFBEB',
   coral: '#4B5563',
   coralSoft: '#F3F4F6',
-  accentForest: '#D97757',
-  accentForestSoft: '#FDF3EF',
+  accentForest: '#FAF3E3',
+  accentForestSoft: '#33312A',
   accentAmber: '#D97706',
   accentAmberSoft: '#FFFBEB',
   accentCoral: '#4B5563',
   accentCoralSoft: '#F3F4F6',
   accentSky: '#4B5563',
-  accentViolet: '#D97757',
+  accentViolet: '#FAF3E3',
 } as const;
 
 export const spacing = {
@@ -252,9 +252,9 @@ export const theme = {
       elevation: 8,
     },
     glowAccent: {
-      shadowColor: '#D97757',
+      shadowColor: '#FAF3E3',
       shadowOffset: { width: 0, height: 6 },
-      shadowOpacity: 0.30,
+      shadowOpacity: 0.20,
       shadowRadius: 16,
       elevation: 8,
     },
