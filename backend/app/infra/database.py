@@ -77,10 +77,19 @@ def create_session_factory(engine: Engine) -> sessionmaker[Session]:
 
 
 @contextmanager
-def session_scope(factory: sessionmaker[Session]) -> Generator[Session, None, None]:
+def session_scope(
+    factory: sessionmaker[Session],
+    *,
+    actor_id: str | None = None,
+) -> Generator[Session, None, None]:
     """Provide a transactional scope around a series of operations."""
     session = factory()
     try:
+        if actor_id:
+            session.execute(
+                text("SELECT set_config('app.actor_id', :actor_id, true)"),
+                {"actor_id": actor_id},
+            )
         yield session
         session.commit()
     except Exception:

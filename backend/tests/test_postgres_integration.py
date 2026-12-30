@@ -533,7 +533,35 @@ def test_m7_push_token_rls_handoff_and_notification_insert_policy() -> None:
                 (str(uuid.uuid4()), user_a, f"{token}-spoof", "ios", now),
             )
 
-        # User B cannot spoof a system notification with actor_id IS NULL.
+        # Unset app.actor_id must fail closed on upsert_device_push_token.
+        cur.execute("SELECT set_config('app.actor_id', '', false)")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                "SELECT app.upsert_device_push_token(%s, %s, %s, %s, %s)",
+                (str(uuid.uuid4()), user_a, f"{token}-unset", "ios", now),
+            )
+
+        # User A can record their own badge_earned system notification via SECURITY DEFINER helper.
+        cur.execute("SELECT set_config('app.actor_id', %s, false)", (user_a,))
+        cur.execute(
+            "SELECT app.insert_system_notification(%s, %s, 'badge_earned', %s::jsonb, %s)",
+            (str(uuid.uuid4()), user_a, '{"badge_id":"b1"}', now),
+        )
+
+        # Non-badge_earned types and cross-user system notifications must be rejected.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                "SELECT app.insert_system_notification(%s, %s, 'follow', '{}'::jsonb, %s)",
+                (str(uuid.uuid4()), user_a, now),
+            )
+        cur.execute("SELECT set_config('app.actor_id', %s, false)", (user_b,))
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                "SELECT app.insert_system_notification(%s, %s, 'badge_earned', '{}'::jsonb, %s)",
+                (str(uuid.uuid4()), user_a, now),
+            )
+
+        # User B cannot spoof a system notification with actor_id IS NULL directly.
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             cur.execute(
                 """

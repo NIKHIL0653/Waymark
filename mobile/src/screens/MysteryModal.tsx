@@ -6,7 +6,7 @@ import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { ApiError, apiRequest } from '@/services/api';
 import { Button, InputField, ProgressBar } from '@/components/ui/Primitives';
-import { ErrorBanner, LoadingSkeleton } from '@/components/ui/StateViews';
+import { EmptyState, ErrorBanner, LoadingSkeleton } from '@/components/ui/StateViews';
 import { theme } from '@/theme/tokens';
 
 interface MysteryNote {
@@ -196,6 +196,12 @@ export function MysteryModal({
         <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: Math.max(24, insets.bottom + 16) }]}>
           {error ? <ErrorBanner message={error} onRetry={() => void refreshMystery()} /> : null}
           {loading ? <LoadingSkeleton lines={3} height={22} /> : null}
+          {!state && !loading && !error ? (
+            <EmptyState
+              title="Sign in to view Mystery Buddy"
+              description="Mystery Buddy progress and notes require an active explorer session."
+            />
+          ) : null}
           {state ? (
             <>
               <View style={styles.heroCard}>
@@ -264,7 +270,7 @@ export function MysteryModal({
             </>
           ) : null}
 
-          {__DEV__ ? (
+          {__DEV__ && state ? (
             <Button label="Advance Stage (Demo)" variant="secondary" onPress={() => void advance()} />
           ) : null}
         </ScrollView>

@@ -330,7 +330,7 @@ def test_push_token_and_notification_db_failures_propagate() -> None:
     def _failing_session_factory() -> Any:
         raise RuntimeError("db unavailable")
 
-    svc = SocialService(InMemoryStore(), session_factory=_failing_session_factory)
+    svc = SocialService(store := InMemoryStore(), session_factory=_failing_session_factory)
     uid = "11111111-1111-1111-1111-111111111111"
 
     with pytest.raises(RuntimeError, match="db unavailable"):
@@ -341,6 +341,9 @@ def test_push_token_and_notification_db_failures_propagate() -> None:
 
     with pytest.raises(RuntimeError, match="db unavailable"):
         svc.notify_badge_earned(user_id=uid, badge_id="b1")
+
+    # P1.3: failed DB write must not leave a ghost notification in memory.
+    assert store.notifications_by_user.get(uid, []) == []
 
 
 def test_notifications_use_session_factory_and_release_store_lock() -> None:
@@ -379,6 +382,8 @@ def test_notifications_use_session_factory_and_release_store_lock() -> None:
         created_at=datetime.now(UTC),
     )
 
+    executed_sql: list[tuple[str, Any]] = []
+
     class _FakeSession:
         def execute(self, stmt: Any, params: Any = None) -> _FakeResult:
             nonlocal lock_free_during_db, update_executed
@@ -387,6 +392,7 @@ def test_notifications_use_session_factory_and_release_store_lock() -> None:
                 lock_free_during_db = True
                 store.lock.release()
             sql_text = str(stmt).lower()
+            executed_sql.append((sql_text, params))
             if sql_text.startswith("update"):
                 update_executed = True
                 db_row.read_at = datetime.now(UTC)
@@ -422,6 +428,8 @@ def test_notifications_use_session_factory_and_release_store_lock() -> None:
     svc.notify_badge_earned(user_id=uid, badge_id="bdg-1")
     assert lock_free_during_db is True
     assert lock_free_during_push is True
+    assert any("set_config('app.actor_id'" in s and p == {"actor_id": uid} for s, p in executed_sql)
+    assert any("app.insert_system_notification" in s for s, _ in executed_sql)
 
     # Empty in-memory inbox; list_notifications must still return the DB row.
     store.notifications_by_user.clear()
@@ -433,6 +441,45 @@ def test_notifications_use_session_factory_and_release_store_lock() -> None:
     svc.mark_all_notifications_read(uid)
     assert update_executed is True
     assert svc.list_notifications(uid)[0]["read"] is True
+
+
+def test_post_commit_notification_failure_does_not_500_like_or_comment() -> None:
+    """Covers P1.4: like/comment must still return 200 if post-commit notification fails."""
+    client, app = _make_client(auth_rate_limit_requests=20)
+    _token_a, uid_a = _signup_and_onboard(client, "owner3@example.com", "owner_m7_3")
+    token_b, _uid_b = _signup_and_onboard(client, "actor3@example.com", "actor_m7_3")
+
+    now = datetime.now(UTC)
+    trip = Trip(
+        id="trip-m7-post-commit-001",
+        user_id=uid_a,
+        title="Post-Commit Trip",
+        visibility="public",
+        status="published",
+        distance_m=1200.0,
+        elevation_gain_m=15.0,
+        started_at=now,
+        ended_at=now,
+    )
+    app.state.store.trips[trip.id] = trip
+
+    def _boom_like(**kwargs: Any) -> None:
+        raise RuntimeError("notification db down")
+
+    def _boom_comment(**kwargs: Any) -> None:
+        raise RuntimeError("notification db down")
+
+    app.state.social_service.notify_trip_like = _boom_like
+    app.state.social_service.notify_trip_comment = _boom_comment
+
+    r_like = client.post(f"/v1/trips/{trip.id}/like", headers={"Authorization": f"Bearer {token_b}"})
+    r_comment = client.post(
+        f"/v1/trips/{trip.id}/comments",
+        headers={"Authorization": f"Bearer {token_b}"},
+        json={"body": "Great trail!"},
+    )
+    assert r_like.status_code == 200
+    assert r_comment.status_code == 200
 
 
 def test_migration_0006_rls_hardening() -> None:

@@ -91,7 +91,7 @@ def upgrade() -> None:
         DECLARE
             v_actor TEXT := NULLIF(current_setting('app.actor_id', true), '');
         BEGIN
-            IF v_actor IS NOT NULL AND p_user_id::text <> v_actor THEN
+            IF v_actor IS NULL OR p_user_id::text <> v_actor THEN
                 RAISE EXCEPTION 'push_token_actor_mismatch' USING ERRCODE = '42501';
             END IF;
             INSERT INTO app.device_push_tokens (
@@ -105,11 +105,63 @@ def upgrade() -> None:
         END;
         $$;
 
+        REVOKE ALL ON FUNCTION app.upsert_device_push_token(
+            UUID, UUID, VARCHAR(255), VARCHAR(16), TIMESTAMPTZ
+        ) FROM PUBLIC;
+
         DO $$
         BEGIN
             IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
                 GRANT EXECUTE ON FUNCTION app.upsert_device_push_token(
                     UUID, UUID, VARCHAR(255), VARCHAR(16), TIMESTAMPTZ
+                ) TO app_user;
+            END IF;
+        END $$;
+
+        CREATE OR REPLACE FUNCTION app.insert_system_notification(
+            p_id UUID,
+            p_user_id UUID,
+            p_type VARCHAR(32),
+            p_payload_json JSONB,
+            p_created_at TIMESTAMPTZ
+        ) RETURNS VOID
+        LANGUAGE plpgsql
+        SECURITY DEFINER
+        SET search_path = app, pg_catalog
+        AS $$
+        DECLARE
+            v_actor TEXT := NULLIF(current_setting('app.actor_id', true), '');
+        BEGIN
+            IF p_type <> 'badge_earned' THEN
+                RAISE EXCEPTION 'invalid_system_notification_type' USING ERRCODE = '42501';
+            END IF;
+            IF v_actor IS NULL OR p_user_id::text <> v_actor THEN
+                RAISE EXCEPTION 'notification_actor_mismatch' USING ERRCODE = '42501';
+            END IF;
+            INSERT INTO app.notifications (
+                id, user_id, type, actor_id, payload_json, read_at, created_at
+            )
+            VALUES (
+                p_id,
+                p_user_id,
+                'badge_earned',
+                NULL,
+                COALESCE(p_payload_json, '{}'::jsonb),
+                NULL,
+                p_created_at
+            );
+        END;
+        $$;
+
+        REVOKE ALL ON FUNCTION app.insert_system_notification(
+            UUID, UUID, VARCHAR(32), JSONB, TIMESTAMPTZ
+        ) FROM PUBLIC;
+
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
+                GRANT EXECUTE ON FUNCTION app.insert_system_notification(
+                    UUID, UUID, VARCHAR(32), JSONB, TIMESTAMPTZ
                 ) TO app_user;
             END IF;
         END $$;
@@ -133,6 +185,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute(
+        "DROP FUNCTION IF EXISTS app.insert_system_notification("
+        "UUID, UUID, VARCHAR(32), JSONB, TIMESTAMPTZ)"
+    )
     op.execute(
         "DROP FUNCTION IF EXISTS app.upsert_device_push_token("
         "UUID, UUID, VARCHAR(255), VARCHAR(16), TIMESTAMPTZ)"

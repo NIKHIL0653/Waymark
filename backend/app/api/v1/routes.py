@@ -41,6 +41,7 @@ from app.api.v1.schemas import (
     UserProfileDetailDto,
 )
 from app.core.errors import AuthenticationError, DomainError
+from app.core.logging import get_logger
 from app.domain.constants import AVATAR_PRESETS, MACRO_REGIONS
 from app.domain.media import MediaProcessor, MediaService
 from app.domain.models import QuestTrack
@@ -893,11 +894,20 @@ def like_trip(
         user_id=user_id,
     )
     if created and trip_owner_id != user_id:
-        _social_service(request).notify_trip_like(
-            actor_id=user_id,
-            trip_id=trip_id,
-            recipient_id=trip_owner_id,
-        )
+        try:
+            _social_service(request).notify_trip_like(
+                actor_id=user_id,
+                trip_id=trip_id,
+                recipient_id=trip_owner_id,
+            )
+        except Exception as exc:  # noqa: BLE001
+            get_logger("routes").warning(
+                "post_commit_notification_failed",
+                error_code="notification_side_effect_error",
+                request_id=getattr(request.state, "request_id", ""),
+                trip_id=trip_id,
+                detail=str(exc),
+            )
     return _ok(request, res)
 
 
@@ -942,12 +952,21 @@ def add_trip_comment(
         body=body.body,
     )
     if trip_owner_id != user_id:
-        _social_service(request).notify_trip_comment(
-            actor_id=user_id,
-            trip_id=trip_id,
-            recipient_id=trip_owner_id,
-            comment_id=str(res.get("id")) if isinstance(res, dict) and res.get("id") else None,
-        )
+        try:
+            _social_service(request).notify_trip_comment(
+                actor_id=user_id,
+                trip_id=trip_id,
+                recipient_id=trip_owner_id,
+                comment_id=str(res.get("id")) if isinstance(res, dict) and res.get("id") else None,
+            )
+        except Exception as exc:  # noqa: BLE001
+            get_logger("routes").warning(
+                "post_commit_notification_failed",
+                error_code="notification_side_effect_error",
+                request_id=getattr(request.state, "request_id", ""),
+                trip_id=trip_id,
+                detail=str(exc),
+            )
     return _ok(request, res)
 
 

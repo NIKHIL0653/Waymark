@@ -52,7 +52,7 @@ class SocialService:
 
             user_uuid = uuid.UUID(user_id)
             now = _utcnow()
-            with session_scope(self._session_factory) as session:
+            with session_scope(self._session_factory, actor_id=user_id) as session:
                 ensure_users_profile_row(session, user_id)
                 session.execute(
                     text(
@@ -87,7 +87,7 @@ class SocialService:
             from app.infra.database import session_scope
             from app.infra.db_models import DevicePushTokenRow
 
-            with session_scope(self._session_factory) as session:
+            with session_scope(self._session_factory, actor_id=user_id) as session:
                 res = session.execute(
                     delete(DevicePushTokenRow).where(
                         DevicePushTokenRow.user_id == uuid.UUID(user_id),
@@ -112,7 +112,7 @@ class SocialService:
             from app.infra.database import session_scope
             from app.infra.db_models import DevicePushTokenRow
 
-            with session_scope(self._session_factory) as session:
+            with session_scope(self._session_factory, actor_id=user_id) as session:
                 rows = session.execute(
                     select(DevicePushTokenRow.expo_push_token).where(
                         DevicePushTokenRow.user_id == uuid.UUID(user_id)
@@ -142,22 +142,36 @@ class SocialService:
         notif_id = str(uuid.uuid4())
         now = _utcnow()
         payload = {"title": title[:120], "entity_id": entity_id, **(payload_json or {})}
-        inbox = self._store.notifications_by_user.setdefault(recipient_id, [])
-        inbox.insert(
-            0,
-            NotificationRecord(
-                id=notif_id,
-                recipient_id=recipient_id,
-                actor_id=actor_id,
-                kind=kind,  # type: ignore[arg-type]
-                entity_id=entity_id,
-                title=title[:120],
-                payload_json=payload,
-                created_at=now,
-            ),
-        )
-        del inbox[100:]
         return notif_id, now, payload
+
+    def _append_notification_in_memory(
+        self,
+        *,
+        notif_id: str,
+        recipient_id: str,
+        actor_id: str | None,
+        kind: str,
+        title: str,
+        entity_id: str | None,
+        payload: dict[str, Any],
+        now: datetime,
+    ) -> None:
+        with self._store.lock:
+            inbox = self._store.notifications_by_user.setdefault(recipient_id, [])
+            inbox.insert(
+                0,
+                NotificationRecord(
+                    id=notif_id,
+                    recipient_id=recipient_id,
+                    actor_id=actor_id,
+                    kind=kind,  # type: ignore[arg-type]
+                    entity_id=entity_id,
+                    title=title[:120],
+                    payload_json=payload,
+                    created_at=now,
+                ),
+            )
+            del inbox[100:]
 
     def _persist_and_send_notification(
         self,
@@ -171,26 +185,60 @@ class SocialService:
         now: datetime,
     ) -> None:
         if self._session_factory is not None:
+            import json
+
+            from sqlalchemy import text
+
             from app.infra.database import ensure_users_profile_row, session_scope
             from app.infra.db_models import NotificationRow
 
             recipient_uuid = uuid.UUID(recipient_id)
             actor_uuid = uuid.UUID(actor_id) if actor_id else None
-            with session_scope(self._session_factory) as session:
+            effective_actor = actor_id if actor_id else recipient_id
+            with session_scope(self._session_factory, actor_id=effective_actor) as session:
                 ensure_users_profile_row(session, recipient_id)
                 if actor_uuid is not None:
                     ensure_users_profile_row(session, actor_id)  # type: ignore[arg-type]
-                session.add(
-                    NotificationRow(
-                        id=uuid.UUID(notif_id),
-                        user_id=recipient_uuid,
-                        type=kind,
-                        actor_id=actor_uuid,
-                        payload_json=payload,
-                        read_at=None,
-                        created_at=now,
+                if actor_uuid is None and kind == "badge_earned":
+                    session.execute(
+                        text(
+                            """
+                            SELECT app.insert_system_notification(
+                                :id, :user_id, :type, CAST(:payload_json AS jsonb), :created_at
+                            )
+                            """
+                        ),
+                        {
+                            "id": uuid.UUID(notif_id),
+                            "user_id": recipient_uuid,
+                            "type": kind,
+                            "payload_json": json.dumps(payload),
+                            "created_at": now,
+                        },
                     )
-                )
+                else:
+                    session.add(
+                        NotificationRow(
+                            id=uuid.UUID(notif_id),
+                            user_id=recipient_uuid,
+                            type=kind,
+                            actor_id=actor_uuid,
+                            payload_json=payload,
+                            read_at=None,
+                            created_at=now,
+                        )
+                    )
+        entity_id_val = payload.get("entity_id")
+        self._append_notification_in_memory(
+            notif_id=notif_id,
+            recipient_id=recipient_id,
+            actor_id=actor_id,
+            kind=kind,
+            title=title,
+            entity_id=str(entity_id_val) if entity_id_val is not None else None,
+            payload=payload,
+            now=now,
+        )
         tokens = self._collect_push_tokens(recipient_id)
         if tokens:
             try:
@@ -514,7 +562,7 @@ class SocialService:
             from app.infra.database import session_scope
             from app.infra.db_models import NotificationRow
 
-            with session_scope(self._session_factory) as session:
+            with session_scope(self._session_factory, actor_id=user_id) as session:
                 rows = session.execute(
                     select(NotificationRow)
                     .where(NotificationRow.user_id == uuid.UUID(user_id))
@@ -554,7 +602,7 @@ class SocialService:
             from app.infra.database import session_scope
             from app.infra.db_models import NotificationRow
 
-            with session_scope(self._session_factory) as session:
+            with session_scope(self._session_factory, actor_id=user_id) as session:
                 session.execute(
                     update(NotificationRow)
                     .where(
