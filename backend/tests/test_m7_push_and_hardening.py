@@ -241,3 +241,205 @@ def test_quest_seeder_loads_launch_pack_idempotently() -> None:
     upsert_packs_in_memory(packs, quests, badges)
     assert len(quests) == first_quest_count
     assert len(badges) == first_badge_count
+
+
+def test_like_is_idempotent_for_notifications_and_uses_repo_owner() -> None:
+    """Covers P0 #1 (trip owner from repo, not store.trips) and P1 #5 (no duplicate like alerts)."""
+    client, app = _make_client(auth_rate_limit_requests=20)
+    token_a, uid_a = _signup_and_onboard(client, "owner2@example.com", "owner_m7_2")
+    token_b, _uid_b = _signup_and_onboard(client, "actor2@example.com", "actor_m7_2")
+    client.post(
+        "/v1/users/me/push-token",
+        headers={"Authorization": f"Bearer {token_a}"},
+        json={"expo_push_token": "ExponentPushToken[owner-device-002]", "platform": "android"},
+    )
+    now = datetime.now(UTC)
+    trip = Trip(
+        id="trip-m7-repo-001",
+        user_id=uid_a,
+        title="Repo-Only Trip",
+        visibility="public",
+        status="published",
+        distance_m=1500.0,
+        elevation_gain_m=10.0,
+        started_at=now,
+        ended_at=now,
+    )
+
+    class _RepoOnlyStub:
+        def __init__(self) -> None:
+            self.liked = False
+
+        def get_trip(self, trip_id: str) -> Trip | None:
+            return trip if trip_id == trip.id else None
+
+        def set_trip_like(self, *, trip_id: str, user_id: str, liked: bool) -> tuple[int, bool]:
+            created = liked and not self.liked
+            self.liked = liked
+            return (1 if self.liked else 0), created
+
+        def add_trip_comment(
+            self,
+            *,
+            trip_id: str,
+            user_id: str,
+            author_handle: str | None,
+            author_name: str,
+            body: str,
+            created_at: datetime,
+        ) -> Any:
+            from app.domain.models import TripCommentRecord
+
+            return TripCommentRecord(
+                id="cmt-repo-001",
+                trip_id=trip_id,
+                user_id=user_id,
+                author_handle=author_handle,
+                author_name=author_name,
+                body=body,
+                created_at=created_at,
+            )
+
+    app.state.trip_service._repo = _RepoOnlyStub()
+    assert trip.id not in app.state.store.trips
+
+    r1 = client.post(f"/v1/trips/{trip.id}/like", headers={"Authorization": f"Bearer {token_b}"})
+    r2 = client.post(f"/v1/trips/{trip.id}/like", headers={"Authorization": f"Bearer {token_b}"})
+    rc = client.post(
+        f"/v1/trips/{trip.id}/comments",
+        headers={"Authorization": f"Bearer {token_b}"},
+        json={"body": "Nice walk!"},
+    )
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    assert rc.status_code == 200
+
+    notifs = client.get("/v1/notifications", headers={"Authorization": f"Bearer {token_a}"}).json()["data"]
+    like_notifs = [n for n in notifs if n["kind"] == "like"]
+    comment_notifs = [n for n in notifs if n["kind"] == "comment"]
+    assert len(like_notifs) == 1
+    assert len(comment_notifs) == 1
+    assert len(app.state.push_notifier.sent) == 2
+
+
+def test_push_token_and_notification_db_failures_propagate() -> None:
+    """Covers P0 #3: DB write/delete failures must fail fast instead of returning 200."""
+    from app.domain.social_services import SocialService
+    from app.infra.store import InMemoryStore
+
+    def _failing_session_factory() -> Any:
+        raise RuntimeError("db unavailable")
+
+    svc = SocialService(InMemoryStore(), session_factory=_failing_session_factory)
+    uid = "11111111-1111-1111-1111-111111111111"
+
+    with pytest.raises(RuntimeError, match="db unavailable"):
+        svc.register_push_token(uid, expo_push_token="ExponentPushToken[abc12345]", platform="ios")
+
+    with pytest.raises(RuntimeError, match="db unavailable"):
+        svc.delete_push_token(uid, expo_push_token="ExponentPushToken[abc12345]")
+
+    with pytest.raises(RuntimeError, match="db unavailable"):
+        svc.notify_badge_earned(user_id=uid, badge_id="b1")
+
+
+def test_notifications_use_session_factory_and_release_store_lock() -> None:
+    """Covers P1 #4 (DB-backed list/read-all) and P1 #6 (no DB/push I/O under store.lock)."""
+    import uuid
+    from types import SimpleNamespace
+
+    from app.domain.social_services import SocialService
+    from app.infra.store import InMemoryStore
+
+    store = InMemoryStore()
+    uid = str(uuid.uuid4())
+    lock_free_during_db = False
+    lock_free_during_push = False
+    update_executed = False
+
+    class _FakeScalars:
+        def __init__(self, rows: list[Any]) -> None:
+            self._rows = rows
+
+        def __iter__(self) -> Any:
+            return iter(self._rows)
+
+    class _FakeResult:
+        def __init__(self, rows: list[Any]) -> None:
+            self._rows = rows
+
+        def scalars(self) -> _FakeScalars:
+            return _FakeScalars(self._rows)
+
+    db_row = SimpleNamespace(
+        id=uuid.uuid4(),
+        type="like",
+        payload_json={"title": "@other liked your trip", "entity_id": "t1"},
+        read_at=None,
+        created_at=datetime.now(UTC),
+    )
+
+    class _FakeSession:
+        def execute(self, stmt: Any, params: Any = None) -> _FakeResult:
+            nonlocal lock_free_during_db, update_executed
+            acquired = store.lock.acquire(blocking=False)
+            if acquired:
+                lock_free_during_db = True
+                store.lock.release()
+            sql_text = str(stmt).lower()
+            if sql_text.startswith("update"):
+                update_executed = True
+                db_row.read_at = datetime.now(UTC)
+            return _FakeResult([db_row])
+
+        def add(self, obj: Any) -> None:
+            nonlocal lock_free_during_db
+            acquired = store.lock.acquire(blocking=False)
+            if acquired:
+                lock_free_during_db = True
+                store.lock.release()
+
+        def commit(self) -> None:
+            pass
+
+        def rollback(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    class _LockCheckingNotifier:
+        def send(self, *, tokens: list[str], title: str, body: str, data: dict[str, Any] | None = None) -> None:
+            nonlocal lock_free_during_push
+            acquired = store.lock.acquire(blocking=False)
+            if acquired:
+                lock_free_during_push = True
+                store.lock.release()
+
+    svc = SocialService(store, push_notifier=_LockCheckingNotifier(), session_factory=_FakeSession)
+    store.device_push_tokens_by_user[uid] = {"ExponentPushToken[lock-test]": "ios"}
+
+    svc.notify_badge_earned(user_id=uid, badge_id="bdg-1")
+    assert lock_free_during_db is True
+    assert lock_free_during_push is True
+
+    # Empty in-memory inbox; list_notifications must still return the DB row.
+    store.notifications_by_user.clear()
+    listed = svc.list_notifications(uid)
+    assert len(listed) == 1
+    assert listed[0]["kind"] == "like"
+    assert listed[0]["read"] is False
+
+    svc.mark_all_notifications_read(uid)
+    assert update_executed is True
+    assert svc.list_notifications(uid)[0]["read"] is True
+
+
+def test_migration_0006_rls_hardening() -> None:
+    """Covers P0 #2 (SECURITY DEFINER token handoff) and P1 #7 (no actor_id IS NULL insert policy)."""
+    migration_path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0006_m7_push_notifications.py"
+    sql = migration_path.read_text(encoding="utf-8")
+    assert "app.upsert_device_push_token" in sql
+    assert "SECURITY DEFINER" in sql
+    assert "actor_id IS NOT NULL AND actor_id::text = app.current_actor_id()" in sql
+    assert "actor_id IS NULL OR" not in sql

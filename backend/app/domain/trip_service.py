@@ -243,7 +243,7 @@ class TripRepository(Protocol):
         limit: int,
     ) -> tuple[list[Trip], int, bool]: ...
 
-    def set_trip_like(self, *, trip_id: str, user_id: str, liked: bool) -> int: ...
+    def set_trip_like(self, *, trip_id: str, user_id: str, liked: bool) -> tuple[int, bool]: ...
 
     def get_liked_trip_ids(self, *, user_id: str, trip_ids: Sequence[str]) -> set[str]: ...
 
@@ -558,7 +558,7 @@ class InMemoryTripRepository:
         has_next = len(page_items) > limit
         return page_items[:limit], total, has_next
 
-    def set_trip_like(self, *, trip_id: str, user_id: str, liked: bool) -> int:
+    def set_trip_like(self, *, trip_id: str, user_id: str, liked: bool) -> tuple[int, bool]:
         with self._store.lock:
             trip = self._store.trips.get(trip_id)
             if trip is None:
@@ -575,7 +575,7 @@ class InMemoryTripRepository:
                 next_count = max(0, trip.like_count + (1 if liked else -1))
                 trip = trip.model_copy(update={"like_count": next_count})
                 self._store.trips[trip_id] = trip
-            return trip.like_count
+            return trip.like_count, bool(liked and changed)
 
     def get_liked_trip_ids(self, *, user_id: str, trip_ids: Sequence[str]) -> set[str]:
         with self._store.lock:
@@ -1167,7 +1167,7 @@ class PostGISTripRepository:
             has_next = len(rows) > limit
             return [_row_to_trip(r) for r in rows[:limit]], total, has_next
 
-    def set_trip_like(self, *, trip_id: str, user_id: str, liked: bool) -> int:
+    def set_trip_like(self, *, trip_id: str, user_id: str, liked: bool) -> tuple[int, bool]:
         from sqlalchemy import delete, select
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -1187,6 +1187,7 @@ class PostGISTripRepository:
             ).scalar_one_or_none()
             if trip is None:
                 raise NotFoundError("Trip not found.")
+            created = False
             if liked:
                 inserted = session.execute(
                     pg_insert(LikeRow)
@@ -1196,6 +1197,7 @@ class PostGISTripRepository:
                 ).scalar_one_or_none()
                 if inserted is not None:
                     trip.like_count = int(trip.like_count or 0) + 1
+                    created = True
             else:
                 deleted = session.execute(
                     delete(LikeRow)
@@ -1205,7 +1207,7 @@ class PostGISTripRepository:
                 if deleted is not None:
                     trip.like_count = max(0, int(trip.like_count or 0) - 1)
             session.flush()
-            return int(trip.like_count)
+            return int(trip.like_count), created
 
     def get_liked_trip_ids(self, *, user_id: str, trip_ids: Sequence[str]) -> set[str]:
         from sqlalchemy import select
@@ -1683,14 +1685,24 @@ class TripService:
             "has_next": has_next,
         }
 
-    def like_trip(self, *, trip_id: str, user_id: str) -> dict[str, Any]:
+    def like_trip_with_meta(
+        self, *, trip_id: str, user_id: str
+    ) -> tuple[dict[str, Any], str, bool]:
         trip = self._repo.get_trip(trip_id)
         if trip is None:
             raise NotFoundError("Trip not found.")
         if not self._can_view(trip, viewer_id=user_id):
             raise ForbiddenError("You do not have permission to like this trip.")
-        like_count = self._repo.set_trip_like(trip_id=trip_id, user_id=user_id, liked=True)
-        return {"trip_id": trip_id, "liked": True, "like_count": like_count}
+        like_count, created = self._repo.set_trip_like(trip_id=trip_id, user_id=user_id, liked=True)
+        return (
+            {"trip_id": trip_id, "liked": True, "like_count": like_count},
+            trip.user_id,
+            created,
+        )
+
+    def like_trip(self, *, trip_id: str, user_id: str) -> dict[str, Any]:
+        payload, _, _ = self.like_trip_with_meta(trip_id=trip_id, user_id=user_id)
+        return payload
 
     def unlike_trip(self, *, trip_id: str, user_id: str) -> dict[str, Any]:
         trip = self._repo.get_trip(trip_id)
@@ -1698,7 +1710,7 @@ class TripService:
             raise NotFoundError("Trip not found.")
         if not self._can_view(trip, viewer_id=user_id):
             raise ForbiddenError("You do not have permission to unlike this trip.")
-        like_count = self._repo.set_trip_like(trip_id=trip_id, user_id=user_id, liked=False)
+        like_count, _ = self._repo.set_trip_like(trip_id=trip_id, user_id=user_id, liked=False)
         return {"trip_id": trip_id, "liked": False, "like_count": like_count}
 
     def list_comments(
@@ -1743,7 +1755,9 @@ class TripService:
             "limit": effective_limit,
         }
 
-    def add_comment(self, *, trip_id: str, user_id: str, body: str) -> dict[str, Any]:
+    def add_comment_with_meta(
+        self, *, trip_id: str, user_id: str, body: str
+    ) -> tuple[dict[str, Any], str]:
         clean = body.strip()
         if not (1 <= len(clean) <= 400):
             raise ValidationDomainError("Comment must be between 1 and 400 characters.")
@@ -1761,7 +1775,11 @@ class TripService:
             body=clean,
             created_at=_utcnow(),
         )
-        return self._serialize_comment(record)
+        return self._serialize_comment(record), trip.user_id
+
+    def add_comment(self, *, trip_id: str, user_id: str, body: str) -> dict[str, Any]:
+        payload, _ = self.add_comment_with_meta(trip_id=trip_id, user_id=user_id, body=body)
+        return payload
 
     def delete_comment(self, *, comment_id: str, user_id: str) -> dict[str, Any]:
         self._repo.delete_trip_comment(

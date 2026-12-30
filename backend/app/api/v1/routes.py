@@ -888,13 +888,15 @@ def like_trip(
     request: Request,
     user_id: str = Depends(require_user_id),
 ) -> ApiEnvelope:
-    res = _trip_service(request).like_trip(trip_id=trip_id, user_id=user_id)
-    trip = request.app.state.store.trips.get(trip_id)
-    if trip is not None and trip.user_id != user_id:
+    res, trip_owner_id, created = _trip_service(request).like_trip_with_meta(
+        trip_id=trip_id,
+        user_id=user_id,
+    )
+    if created and trip_owner_id != user_id:
         _social_service(request).notify_trip_like(
             actor_id=user_id,
             trip_id=trip_id,
-            recipient_id=trip.user_id,
+            recipient_id=trip_owner_id,
         )
     return _ok(request, res)
 
@@ -934,17 +936,16 @@ def add_trip_comment(
     request: Request,
     user_id: str = Depends(require_user_id),
 ) -> ApiEnvelope:
-    res = _trip_service(request).add_comment(
+    res, trip_owner_id = _trip_service(request).add_comment_with_meta(
         trip_id=trip_id,
         user_id=user_id,
         body=body.body,
     )
-    trip = request.app.state.store.trips.get(trip_id)
-    if trip is not None and trip.user_id != user_id:
+    if trip_owner_id != user_id:
         _social_service(request).notify_trip_comment(
             actor_id=user_id,
             trip_id=trip_id,
-            recipient_id=trip.user_id,
+            recipient_id=trip_owner_id,
             comment_id=str(res.get("id")) if isinstance(res, dict) and res.get("id") else None,
         )
     return _ok(request, res)

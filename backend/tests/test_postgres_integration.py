@@ -493,3 +493,57 @@ def test_m6_profiles_safety_postgres_and_downgrade() -> None:
         command.upgrade(alembic_cfg, "head")
     finally:
         engine.dispose()
+
+
+def test_m7_push_token_rls_handoff_and_notification_insert_policy() -> None:
+    """Verify RLS blocks cross-user spoofing and allows safe push-token handoff under app_user."""
+    import uuid
+    from datetime import UTC, datetime
+
+    import psycopg
+
+    user_a = str(uuid.uuid4())
+    user_b = str(uuid.uuid4())
+    token = f"ExponentPushToken[rls-{uuid.uuid4().hex}]"
+    now = datetime.now(UTC)
+
+    with psycopg.connect(DATABASE_URL, autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO app.users_profile (id, display_name) VALUES (%s, %s), (%s, %s)",
+            (user_a, "User A", user_b, "User B"),
+        )
+        cur.execute("SET ROLE app_user")
+        cur.execute("SELECT set_config('app.actor_id', %s, false)", (user_a,))
+        cur.execute(
+            "SELECT app.upsert_device_push_token(%s, %s, %s, %s, %s)",
+            (str(uuid.uuid4()), user_a, token, "android", now),
+        )
+
+        # User B takes over the same device token cleanly via SECURITY DEFINER function.
+        cur.execute("SELECT set_config('app.actor_id', %s, false)", (user_b,))
+        cur.execute(
+            "SELECT app.upsert_device_push_token(%s, %s, %s, %s, %s)",
+            (str(uuid.uuid4()), user_b, token, "ios", now),
+        )
+
+        # User B cannot register a token on behalf of User A.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                "SELECT app.upsert_device_push_token(%s, %s, %s, %s, %s)",
+                (str(uuid.uuid4()), user_a, f"{token}-spoof", "ios", now),
+            )
+
+        # User B cannot spoof a system notification with actor_id IS NULL.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                """
+                INSERT INTO app.notifications (id, user_id, type, actor_id, payload_json)
+                VALUES (%s, %s, 'badge_earned', NULL, '{}'::jsonb)
+                """,
+                (str(uuid.uuid4()), user_a),
+            )
+        cur.execute("RESET ROLE")
+        cur.execute("SELECT user_id FROM app.device_push_tokens WHERE expo_push_token = %s", (token,))
+        row = cur.fetchone()
+        assert row is not None and str(row[0]) == user_b
+        cur.execute("DELETE FROM app.users_profile WHERE id IN (%s, %s)", (user_a, user_b))

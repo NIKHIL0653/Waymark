@@ -72,16 +72,16 @@ export function MysteryModal({
   const insets = useSafeAreaInsets();
   const { token, demoMode } = useApp();
   const { showToast } = useToast();
-  const [state, setState] = useState<MysteryState>(DEFAULT_MYSTERY);
+  const [state, setState] = useState<MysteryState | null>(demoMode ? DEFAULT_MYSTERY : null);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || !state) return;
     onSummaryChange?.({ stage: state.stage, macro_region: state.macro_region, note_tokens: state.note_tokens });
-  }, [onSummaryChange, state.macro_region, state.note_tokens, state.stage, visible]);
+  }, [onSummaryChange, state, visible]);
 
   const refreshMystery = async () => {
     if (!token || demoMode) return;
@@ -104,7 +104,7 @@ export function MysteryModal({
 
   const sendNote = async () => {
     const clean = draft.trim();
-    if (!clean) return;
+    if (!clean || !state) return;
     if (state.note_tokens <= 0) {
       showToast({ kind: 'warning', title: 'No note tokens left', description: 'Complete a quest to unlock one.' });
       return;
@@ -119,14 +119,18 @@ export function MysteryModal({
         });
         setState(updated);
       } else {
-        setState((prev) => ({
-          ...prev,
-          note_tokens: Math.max(0, prev.note_tokens - 1),
-          notes: [
-            { id: `mn_${Date.now()}`, from_label: 'You', body: clean, sent_at_bucket: 'Recently' },
-            ...prev.notes,
-          ],
-        }));
+        setState((prev) =>
+          prev
+            ? {
+                ...prev,
+                note_tokens: Math.max(0, prev.note_tokens - 1),
+                notes: [
+                  { id: `mn_${Date.now()}`, from_label: 'You', body: clean, sent_at_bucket: 'Recently' },
+                  ...prev.notes,
+                ],
+              }
+            : prev,
+        );
       }
       setDraft('');
       showToast({ kind: 'success', title: 'Note sent' });
@@ -144,6 +148,7 @@ export function MysteryModal({
         setState(updated);
       } else {
         setState((prev) => {
+          if (!prev) return prev;
           const nextStage = Math.min(5, prev.stage + 1);
           return {
             ...prev,
@@ -191,69 +196,73 @@ export function MysteryModal({
         <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: Math.max(24, insets.bottom + 16) }]}>
           {error ? <ErrorBanner message={error} onRetry={() => void refreshMystery()} /> : null}
           {loading ? <LoadingSkeleton lines={3} height={22} /> : null}
-          <View style={styles.heroCard}>
-            <View style={styles.heroRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.alias}>{state.buddy_alias}</Text>
-                <Text style={styles.meta}>
-                  {state.macro_region} · {state.timezone_band}
-                </Text>
-              </View>
-              <Text style={styles.pct}>{state.reveal_percent}%</Text>
-            </View>
-            <ProgressBar value={state.reveal_percent / 100} />
-            <Text style={styles.whisper}>{state.whisper}</Text>
-          </View>
-
-          <Text style={styles.sectionTitle}>Reveal Ladder (Stage {state.stage} of 5)</Text>
-          <View style={styles.ladder}>
-            {STAGES.map((label, idx) => {
-              const done = idx <= state.stage;
-              return (
-                <View key={label} style={[styles.stageRow, idx > 0 && styles.borderTop]}>
-                  {done ? (
-                    <Check size={15} color={theme.colors.positive} strokeWidth={2.5} />
-                  ) : (
-                    <Lock size={14} color={theme.colors.textMuted} strokeWidth={1.75} />
-                  )}
-                  <Text style={[styles.stageText, !done && { color: theme.colors.textMuted }]}>
-                    {idx} · {label}
-                  </Text>
+          {state ? (
+            <>
+              <View style={styles.heroCard}>
+                <View style={styles.heroRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.alias}>{state.buddy_alias}</Text>
+                    <Text style={styles.meta}>
+                      {state.macro_region} · {state.timezone_band}
+                    </Text>
+                  </View>
+                  <Text style={styles.pct}>{state.reveal_percent}%</Text>
                 </View>
-              );
-            })}
-          </View>
-
-          <Text style={styles.sectionTitle}>
-            Short Notes ({state.note_tokens} token{state.note_tokens === 1 ? '' : 's'} left)
-          </Text>
-          <InputField
-            label="Send a note (max 140 chars)"
-            placeholder="Morning ridge hike today"
-            value={draft}
-            onChangeText={setDraft}
-            maxLength={140}
-          />
-          <Button
-            label={state.note_tokens > 0 ? 'Send Note' : 'Earn a Token to Send'}
-            variant="accent"
-            onPress={() => void sendNote()}
-            loading={busy}
-            disabled={draft.trim().length === 0 || state.note_tokens <= 0}
-          />
-
-          <View style={styles.notesList}>
-            {state.notes.map((n) => (
-              <View key={n.id} style={styles.noteCard}>
-                <View style={styles.noteHeader}>
-                  <Send size={12} color={theme.colors.accent} />
-                  <Text style={styles.noteFrom}>{n.from_label}</Text>
-                  <Text style={styles.noteTime}>{n.sent_at_bucket}</Text>
-                </View>
-                <Text style={styles.noteBody}>{n.body}</Text>
+                <ProgressBar value={state.reveal_percent / 100} />
+                <Text style={styles.whisper}>{state.whisper}</Text>
               </View>
-            ))}
-          </View>
+
+              <Text style={styles.sectionTitle}>Reveal Ladder (Stage {state.stage} of 5)</Text>
+              <View style={styles.ladder}>
+                {STAGES.map((label, idx) => {
+                  const done = idx <= state.stage;
+                  return (
+                    <View key={label} style={[styles.stageRow, idx > 0 && styles.borderTop]}>
+                      {done ? (
+                        <Check size={15} color={theme.colors.positive} strokeWidth={2.5} />
+                      ) : (
+                        <Lock size={14} color={theme.colors.textMuted} strokeWidth={1.75} />
+                      )}
+                      <Text style={[styles.stageText, !done && { color: theme.colors.textMuted }]}>
+                        {idx} · {label}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.sectionTitle}>
+                Short Notes ({state.note_tokens} token{state.note_tokens === 1 ? '' : 's'} left)
+              </Text>
+              <InputField
+                label="Send a note (max 140 chars)"
+                placeholder="Morning ridge hike today"
+                value={draft}
+                onChangeText={setDraft}
+                maxLength={140}
+              />
+              <Button
+                label={state.note_tokens > 0 ? 'Send Note' : 'Earn a Token to Send'}
+                variant="accent"
+                onPress={() => void sendNote()}
+                loading={busy}
+                disabled={draft.trim().length === 0 || state.note_tokens <= 0}
+              />
+
+              <View style={styles.notesList}>
+                {state.notes.map((n) => (
+                  <View key={n.id} style={styles.noteCard}>
+                    <View style={styles.noteHeader}>
+                      <Send size={12} color={theme.colors.accent} />
+                      <Text style={styles.noteFrom}>{n.from_label}</Text>
+                      <Text style={styles.noteTime}>{n.sent_at_bucket}</Text>
+                    </View>
+                    <Text style={styles.noteBody}>{n.body}</Text>
+                  </View>
+                ))}
+              </View>
+            </>
+          ) : null}
 
           {__DEV__ ? (
             <Button label="Advance Stage (Demo)" variant="secondary" onPress={() => void advance()} />
@@ -271,8 +280,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingTop: 50,
-    paddingBottom: 14,
+    paddingVertical: 14,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.glassBorder,
   },
