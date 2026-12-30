@@ -1,0 +1,771 @@
+{
+  "version": "1.0",
+  "quests": [
+    {
+      "slug": "kolkata-victoria-dawn-walk",
+      "title": "Victoria Memorial Dawn Walk",
+      "description": "Early-morning loop around the marble monument gardens and south promenade.",
+      "region": "Kolkata, IN",
+      "track": "city_micro",
+      "difficulty": "easy",
+      "min_waypoints_required": 2,
+      "is_ordered": false,
+      "is_active": true,
+      "valid_from": null,
+      "valid_until": null,
+      "xp_reward": 50,
+      "allow_coop": true,
+      "rules_json": {
+        "estimated_time": "35-55 mins",
+        "accent_color": "#5848CC",
+        "osm_verification_required": true,
+        "osm_note": "Double-check public gate coordinates with OpenStreetMap before production launch."
+      },
+      "waypoints": [
+        {
+          "slug": "wp-victoria-north-gate",
+          "name": "Victoria Memorial North Gate",
+          "lat": 22.5458,
+          "lng": 88.3426,
+          "radius_meters": 120,
+          "order_index": 0,
+          "requires_photo": false,
+          "elevation_meters": 9,
+          "points": 50,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "05:30-18:00",
+          "safety_note": "Public park entrance; keep clear of Queensway traffic."
+        },
+        {
+          "slug": "wp-victoria-east-garden",
+          "name": "East Lawn Promenade",
+          "lat": 22.5442,
+          "lng": 88.3441,
+          "radius_meters": 100,
+          "order_index": 1,
+          "requires_photo": false,
+          "elevation_meters": 9,
+          "points": 60,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "05:30-18:00",
+          "safety_note": "Stay on paved garden walkways."
+        }
+      ],
+      "badge": {
+        "slug": "bdg-victoria-dawn",
+        "name": "Dawn Promenade",
+        "description": "Completed the Victoria Memorial morning loop.",
+        "tier": "bronze",
+        "emblem_key": "sunrise",
+        "asset_key": null,
+        "design_metadata_json": { "accent_color": "#5848CC", "track": "city_micro" }
+      }
+    },
+    {
+      "slug": "kolkata-college-street-bookwalk",
+      "title": "College Street Bookwalk",
+      "description": "Cultural stroll linking the historic book stalls, Presidency grounds, and coffee house corner.",
+      "region": "Kolkata, IN",
+      "track": "city_micro",
+      "difficulty": "easy",
+      "min_waypoints_required": 2,
+      "is_ordered": false,
+      "is_active": true,
+      "valid_from": null,
+      "valid_until": null,
+      "xp_reward": 50,
+      "allow_coop": true,
+      "rules_json": {
+        "estimated_time": "40-60 mins",
+        "accent_color": "#5848CC",
+        "osm_verification_required": true
+      },
+      "waypoints": [
+        {
+          "slug": "wp-college-square",
+          "name": "College Square Gate",
+          "lat": 22.5754,
+          "lng": 88.3638,
+          "radius_meters": 110,
+          "order_index": 0,
+          "requires_photo": false,
+          "elevation_meters": 10,
+          "points": 50,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "07:00-20:00",
+          "safety_note": "Use pedestrian crossings along College Street."
+        },
+        {
+          "slug": "wp-indian-coffee-house-corner",
+          "name": "Bankim Chatterjee Corner",
+          "lat": 22.5764,
+          "lng": 88.3631,
+          "radius_meters": 90,
+          "order_index": 1,
+          "requires_photo": false,
+          "elevation_meters": 10,
+          "points": 60,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "09:00-20:00",
+          "safety_note": "Busy book market lane; watch for cyclists."
+        }
+      ],
+      "badge": {
+        "slug": "bdg-bookwalk-strider",
+        "name": "Boi Para Strider",
+        "description": "Walked the historic College Street book district.",
+        "tier": "bronze",
+        "emblem_key": "footprint",
+        "asset_key": null,
+        "design_metadata_json": { "accent_color": "#5848CC", "track": "city_micro" }
+      }
+    },
+    {
+      "slug": "kolkata-eco-park-lakeside",
+      "title": "Eco Park Lakeside Loop",
+      "description": "Flat 5 km paved circuit around New Town's flagship lakefront park.",
+      "region": "Kolkata, IN",
+      "track": "city_micro",
+      "difficulty": "easy",
+      "min_waypoints_required": 3,
+      "is_ordered": true,
+      "is_active": true,
+      "valid_from": null,
+      "valid_until": null,
+      "xp_reward": 50,
+      "allow_coop": true,
+      "rules_json": {
+        "estimated_time": "50-75 mins",
+        "accent_color": "#5848CC",
+        "osm_verification_required": true
+      },
+      "waypoints": [
+        {
+          "slug": "wp-ecopark-gate2",
+          "name": "Eco Park Gate 2",
+          "lat": 22.6016,
+          "lng": 88.4666,
+          "radius_meters": 150,
+          "order_index": 0,
+          "requires_photo": false,
+          "elevation_meters": 8,
+          "points": 40,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "06:00-20:00",
+          "safety_note": "Park entry requires a public ticket at peak hours."
+        },
+        {
+          "slug": "wp-ecopark-lake-pier",
+          "name": "Central Lake Pier",
+          "lat": 22.6052,
+          "lng": 88.4685,
+          "radius_meters": 140,
+          "order_index": 1,
+          "requires_photo": false,
+          "elevation_meters": 8,
+          "points": 60,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "06:00-20:00",
+          "safety_note": "Stay behind the waterfront railing."
+        },
+        {
+          "slug": "wp-ecopark-north-promenade",
+          "name": "North Garden Pavilion",
+          "lat": 22.6085,
+          "lng": 88.4718,
+          "radius_meters": 150,
+          "order_index": 2,
+          "requires_photo": false,
+          "elevation_meters": 8,
+          "points": 60,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "06:00-20:00",
+          "safety_note": "Shaded path with hydration kiosks nearby."
+        }
+      ],
+      "badge": {
+        "slug": "bdg-ecopark-loop",
+        "name": "Lakeside Pacer",
+        "description": "Completed the Eco Park lakeside circuit.",
+        "tier": "bronze",
+        "emblem_key": "sunrise",
+        "asset_key": null,
+        "design_metadata_json": { "accent_color": "#5848CC", "track": "city_micro" }
+      }
+    },
+    {
+      "slug": "kolkata-park-street-twilight",
+      "title": "Park Street Twilight Run",
+      "description": "Brisk evening heritage walk past classic arcades and historic gardens.",
+      "region": "Kolkata, IN",
+      "track": "city_micro",
+      "difficulty": "easy",
+      "min_waypoints_required": 2,
+      "is_ordered": false,
+      "is_active": true,
+      "valid_from": null,
+      "valid_until": null,
+      "xp_reward": 50,
+      "allow_coop": true,
+      "rules_json": {
+        "estimated_time": "30-45 mins",
+        "accent_color": "#5848CC",
+        "osm_verification_required": true
+      },
+      "waypoints": [
+        {
+          "slug": "wp-park-street-allen-park",
+          "name": "Allen Park Lawn",
+          "lat": 22.5535,
+          "lng": 88.3522,
+          "radius_meters": 100,
+          "order_index": 0,
+          "requires_photo": false,
+          "elevation_meters": 9,
+          "points": 50,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "07:00-21:00",
+          "safety_note": "Well-lit civic park along Park Street."
+        },
+        {
+          "slug": "wp-park-street-mullick-bazar",
+          "name": "Park Street South Crossing",
+          "lat": 22.5491,
+          "lng": 88.3596,
+          "radius_meters": 120,
+          "order_index": 1,
+          "requires_photo": false,
+          "elevation_meters": 9,
+          "points": 60,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "Daylight / Evening",
+          "safety_note": "Follow traffic signals at the junction."
+        }
+      ],
+      "badge": {
+        "slug": "bdg-park-street-twilight",
+        "name": "Twilight Boulevard",
+        "description": "Finished the Park Street twilight route.",
+        "tier": "bronze",
+        "emblem_key": "footprint",
+        "asset_key": null,
+        "design_metadata_json": { "accent_color": "#5848CC", "track": "city_micro" }
+      }
+    },
+    {
+      "slug": "kolkata-howrah-riverfront-axis",
+      "title": "Howrah Riverfront Axis",
+      "description": "Riverbank endurance walk connecting Millennium Park and the historic ghats.",
+      "region": "Kolkata, IN",
+      "track": "expedition",
+      "difficulty": "moderate",
+      "min_waypoints_required": 3,
+      "is_ordered": true,
+      "is_active": true,
+      "valid_from": null,
+      "valid_until": null,
+      "xp_reward": 150,
+      "allow_coop": true,
+      "rules_json": {
+        "estimated_time": "90-120 mins",
+        "accent_color": "#5848CC",
+        "osm_verification_required": true
+      },
+      "waypoints": [
+        {
+          "slug": "wp-millennium-park",
+          "name": "Millennium Park Entrance",
+          "lat": 22.5707,
+          "lng": 88.3441,
+          "radius_meters": 130,
+          "order_index": 0,
+          "requires_photo": false,
+          "elevation_meters": 8,
+          "points": 80,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "06:00-20:00",
+          "safety_note": "Stay on the paved riverfront promenade."
+        },
+        {
+          "slug": "wp-babughat-promenade",
+          "name": "Babughat Riverside",
+          "lat": 22.5673,
+          "lng": 88.3411,
+          "radius_meters": 140,
+          "order_index": 1,
+          "requires_photo": false,
+          "elevation_meters": 8,
+          "points": 100,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "Daylight Only",
+          "safety_note": "Crowded transit hub; watch pedestrian paths."
+        },
+        {
+          "slug": "wp-howrah-flower-market",
+          "name": "Mullick Ghat Approach",
+          "lat": 22.5831,
+          "lng": 88.3496,
+          "radius_meters": 150,
+          "order_index": 2,
+          "requires_photo": true,
+          "elevation_meters": 8,
+          "points": 120,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "06:00-18:00",
+          "safety_note": "Keep footing dry near flower market steps."
+        }
+      ],
+      "badge": {
+        "slug": "bdg-hooghly-axis",
+        "name": "Hooghly Axis",
+        "description": "Traversed the historic Howrah riverfront axis.",
+        "tier": "silver",
+        "emblem_key": "sunrise",
+        "asset_key": null,
+        "design_metadata_json": { "accent_color": "#5848CC", "track": "expedition" }
+      }
+    },
+    {
+      "slug": "kolkata-botanical-garden-loop",
+      "title": "Botanical Garden Banyan Loop",
+      "description": "Shaded circuit across Howrah's century-old botanical grounds and Great Banyan grove.",
+      "region": "Howrah, IN",
+      "track": "expedition",
+      "difficulty": "moderate",
+      "min_waypoints_required": 2,
+      "is_ordered": false,
+      "is_active": true,
+      "valid_from": null,
+      "valid_until": null,
+      "xp_reward": 150,
+      "allow_coop": true,
+      "rules_json": {
+        "estimated_time": "75-110 mins",
+        "accent_color": "#5848CC",
+        "osm_verification_required": true
+      },
+      "waypoints": [
+        {
+          "slug": "wp-botanical-main-gate",
+          "name": "AJC Bose Garden Gate",
+          "lat": 22.5594,
+          "lng": 88.2906,
+          "radius_meters": 150,
+          "order_index": 0,
+          "requires_photo": false,
+          "elevation_meters": 7,
+          "points": 80,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "06:00-17:00",
+          "safety_note": "Carry water; interior lanes have limited shops."
+        },
+        {
+          "slug": "wp-great-banyan-tree",
+          "name": "Great Banyan Grove",
+          "lat": 22.5608,
+          "lng": 88.2869,
+          "radius_meters": 130,
+          "order_index": 1,
+          "requires_photo": false,
+          "elevation_meters": 7,
+          "points": 120,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "06:00-17:00",
+          "safety_note": "Stay outside the protective root perimeter."
+        }
+      ],
+      "badge": {
+        "slug": "bdg-banyan-canopy",
+        "name": "Banyan Canopy",
+        "description": "Explored the Great Banyan botanical loop.",
+        "tier": "silver",
+        "emblem_key": "trailhead",
+        "asset_key": null,
+        "design_metadata_json": { "accent_color": "#5848CC", "track": "expedition" }
+      }
+    },
+    {
+      "slug": "kolkata-salt-lake-central-park",
+      "title": "Salt Lake Central Park Tempo",
+      "description": "Steady morning walk or jog through Bidhannagar's Central Park ring.",
+      "region": "Kolkata, IN",
+      "track": "city_micro",
+      "difficulty": "easy",
+      "min_waypoints_required": 2,
+      "is_ordered": false,
+      "is_active": true,
+      "valid_from": null,
+      "valid_until": null,
+      "xp_reward": 50,
+      "allow_coop": true,
+      "rules_json": {
+        "estimated_time": "30-45 mins",
+        "accent_color": "#5848CC",
+        "osm_verification_required": true
+      },
+      "waypoints": [
+        {
+          "slug": "wp-central-park-entry",
+          "name": "Banabitan Main Gate",
+          "lat": 22.5892,
+          "lng": 88.4148,
+          "radius_meters": 120,
+          "order_index": 0,
+          "requires_photo": false,
+          "elevation_meters": 8,
+          "points": 50,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "05:30-19:00",
+          "safety_note": "Popular morning runner path; keep left."
+        },
+        {
+          "slug": "wp-central-park-lake",
+          "name": "Central Park Lake Bend",
+          "lat": 22.5906,
+          "lng": 88.4182,
+          "radius_meters": 120,
+          "order_index": 1,
+          "requires_photo": false,
+          "elevation_meters": 8,
+          "points": 60,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "05:30-19:00",
+          "safety_note": "Shaded gravel and paved loop."
+        }
+      ],
+      "badge": {
+        "slug": "bdg-banabitan-tempo",
+        "name": "Banabitan Tempo",
+        "description": "Logged the Salt Lake Central Park loop.",
+        "tier": "bronze",
+        "emblem_key": "footprint",
+        "asset_key": null,
+        "design_metadata_json": { "accent_color": "#5848CC", "track": "city_micro" }
+      }
+    },
+    {
+      "slug": "kolkata-science-city-east-axis",
+      "title": "East Kolkata Wetlands Rim",
+      "description": "Early-morning ride or walk along the public road edge flanking the Ramsar wetlands.",
+      "region": "Kolkata, IN",
+      "track": "expedition",
+      "difficulty": "moderate",
+      "min_waypoints_required": 2,
+      "is_ordered": false,
+      "is_active": true,
+      "valid_from": null,
+      "valid_until": null,
+      "xp_reward": 150,
+      "allow_coop": true,
+      "rules_json": {
+        "estimated_time": "60-90 mins",
+        "accent_color": "#5848CC",
+        "osm_verification_required": true
+      },
+      "waypoints": [
+        {
+          "slug": "wp-science-city-plaza",
+          "name": "Science City Outer Plaza",
+          "lat": 22.5396,
+          "lng": 88.3958,
+          "radius_meters": 140,
+          "order_index": 0,
+          "requires_photo": false,
+          "elevation_meters": 8,
+          "points": 75,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "06:00-18:00",
+          "safety_note": "Stay on sidewalks off EM Bypass."
+        },
+        {
+          "slug": "wp-wetlands-visitor-edge",
+          "name": "Wetlands East Overlook",
+          "lat": 22.5432,
+          "lng": 88.4192,
+          "radius_meters": 160,
+          "order_index": 1,
+          "requires_photo": false,
+          "elevation_meters": 7,
+          "points": 125,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "Daylight Only",
+          "safety_note": "Do not trespass into private aquaculture ponds."
+        }
+      ],
+      "badge": {
+        "slug": "bdg-wetlands-rim",
+        "name": "Wetlands Watcher",
+        "description": "Reached the East Kolkata Wetlands rim.",
+        "tier": "silver",
+        "emblem_key": "switchbacks",
+        "asset_key": null,
+        "design_metadata_json": { "accent_color": "#5848CC", "track": "expedition" }
+      }
+    },
+    {
+      "slug": "santiniketan-heritage-ramble",
+      "title": "Santiniketan Heritage Ramble",
+      "description": "Peaceful cultural walk across Bolpur's tree-lined paths and craft market.",
+      "region": "West Bengal, IN",
+      "track": "expedition",
+      "difficulty": "moderate",
+      "min_waypoints_required": 2,
+      "is_ordered": false,
+      "is_active": true,
+      "valid_from": null,
+      "valid_until": null,
+      "xp_reward": 150,
+      "allow_coop": true,
+      "rules_json": {
+        "estimated_time": "60-90 mins",
+        "accent_color": "#5848CC",
+        "osm_verification_required": true
+      },
+      "waypoints": [
+        {
+          "slug": "wp-santiniketan-khoai",
+          "name": "Khoai Haat Trailhead",
+          "lat": 23.6889,
+          "lng": 87.6768,
+          "radius_meters": 160,
+          "order_index": 0,
+          "requires_photo": false,
+          "elevation_meters": 58,
+          "points": 100,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "07:00-17:30",
+          "safety_note": "Red-soil laterite trail; wear closed shoes."
+        },
+        {
+          "slug": "wp-santiniketan-ballavpur",
+          "name": "Ballavpur Forest Edge",
+          "lat": 23.6836,
+          "lng": 87.6695,
+          "radius_meters": 160,
+          "order_index": 1,
+          "requires_photo": false,
+          "elevation_meters": 56,
+          "points": 120,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "Daylight Only",
+          "safety_note": "Stay on public dirt tracks bordering the sanctuary."
+        }
+      ],
+      "badge": {
+        "slug": "bdg-khoai-ramble",
+        "name": "Khoai Wanderer",
+        "description": "Completed the Santiniketan red-earth ramble.",
+        "tier": "silver",
+        "emblem_key": "trailhead",
+        "asset_key": null,
+        "design_metadata_json": { "accent_color": "#5848CC", "track": "expedition" }
+      }
+    },
+    {
+      "slug": "darjeeling-mall-observatory-loop",
+      "title": "Darjeeling Observatory Loop",
+      "description": "Ordered high-altitude walk linking Chowrasta Mall with Observatory Hill viewpoints.",
+      "region": "Darjeeling, IN",
+      "track": "expedition",
+      "difficulty": "hard",
+      "min_waypoints_required": 3,
+      "is_ordered": true,
+      "is_active": true,
+      "valid_from": null,
+      "valid_until": null,
+      "xp_reward": 300,
+      "allow_coop": true,
+      "rules_json": {
+        "estimated_time": "2-3 hrs",
+        "accent_color": "#5848CC",
+        "osm_verification_required": true
+      },
+      "waypoints": [
+        {
+          "slug": "wp-darjeeling-chowrasta",
+          "name": "Chowrasta Mall Square",
+          "lat": 27.0419,
+          "lng": 88.2683,
+          "radius_meters": 120,
+          "order_index": 0,
+          "requires_photo": false,
+          "elevation_meters": 2090,
+          "points": 100,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "Daylight Only",
+          "safety_note": "Acclimate slowly; steep cobbled climbs ahead."
+        },
+        {
+          "slug": "wp-darjeeling-observatory",
+          "name": "Observatory Hill Ridge",
+          "lat": 27.0466,
+          "lng": 88.2698,
+          "radius_meters": 130,
+          "order_index": 1,
+          "requires_photo": false,
+          "elevation_meters": 2165,
+          "points": 150,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "Daylight Only",
+          "safety_note": "Keep distance from macaques; carry no open snacks."
+        },
+        {
+          "slug": "wp-darjeeling-bhanubhakta-road",
+          "name": "East Mall Panorama",
+          "lat": 27.0434,
+          "lng": 88.2712,
+          "radius_meters": 130,
+          "order_index": 2,
+          "requires_photo": true,
+          "elevation_meters": 2110,
+          "points": 180,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "Daylight Only",
+          "safety_note": "Watch for morning mist and slick steps."
+        }
+      ],
+      "badge": {
+        "slug": "bdg-darjeeling-ridge",
+        "name": "Himalayan Mist",
+        "description": "Cleared the Darjeeling Observatory ridge loop.",
+        "tier": "gold",
+        "emblem_key": "summit",
+        "asset_key": null,
+        "design_metadata_json": { "accent_color": "#5848CC", "track": "expedition" }
+      }
+    },
+    {
+      "slug": "kolkata-dakshin-waterfront-tempo",
+      "title": "Dakshineswar Ghat Dawn",
+      "description": "Sunrise riverside walk linking the public ghat promenade and bridge overlook.",
+      "region": "Kolkata, IN",
+      "track": "city_micro",
+      "difficulty": "easy",
+      "min_waypoints_required": 2,
+      "is_ordered": false,
+      "is_active": true,
+      "valid_from": null,
+      "valid_until": null,
+      "xp_reward": 50,
+      "allow_coop": true,
+      "rules_json": {
+        "estimated_time": "35-50 mins",
+        "accent_color": "#5848CC",
+        "osm_verification_required": true
+      },
+      "waypoints": [
+        {
+          "slug": "wp-dakshineswar-skywalk",
+          "name": "Dakshineswar Skywalk Entry",
+          "lat": 22.6552,
+          "lng": 88.3578,
+          "radius_meters": 130,
+          "order_index": 0,
+          "requires_photo": false,
+          "elevation_meters": 10,
+          "points": 50,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "05:30-19:00",
+          "safety_note": "Arrive early to avoid heavy pilgrim crowds."
+        },
+        {
+          "slug": "wp-vivekananda-setu-view",
+          "name": "Vivekananda Setu Bank",
+          "lat": 22.6524,
+          "lng": 88.3563,
+          "radius_meters": 130,
+          "order_index": 1,
+          "requires_photo": false,
+          "elevation_meters": 9,
+          "points": 60,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "Daylight Only",
+          "safety_note": "Keep clear of wet riverbank steps."
+        }
+      ],
+      "badge": {
+        "slug": "bdg-dakshineswar-dawn",
+        "name": "North Bank Dawn",
+        "description": "Walked the Dakshineswar sunrise waterfront.",
+        "tier": "bronze",
+        "emblem_key": "sunrise",
+        "asset_key": null,
+        "design_metadata_json": { "accent_color": "#5848CC", "track": "city_micro" }
+      }
+    },
+    {
+      "slug": "sandakphu-ridge-challenge",
+      "title": "Sandakphu Ridge Challenge",
+      "description": "Flagship high-altitude endurance trek from Manebhanjan toward Tumling ridge.",
+      "region": "Darjeeling, IN",
+      "track": "expedition",
+      "difficulty": "extreme",
+      "min_waypoints_required": 3,
+      "is_ordered": true,
+      "is_active": true,
+      "valid_from": null,
+      "valid_until": null,
+      "xp_reward": 600,
+      "allow_coop": true,
+      "rules_json": {
+        "estimated_time": "6-8 hrs",
+        "accent_color": "#5848CC",
+        "osm_verification_required": true
+      },
+      "waypoints": [
+        {
+          "slug": "wp-manebhanjan-gate",
+          "name": "Manebhanjan Trailhead",
+          "lat": 26.9885,
+          "lng": 88.1202,
+          "radius_meters": 160,
+          "order_index": 0,
+          "requires_photo": false,
+          "elevation_meters": 2134,
+          "points": 150,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "Daylight Only",
+          "safety_note": "Carry park permits and layered cold-weather gear."
+        },
+        {
+          "slug": "wp-chitre-ridge",
+          "name": "Chitre Ridge Overlook",
+          "lat": 27.0012,
+          "lng": 88.1066,
+          "radius_meters": 160,
+          "order_index": 1,
+          "requires_photo": false,
+          "elevation_meters": 2540,
+          "points": 200,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "Daylight Only",
+          "safety_note": "Steep climb; pace yourself and hydrate."
+        },
+        {
+          "slug": "wp-tumling-viewpoint",
+          "name": "Tumling Summit Ridge",
+          "lat": 27.0326,
+          "lng": 88.0715,
+          "radius_meters": 200,
+          "order_index": 2,
+          "requires_photo": true,
+          "elevation_meters": 2970,
+          "points": 350,
+          "access_type": "Public Outdoor",
+          "recommended_hours": "Daylight Only",
+          "safety_note": "High wind exposure; check weather before ascending."
+        }
+      ],
+      "badge": {
+        "slug": "bdg-sandakphu-obsidian",
+        "name": "Singalila Crest",
+        "description": "Completed the Sandakphu ridge endurance challenge.",
+        "tier": "obsidian",
+        "emblem_key": "summit",
+        "asset_key": null,
+        "design_metadata_json": { "accent_color": "#5848CC", "track": "expedition" }
+      }
+    }
+  ],
+  "badges": []
+}

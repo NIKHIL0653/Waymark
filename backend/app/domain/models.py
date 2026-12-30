@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -71,9 +71,10 @@ class NotificationRecord(BaseModel):
     id: str
     recipient_id: str
     actor_id: str | None = None
-    kind: Literal["kudos", "comment", "follow", "badge", "squad_invite"]
+    kind: Literal["kudos", "like", "comment", "follow", "badge", "badge_earned", "squad_invite"]
     entity_id: str | None = None
     title: str
+    payload_json: dict[str, Any] = Field(default_factory=dict)
     read_at: datetime | None = None
     created_at: datetime
 

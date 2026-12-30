@@ -401,3 +401,17 @@ class MediaStatusResponse(BaseModel):
     variant_urls: dict[str, str] = Field(default_factory=dict)
     exif_stripped_at: str | None = None
     error_code: str | None = None
+
+
+class PushTokenRegisterRequest(BaseModel):
+    expo_push_token: str = Field(min_length=8, max_length=255)
+    platform: Literal["ios", "android", "web"]
+
+
+class PushTokenDeleteRequest(BaseModel):
+    expo_push_token: str = Field(min_length=8, max_length=255)
+
+
+class PushTokenResponse(BaseModel):
+    registered: bool
+    platform: Literal["ios", "android", "web"]

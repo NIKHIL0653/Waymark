@@ -7,8 +7,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.core.errors import ForbiddenError, NotFoundError, ValidationDomainError
+from app.core.logging import get_logger
 from app.domain.models import CommentRecord, NotificationRecord, ReportRecord
 from app.domain.privacy import PrivacySanitizer, bucket_relative_time
+from app.infra.push import NoOpPushNotifier, PushNotifier
 from app.infra.store import InMemoryStore
 
 
@@ -17,10 +19,129 @@ def _utcnow() -> datetime:
 
 
 class SocialService:
-    """Handles follows, comments, search, notifications, blocks, reports, and squad joins."""
+    """Handles follows, comments, search, notifications, push tokens, blocks, reports, and squad joins."""
 
-    def __init__(self, store: InMemoryStore) -> None:
+    def __init__(
+        self,
+        store: InMemoryStore,
+        *,
+        push_notifier: PushNotifier | None = None,
+        session_factory: Any | None = None,
+    ) -> None:
         self._store = store
+        self._push_notifier: PushNotifier = push_notifier or NoOpPushNotifier()
+        self._session_factory = session_factory
+        self._logger = get_logger("social")
+
+    def register_push_token(
+        self,
+        user_id: str,
+        *,
+        expo_push_token: str,
+        platform: str,
+    ) -> dict[str, Any]:
+        token = expo_push_token.strip()
+        if not token or len(token) > 255:
+            raise ValidationDomainError("Invalid Expo push token.")
+        if platform not in {"ios", "android", "web"}:
+            raise ValidationDomainError("Platform must be ios, android, or web.")
+        with self._store.lock:
+            for uid, token_map in self._store.device_push_tokens_by_user.items():
+                if uid != user_id and token in token_map:
+                    del token_map[token]
+            user_tokens = self._store.device_push_tokens_by_user.setdefault(user_id, {})
+            user_tokens[token] = platform
+
+        if self._session_factory is not None:
+            try:
+                from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+                from app.infra.database import ensure_users_profile_row, session_scope
+                from app.infra.db_models import DevicePushTokenRow
+
+                user_uuid = uuid.UUID(user_id)
+                now = _utcnow()
+                with session_scope(self._session_factory) as session:
+                    ensure_users_profile_row(session, user_id)
+                    stmt = (
+                        pg_insert(DevicePushTokenRow)
+                        .values(
+                            id=uuid.uuid4(),
+                            user_id=user_uuid,
+                            expo_push_token=token,
+                            platform=platform,
+                            created_at=now,
+                            updated_at=now,
+                        )
+                        .on_conflict_do_update(
+                            index_elements=["expo_push_token"],
+                            set_={"user_id": user_uuid, "platform": platform, "updated_at": now},
+                        )
+                    )
+                    session.execute(stmt)
+            except Exception as exc:  # noqa: BLE001
+                self._logger.warning(
+                    "push_token_db_upsert_failed",
+                    error_code="push_token_db_error",
+                    detail=str(exc),
+                )
+        return {"registered": True, "platform": platform}
+
+    def delete_push_token(self, user_id: str, *, expo_push_token: str) -> dict[str, Any]:
+        token = expo_push_token.strip()
+        removed = False
+        with self._store.lock:
+            user_tokens = self._store.device_push_tokens_by_user.get(user_id, {})
+            if token in user_tokens:
+                del user_tokens[token]
+                removed = True
+        if self._session_factory is not None:
+            try:
+                from sqlalchemy import delete
+
+                from app.infra.database import session_scope
+                from app.infra.db_models import DevicePushTokenRow
+
+                with session_scope(self._session_factory) as session:
+                    res = session.execute(
+                        delete(DevicePushTokenRow).where(
+                            DevicePushTokenRow.user_id == uuid.UUID(user_id),
+                            DevicePushTokenRow.expo_push_token == token,
+                        )
+                    )
+                    removed = removed or bool(getattr(res, "rowcount", 0))
+            except Exception as exc:  # noqa: BLE001
+                self._logger.warning(
+                    "push_token_db_delete_failed",
+                    error_code="push_token_db_error",
+                    detail=str(exc),
+                )
+        return {"deleted": removed}
+
+    def _collect_push_tokens(self, user_id: str) -> list[str]:
+        tokens = list(self._store.device_push_tokens_by_user.get(user_id, {}).keys())
+        if tokens or self._session_factory is None:
+            return tokens
+        try:
+            from sqlalchemy import select
+
+            from app.infra.database import session_scope
+            from app.infra.db_models import DevicePushTokenRow
+
+            with session_scope(self._session_factory) as session:
+                rows = session.execute(
+                    select(DevicePushTokenRow.expo_push_token).where(
+                        DevicePushTokenRow.user_id == uuid.UUID(user_id)
+                    )
+                ).scalars()
+                return list(rows)
+        except Exception as exc:  # noqa: BLE001
+            self._logger.warning(
+                "push_token_db_lookup_failed",
+                error_code="push_token_db_error",
+                detail=str(exc),
+            )
+            return []
 
     def _push_notification(
         self,
@@ -30,23 +151,120 @@ class SocialService:
         kind: str,
         title: str,
         entity_id: str | None = None,
+        payload_json: dict[str, Any] | None = None,
     ) -> None:
         if actor_id and actor_id == recipient_id:
             return
+        notif_id = str(uuid.uuid4())
+        now = _utcnow()
+        payload = {"title": title[:120], "entity_id": entity_id, **(payload_json or {})}
         inbox = self._store.notifications_by_user.setdefault(recipient_id, [])
         inbox.insert(
             0,
             NotificationRecord(
-                id=str(uuid.uuid4()),
+                id=notif_id,
                 recipient_id=recipient_id,
                 actor_id=actor_id,
                 kind=kind,  # type: ignore[arg-type]
                 entity_id=entity_id,
                 title=title[:120],
-                created_at=_utcnow(),
+                payload_json=payload,
+                created_at=now,
             ),
         )
         del inbox[100:]
+        if self._session_factory is not None:
+            try:
+                from app.infra.database import ensure_users_profile_row, session_scope
+                from app.infra.db_models import NotificationRow
+
+                recipient_uuid = uuid.UUID(recipient_id)
+                actor_uuid = uuid.UUID(actor_id) if actor_id else None
+                with session_scope(self._session_factory) as session:
+                    ensure_users_profile_row(session, recipient_id)
+                    if actor_uuid is not None:
+                        ensure_users_profile_row(session, actor_id)  # type: ignore[arg-type]
+                    session.add(
+                        NotificationRow(
+                            id=uuid.UUID(notif_id),
+                            user_id=recipient_uuid,
+                            type=kind,
+                            actor_id=actor_uuid,
+                            payload_json=payload,
+                            read_at=None,
+                            created_at=now,
+                        )
+                    )
+            except Exception as exc:  # noqa: BLE001
+                self._logger.warning(
+                    "notification_db_insert_failed",
+                    error_code="notification_db_error",
+                    detail=str(exc),
+                )
+        tokens = self._collect_push_tokens(recipient_id)
+        if tokens:
+            self._push_notifier.send(
+                tokens=tokens,
+                title="Waymark",
+                body=title[:120],
+                data={"type": kind, "notification_id": notif_id, **payload},
+            )
+
+    def notify_trip_like(self, *, actor_id: str, trip_id: str, recipient_id: str) -> None:
+        if actor_id == recipient_id:
+            return
+        with self._store.lock:
+            actor = self._store.profiles_by_id.get(actor_id)
+            actor_label = f"@{actor.handle}" if actor and actor.handle else "Someone"
+            self._push_notification(
+                recipient_id=recipient_id,
+                actor_id=actor_id,
+                kind="like",
+                title=f"{actor_label} liked your trip",
+                entity_id=trip_id,
+                payload_json={"trip_id": trip_id},
+            )
+
+    def notify_trip_comment(
+        self,
+        *,
+        actor_id: str,
+        trip_id: str,
+        recipient_id: str,
+        comment_id: str | None = None,
+    ) -> None:
+        if actor_id == recipient_id:
+            return
+        with self._store.lock:
+            actor = self._store.profiles_by_id.get(actor_id)
+            actor_label = f"@{actor.handle}" if actor and actor.handle else "Someone"
+            self._push_notification(
+                recipient_id=recipient_id,
+                actor_id=actor_id,
+                kind="comment",
+                title=f"{actor_label} commented on your trip",
+                entity_id=trip_id,
+                payload_json={"trip_id": trip_id, "comment_id": comment_id},
+            )
+
+    def notify_badge_earned(
+        self,
+        *,
+        user_id: str,
+        badge_id: str,
+        trip_id: str | None = None,
+    ) -> None:
+        with self._store.lock:
+            badge = self._store.badges.get(badge_id)
+            badge_name = badge.name if badge else badge_id
+            self._push_notification(
+                recipient_id=user_id,
+                actor_id=None,
+                kind="badge_earned",
+                title=f"Badge earned: {badge_name}",
+                entity_id=badge_id,
+                payload_json={"badge_id": badge_id, "trip_id": trip_id},
+            )
 
     def _resolve_user_by_handle(self, raw_handle: str) -> str:
         handle = raw_handle.strip().lower().lstrip("@")

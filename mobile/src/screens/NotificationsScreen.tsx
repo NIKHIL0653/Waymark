@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
   Modal,
   Pressable,
   ScrollView,
@@ -12,6 +11,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Bell, CheckCheck, Heart, MessageSquare, UserPlus, X } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
+import { EmptyState, ErrorBanner, LoadingSkeleton } from '@/components/ui/StateViews';
 import { apiRequest } from '@/services/api';
 import { NotificationModel } from '@/types/domain';
 import { theme } from '@/theme/tokens';
@@ -36,18 +36,22 @@ export function NotificationsScreen({
   const { showToast } = useToast();
   const [items, setItems] = useState<NotificationModel[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const loadNotifications = useCallback(async () => {
     if (!token || demoMode) {
       setItems([]);
+      setError(null);
       return;
     }
     setLoading(true);
+    setError(null);
     try {
       const data = await apiRequest<NotificationModel[]>('/v1/notifications', { token });
       setItems(data);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Please try again.';
+      setError(msg);
       showToast({ kind: 'error', title: 'Could not load alerts', description: msg });
     } finally {
       setLoading(false);
@@ -102,16 +106,15 @@ export function NotificationsScreen({
           </View>
 
           <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
+            {error ? <ErrorBanner message={error} onRetry={() => void loadNotifications()} /> : null}
             {loading ? (
-              <ActivityIndicator color={theme.colors.accent} style={{ marginVertical: 28 }} />
+              <LoadingSkeleton lines={4} height={44} />
             ) : items.length === 0 ? (
-              <View style={styles.emptyWrap}>
-                <Bell size={22} color={theme.colors.textMuted} strokeWidth={1.5} />
-                <Text style={styles.emptyTitle}>All caught up</Text>
-                <Text style={styles.emptySub}>
-                  Follows, comments, and check-in activity will show up here.
-                </Text>
-              </View>
+              <EmptyState
+                title="All caught up"
+                description="Follows, likes, comments, and earned badges will show up here."
+                icon={<Bell size={22} color={theme.colors.textMuted} strokeWidth={1.5} />}
+              />
             ) : (
               items.map((item) => (
                 <View key={item.id} style={[styles.row, !item.read && styles.rowUnread]}>

@@ -27,6 +27,7 @@ from app.domain.phase2_services import (
     RelicService,
 )
 from app.domain.quest_evaluation import (
+    EvaluationResult,
     InMemoryQuestEvaluationRepository,
     PostGISQuestEvaluationRepository,
     QuestEvaluationRepository,
@@ -47,14 +48,37 @@ from app.domain.trip_service import (
     TripRepository,
     TripService,
 )
+from app.infra.push import ExpoPushNotifier, NoOpPushNotifier, PushNotifier
 from app.infra.rate_limit import InMemorySlidingWindowRateLimiter
 from app.infra.store import InMemoryStore
+
+
+def _init_sentry_if_configured(cfg: Settings, logger: Any) -> None:
+    if not cfg.sentry_dsn:
+        return
+    try:
+        import sentry_sdk
+
+        sentry_sdk.init(
+            dsn=cfg.sentry_dsn,
+            environment=cfg.env,
+            release=cfg.api_version,
+            traces_sample_rate=0.1,
+            send_default_pii=False,
+        )
+        logger.info("sentry_initialized", env=cfg.env)
+    except ImportError:
+        logger.warning(
+            "sentry_sdk_not_installed",
+            detail="SENTRY_DSN is set but sentry-sdk is not installed; install extra [observability].",
+        )
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or get_settings()
     configure_logging(cfg.log_level, cfg.service_name)
     logger = get_logger("http")
+    _init_sentry_if_configured(cfg, logger)
 
     db_store = None
     db_engine = None
@@ -118,6 +142,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     auth_rate_limiter = InMemorySlidingWindowRateLimiter(
         max_requests=cfg.auth_rate_limit_requests,
+        window_seconds=cfg.rate_limit_window_seconds,
+    )
+    presign_rate_limiter = InMemorySlidingWindowRateLimiter(
+        max_requests=cfg.presign_rate_limit_requests,
+        window_seconds=cfg.rate_limit_window_seconds,
+    )
+    comment_rate_limiter = InMemorySlidingWindowRateLimiter(
+        max_requests=cfg.comment_rate_limit_requests,
+        window_seconds=cfg.rate_limit_window_seconds,
+    )
+    report_rate_limiter = InMemorySlidingWindowRateLimiter(
+        max_requests=cfg.report_rate_limit_requests,
         window_seconds=cfg.rate_limit_window_seconds,
     )
 
@@ -230,7 +266,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.nomination_service = NominationService(store)
     app.state.relic_service = RelicService(store)
     app.state.league_service = LeagueService(store)
-    app.state.social_service = SocialService(store)
+    push_notifier: PushNotifier = (
+        ExpoPushNotifier() if (cfg.expo_push_enabled and cfg.env != "test") else NoOpPushNotifier()
+    )
+    app.state.push_notifier = push_notifier
+    app.state.social_service = SocialService(
+        store,
+        push_notifier=push_notifier,
+        session_factory=db_session_factory,
+    )
+
+    class _BadgeNotificationHook:
+        def on_quest_evaluated(self, result: EvaluationResult) -> None:
+            for badge_id in result.newly_awarded_badge_ids:
+                app.state.social_service.notify_badge_earned(
+                    user_id=result.user_id,
+                    badge_id=badge_id,
+                    trip_id=result.trip_id,
+                )
+
+    app.state.quest_evaluation_service.register_hook(_BadgeNotificationHook())
 
     app.add_middleware(
         CORSMiddleware,
@@ -255,12 +310,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if forwarded
             else (request.client.host if request.client else "unknown")
         )
-        is_auth_path = request.url.path.startswith("/v1/auth/")
+        path = request.url.path
+        method = request.method
+        is_auth_path = path.startswith("/v1/auth/")
+        is_presign_path = path == "/v1/media/presign" and method == "POST"
+        is_comment_write = path.endswith("/comments") and method == "POST"
+        is_report_write = path == "/v1/reports" and method == "POST"
         is_limited = (
-            request.url.path not in {"/health", "/healthz", "/readyz"}
+            path not in {"/health", "/healthz", "/readyz"}
             and (
                 not rate_limiter.allow(client_ip)
                 or (is_auth_path and not auth_rate_limiter.allow(f"auth:{client_ip}"))
+                or (is_presign_path and not presign_rate_limiter.allow(f"presign:{client_ip}"))
+                or (is_comment_write and not comment_rate_limiter.allow(f"comment:{client_ip}"))
+                or (is_report_write and not report_rate_limiter.allow(f"report:{client_ip}"))
             )
         )
         if is_limited:

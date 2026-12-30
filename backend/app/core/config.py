@@ -39,6 +39,12 @@ class Settings(BaseSettings):
     rate_limit_requests: int = Field(default=120, ge=1)
     rate_limit_window_seconds: int = Field(default=60, ge=1)
     auth_rate_limit_requests: int = Field(default=20, ge=1)
+    presign_rate_limit_requests: int = Field(default=30, ge=1)
+    comment_rate_limit_requests: int = Field(default=30, ge=1)
+    report_rate_limit_requests: int = Field(default=10, ge=1)
+
+    sentry_dsn: str = ""
+    expo_push_enabled: bool = True
 
     max_media_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)
     max_presigned_media_bytes: int = Field(default=15 * 1024 * 1024, ge=1024)
@@ -88,11 +94,14 @@ class Settings(BaseSettings):
         self.supabase_url = self.supabase_url.strip().rstrip("/")
         self.supabase_jwt_secret = self.supabase_jwt_secret.strip()
         self.supabase_service_role_key = self.supabase_service_role_key.strip()
+        self.sentry_dsn = self.sentry_dsn.strip()
         if self.env == "production":
             if self.app_secret_key.startswith("dev-"):
                 raise ValueError("APP_SECRET_KEY must be overridden in production.")
             if self.log_hash_secret.startswith("dev-"):
                 raise ValueError("LOG_HASH_SECRET must be overridden in production.")
+            if any(origin == "*" for origin in self.cors_origin_list):
+                raise ValueError("CORS_ORIGINS must not contain wildcard '*' in production.")
         return self
 
     @property

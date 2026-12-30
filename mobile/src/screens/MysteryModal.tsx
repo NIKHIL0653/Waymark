@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Check, Lock, RefreshCw, Send } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { ApiError, apiRequest } from '@/services/api';
 import { Button, InputField, ProgressBar } from '@/components/ui/Primitives';
+import { ErrorBanner, LoadingSkeleton } from '@/components/ui/StateViews';
 import { theme } from '@/theme/tokens';
 
 interface MysteryNote {
@@ -67,25 +69,38 @@ export function MysteryModal({
   onClose: () => void;
   onSummaryChange?: (summary: { stage: number; macro_region: string; note_tokens: number }) => void;
 }): React.ReactElement {
+  const insets = useSafeAreaInsets();
   const { token, demoMode } = useApp();
   const { showToast } = useToast();
   const [state, setState] = useState<MysteryState>(DEFAULT_MYSTERY);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!visible) return;
     onSummaryChange?.({ stage: state.stage, macro_region: state.macro_region, note_tokens: state.note_tokens });
   }, [onSummaryChange, state.macro_region, state.note_tokens, state.stage, visible]);
 
+  const refreshMystery = async () => {
+    if (!token || demoMode) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await apiRequest<MysteryState>('/v1/mystery', { token });
+      setState(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not refresh Mystery Buddy.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (!visible || !token || demoMode) return;
-    apiRequest<MysteryState>('/v1/mystery', { token })
-      .then((res) => setState(res))
-      .catch(() => {
-        showToast({ kind: 'warning', title: 'Could not refresh Mystery Buddy', description: 'Showing last loaded state.' });
-      });
-  }, [demoMode, showToast, token, visible]);
+    void refreshMystery();
+  }, [demoMode, token, visible]);
 
   const sendNote = async () => {
     const clean = draft.trim();
@@ -162,7 +177,7 @@ export function MysteryModal({
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={styles.root}>
+      <View style={[styles.root, { paddingTop: insets.top, paddingBottom: Math.max(12, insets.bottom) }]}>
         <View style={styles.topBar}>
           <Pressable onPress={onClose} hitSlop={10}>
             <ArrowLeft size={22} color={theme.colors.textPrimary} strokeWidth={2} />
@@ -173,7 +188,9 @@ export function MysteryModal({
           </Pressable>
         </View>
 
-        <ScrollView contentContainerStyle={styles.scroll}>
+        <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: Math.max(24, insets.bottom + 16) }]}>
+          {error ? <ErrorBanner message={error} onRetry={() => void refreshMystery()} /> : null}
+          {loading ? <LoadingSkeleton lines={3} height={22} /> : null}
           <View style={styles.heroCard}>
             <View style={styles.heroRow}>
               <View style={{ flex: 1 }}>

@@ -25,6 +25,8 @@ from app.api.v1.schemas import (
     OnboardingRequest,
     PaginatedTripsFeedResponse,
     PasswordResetRequest,
+    PushTokenDeleteRequest,
+    PushTokenRegisterRequest,
     RefreshTokenRequest,
     RelicStampRequest,
     ReportCreateRequest,
@@ -616,6 +618,37 @@ def delete_comment(
     return _ok(request, _social_service(request).delete_comment(user_id, post_id, comment_id))
 
 
+@router.post("/users/me/push-token", response_model=ApiEnvelope)
+def register_push_token(
+    body: PushTokenRegisterRequest,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(
+        request,
+        _social_service(request).register_push_token(
+            user_id,
+            expo_push_token=body.expo_push_token,
+            platform=body.platform,
+        ),
+    )
+
+
+@router.delete("/users/me/push-token", response_model=ApiEnvelope)
+def delete_push_token(
+    body: PushTokenDeleteRequest,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(
+        request,
+        _social_service(request).delete_push_token(
+            user_id,
+            expo_push_token=body.expo_push_token,
+        ),
+    )
+
+
 @router.get("/notifications", response_model=ApiEnvelope)
 def list_notifications(
     request: Request,
@@ -855,7 +888,15 @@ def like_trip(
     request: Request,
     user_id: str = Depends(require_user_id),
 ) -> ApiEnvelope:
-    return _ok(request, _trip_service(request).like_trip(trip_id=trip_id, user_id=user_id))
+    res = _trip_service(request).like_trip(trip_id=trip_id, user_id=user_id)
+    trip = request.app.state.store.trips.get(trip_id)
+    if trip is not None and trip.user_id != user_id:
+        _social_service(request).notify_trip_like(
+            actor_id=user_id,
+            trip_id=trip_id,
+            recipient_id=trip.user_id,
+        )
+    return _ok(request, res)
 
 
 @router.delete("/trips/{trip_id}/like", response_model=ApiEnvelope)
@@ -893,14 +934,20 @@ def add_trip_comment(
     request: Request,
     user_id: str = Depends(require_user_id),
 ) -> ApiEnvelope:
-    return _ok(
-        request,
-        _trip_service(request).add_comment(
-            trip_id=trip_id,
-            user_id=user_id,
-            body=body.body,
-        ),
+    res = _trip_service(request).add_comment(
+        trip_id=trip_id,
+        user_id=user_id,
+        body=body.body,
     )
+    trip = request.app.state.store.trips.get(trip_id)
+    if trip is not None and trip.user_id != user_id:
+        _social_service(request).notify_trip_comment(
+            actor_id=user_id,
+            trip_id=trip_id,
+            recipient_id=trip.user_id,
+            comment_id=str(res.get("id")) if isinstance(res, dict) and res.get("id") else None,
+        )
+    return _ok(request, res)
 
 
 @router.delete("/comments/{comment_id}", response_model=ApiEnvelope)

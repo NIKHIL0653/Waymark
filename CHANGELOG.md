@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (M7 — Push Notifications, Real Content, Observability & Polish)
+- Added Alembic migration `backend/alembic/versions/0006_m7_push_notifications.py` (`app.device_push_tokens` and `app.notifications` with RLS policies and `app_user` grants) and matching SQLAlchemy ORM models (`DevicePushTokenRow`, `NotificationRow`) in `backend/app/infra/db_models.py`.
+- Added `POST /v1/users/me/push-token` and `DELETE /v1/users/me/push-token`, plus `backend/app/infra/push.py` (`ExpoPushNotifier` non-blocking daemon-thread dispatch with timeout & bounded retries, `NoOpPushNotifier` for tests).
+- Wired persisted `notifications` rows and non-blocking push dispatch for `follow`, `like`, `comment`, and `badge_earned` (via `QuestEvaluationService.register_hook`).
+- Added stricter rate-limit buckets for `/v1/media/presign`, comment writes, and `/v1/reports` alongside `/v1/auth/` using the existing sliding-window limiter.
+- Added optional Sentry initialization gated by `SENTRY_DSN` (`observability` extra in `backend/pyproject.toml`) and strict production validation rejecting wildcard `*` in `CORS_ORIGINS` (keeping `PATCH` explicitly allowed).
+- Added `data/quests/launch_pack.json` with 12 Eastern India quests (15 total catalog quests, flagged `osm_verification_required: true` for OpenStreetMap coordinate double-check prior to production launch).
+- Enabled `edgeToEdgeEnabled: true` in `mobile/app.json` for Android 16 (API 36), added `useSafeAreaInsets` + `LoadingSkeleton`/`ErrorBanner` to `MysteryModal.tsx`, and upgraded `NotificationsScreen.tsx` to use theme `LoadingSkeleton`, `EmptyState`, and `ErrorBanner`.
+- Regenerated `mobile/src/types/api.generated.ts` from FastAPI OpenAPI schema and added `backend/tests/test_m7_push_and_hardening.py`.
+
 ### Fixed (Route Path Parity & Profile Follow Counts 404)
 - `PrivacySanitizer.sanitize_trip_feed_item` and `sanitize_trip_detail` now canonically prefer `detail_polyline` over legacy simplified `feed_polyline` so existing stored trips render the exact recorded path on Feed, Profile → Activities, Explorer Profile, Trip Detail, and Share Studio without leaking `detail_polyline` keys on feed items.
 - `CheckInService.complete_check_in` now preserves all validated `route_points` via `sanitize_route_points` instead of downsampling to 60 points.

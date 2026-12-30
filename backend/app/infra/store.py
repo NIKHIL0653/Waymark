@@ -201,6 +201,7 @@ class InMemoryStore:
         self.blocks_by_user: dict[str, set[str]] = {}
         self.comments_by_post: dict[str, list[CommentRecord]] = {}
         self.notifications_by_user: dict[str, list[NotificationRecord]] = {}
+        self.device_push_tokens_by_user: dict[str, dict[str, str]] = {}
         self.reports: list[ReportRecord] = []
         self.check_ins: list[CheckInRecord] = []
         self.user_badges: list[UserBadge] = []
