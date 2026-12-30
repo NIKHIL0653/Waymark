@@ -202,8 +202,8 @@ export function Badge({
         <Image
           source={assetKey ? { uri: assetKey } : BADGE_ARTWORK[tier]}
           style={{
-            width: size,
-            height: size,
+            width: Math.round(size * 1.18),
+            height: Math.round(size * 1.18),
             opacity: isLocked ? 0.35 : 1,
           }}
           resizeMode="contain"

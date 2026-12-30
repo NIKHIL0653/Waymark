@@ -12,6 +12,7 @@
     "gen:api-types": "openapi-typescript http://localhost:8000/openapi.json -o src/types/api.generated.ts"
   },
   "dependencies": {
+    "@expo-google-fonts/geist": "^0.4.2",
     "@expo-google-fonts/inter": "^0.4.3",
     "@expo-google-fonts/newsreader": "^0.4.1",
     "@expo/metro-runtime": "~4.0.1",

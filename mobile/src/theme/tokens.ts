@@ -126,42 +126,42 @@ export const radius = {
 
 export const typography = {
   display: {
-    fontFamily: 'Inter_600SemiBold',
+    fontFamily: 'Geist_600SemiBold',
     fontSize: 32,
     fontWeight: '600' as const,
     lineHeight: 38,
     letterSpacing: -0.7,
   },
   h1: {
-    fontFamily: 'Inter_600SemiBold',
+    fontFamily: 'Geist_600SemiBold',
     fontSize: 24,
     fontWeight: '600' as const,
     lineHeight: 30,
     letterSpacing: -0.45,
   },
   h2: {
-    fontFamily: 'Inter_600SemiBold',
+    fontFamily: 'Geist_600SemiBold',
     fontSize: 19,
     fontWeight: '600' as const,
     lineHeight: 24,
     letterSpacing: -0.25,
   },
   body: {
-    fontFamily: 'Inter_400Regular',
+    fontFamily: 'Geist_400Regular',
     fontSize: 15,
     fontWeight: '400' as const,
     lineHeight: 22,
   },
   caption: {
-    fontFamily: 'Inter_400Regular',
+    fontFamily: 'Geist_400Regular',
     fontSize: 12,
     fontWeight: '400' as const,
     lineHeight: 16,
   },
   stat: {
-    fontFamily: 'Inter_600SemiBold',
+    fontFamily: 'Geist_600SemiBold',
     fontSize: 28,
-    fontWeight: '600',
+    fontWeight: '600' as const,
     lineHeight: 32,
     letterSpacing: -0.6,
     fontVariant: ['tabular-nums'],
@@ -170,23 +170,23 @@ export const typography = {
 
 export const theme = {
   font: {
-    serif: 'Newsreader_500Medium',
-    sans: 'Inter_400Regular',
-    sansMedium: 'Inter_500Medium',
-    sansSemibold: 'Inter_600SemiBold',
-    // Legacy alias kept for gradual references (maps to Inter)
-    family: 'Inter_400Regular',
+    serif: 'Geist_600SemiBold',
+    sans: 'Geist_400Regular',
+    sansMedium: 'Geist_500Medium',
+    sansSemibold: 'Geist_600SemiBold',
+    // Legacy alias mapped to GeistSans across the entire app
+    family: 'Geist_400Regular',
     display: typography.display,
     h1: typography.h1,
     h2: typography.h2,
     body: typography.body,
     caption: typography.caption,
     heading: {
-      fontFamily: 'Newsreader_500Medium',
-      fontWeight: '500' as const,
+      fontFamily: 'Geist_600SemiBold',
+      fontWeight: '600' as const,
     },
     eyebrow: {
-      fontFamily: 'Inter_500Medium',
+      fontFamily: 'Geist_500Medium',
       fontSize: 11,
       fontWeight: '500' as const,
       letterSpacing: 0.88,

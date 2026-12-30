@@ -11,7 +11,6 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BlurView } from 'expo-blur';
 import {
   Bell,
   MessageSquare,
@@ -372,7 +371,8 @@ export function PulseScreen({
                       <RouteMapPreview
                         points={post.route_points as Array<[number, number]>}
                         strokeColor={theme.colors.accent}
-                        height={photoUrl ? 140 : 210}
+                        height={photoUrl ? 170 : 250}
+                        showAttribution={false}
                         accessibilityLabel={`Route preview for ${post.spot_name}`}
                       />
                     ) : null}
@@ -440,7 +440,7 @@ export function PulseScreen({
         })}
       </ScrollView>
 
-      {/* Blurred Floating Top Bar (translucent over scrolling feed) */}
+      {/* Solid Top Bar (no blur effect) */}
       <View
         style={[
           styles.topBarOverlay,
@@ -448,11 +448,6 @@ export function PulseScreen({
         ]}
         pointerEvents="box-none"
       >
-        {Platform.OS === 'web' ? (
-          <View style={styles.topBlurWeb} pointerEvents="none" />
-        ) : (
-          <BlurView intensity={48} tint="light" style={StyleSheet.absoluteFill} pointerEvents="none" />
-        )}
         <View style={styles.topBarInner}>
           <View style={styles.iconGroup}>
             <Pressable
@@ -574,8 +569,9 @@ const styles = StyleSheet.create({
     right: 0,
     zIndex: 30,
     paddingBottom: 12,
+    backgroundColor: theme.colors.canvas,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(17, 24, 39, 0.06)',
+    borderBottomColor: theme.colors.border,
   },
   topBlurWeb: {
     ...StyleSheet.absoluteFillObject,
@@ -657,7 +653,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   sectionDivider: {
-    height: 8,
+    height: 6,
     backgroundColor: theme.colors.ink100,
   },
   padX: {
@@ -665,9 +661,9 @@ const styles = StyleSheet.create({
   },
   flatPost: {
     backgroundColor: '#FFFFFF',
-    paddingTop: 18,
-    paddingBottom: 8,
-    gap: 12,
+    paddingTop: 14,
+    paddingBottom: 6,
+    gap: 10,
   },
   postHeader: {
     flexDirection: 'row',

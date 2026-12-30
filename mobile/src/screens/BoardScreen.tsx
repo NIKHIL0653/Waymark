@@ -574,7 +574,8 @@ export function BoardScreen(): React.ReactElement {
                       <RouteMapPreview
                         encodedPolyline={trip.feed_polyline}
                         strokeColor={theme.colors.accent}
-                        height={180}
+                        height={230}
+                        showAttribution={false}
                         accessibilityLabel={`Route preview for ${trip.title}`}
                       />
                     ) : null}
@@ -609,7 +610,8 @@ export function BoardScreen(): React.ReactElement {
                       <RouteMapPreview
                         points={post.route_points as Array<[number, number]>}
                         strokeColor={theme.colors.accent}
-                        height={180}
+                        height={230}
+                        showAttribution={false}
                         accessibilityLabel={`Route preview for ${post.spot_name}`}
                       />
                     ) : null}
@@ -1282,7 +1284,7 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.ink200,
   },
   thickDivider: {
-    height: 8,
+    height: 6,
     backgroundColor: theme.colors.ink100,
   },
   kpiGrid: {
@@ -1328,7 +1330,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 19,
   },
-  flatActivity: { paddingVertical: 16, gap: 12 },
+  flatActivity: { paddingVertical: 12, gap: 10 },
   activityMeta: {
     fontFamily: theme.font.sans,
     color: theme.colors.ink400,

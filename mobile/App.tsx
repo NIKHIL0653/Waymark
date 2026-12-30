@@ -3,8 +3,12 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
-import { Newsreader_500Medium } from '@expo-google-fonts/newsreader';
-import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold } from '@expo-google-fonts/inter';
+import {
+  Geist_400Regular,
+  Geist_500Medium,
+  Geist_600SemiBold,
+  Geist_700Bold,
+} from '@expo-google-fonts/geist';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppProvider, useApp } from '@/context/AppContext';
 import { ToastProvider } from '@/components/ui/ToastProvider';
@@ -282,10 +286,10 @@ class RootErrorBoundary extends React.Component<
 
 export default function App(): React.ReactElement {
   const [fontsLoaded, fontError] = useFonts({
-    Newsreader_500Medium,
-    Inter_400Regular,
-    Inter_500Medium,
-    Inter_600SemiBold,
+    Geist_400Regular,
+    Geist_500Medium,
+    Geist_600SemiBold,
+    Geist_700Bold,
   });
   const [fontTimedOut, setFontTimedOut] = useState(false);
 
