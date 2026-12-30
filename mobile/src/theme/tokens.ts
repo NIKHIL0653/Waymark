@@ -8,61 +8,61 @@ import { TextStyle } from 'react-native';
  * primary actions, active navigation, progress, and route polylines.
  */
 export const colors = {
-  // Primary accent — Waymark Terracotta (#D97757)
-  purple50: '#FDF3EF', // chart fill
-  purple100: '#FAE4DC', // soft tint
-  purple200: '#F3C5B6',
-  purple300: '#E89D84',
+  // Primary accent — Waymark Terracotta (#D97757) on #262624 dark mode
+  purple50: '#332520', // chart fill
+  purple100: '#3E2B24', // soft tint
+  purple200: '#5A3A2F',
+  purple300: '#8F5542',
   purple400: '#E0886B',
   purple500: '#D97757', // primary accent
   purple600: '#C56444',
-  purple700: '#A95033', // hover / dark / pressed
+  purple700: '#E69276', // readable highlight on dark surface
 
   // Dark surface token
   darkSurface: '#262624',
 
-  // Neutrals (crisp slate-gray scale)
-  ink900: '#111827', // primary text
-  ink600: '#4B5563', // secondary text
-  ink400: '#6B7280', // muted text
-  ink200: '#E5E7EB', // hairline borders & dividers
-  ink100: '#F3F4F6', // muted surface
+  // Neutrals (warm charcoal dark-mode scale anchored at #262624)
+  ink900: '#F5F4F0', // primary text
+  ink600: '#C2C0B8', // secondary text
+  ink400: '#94928A', // muted text
+  ink200: '#3E3E3A', // hairline borders & dividers
+  ink100: '#30302D', // muted surface
 
   // Surfaces
-  canvas: '#FFFFFF',
-  deep: '#F3F4F6',
-  surface: '#FFFFFF',
-  surfaceSubtle: '#F8F9FA',
-  surfaceMuted: '#F3F4F6',
-  surfaceRaised: '#FFFFFF',
-  surfaceOverlay: 'rgba(17, 24, 39, 0.48)',
+  canvas: '#262624',
+  deep: '#1F1F1D',
+  surface: '#2E2E2B',
+  surfaceSubtle: '#21211F',
+  surfaceMuted: '#343431',
+  surfaceRaised: '#343431',
+  surfaceOverlay: 'rgba(12, 12, 11, 0.68)',
 
   // Borders & dividers
-  border: '#E5E7EB',
-  divider: '#E5E7EB',
+  border: '#3E3E3A',
+  divider: '#3E3E3A',
 
-  // Translucent light glass chrome
-  glassFill: 'rgba(255, 255, 255, 0.92)',
-  glassFillElevated: 'rgba(255, 255, 255, 0.96)',
-  topBarFade: 'rgba(241, 245, 252, 0.84)',
-  glassBorder: '#E5E7EB',
-  glassBorderSubtle: '#E5E7EB',
-  glassHighlight: '#D1D5DB',
+  // Translucent dark glass chrome
+  glassFill: 'rgba(38, 38, 36, 0.88)',
+  glassFillElevated: 'rgba(46, 46, 43, 0.94)',
+  topBarFade: 'rgba(38, 38, 36, 0.82)',
+  glassBorder: '#3E3E3A',
+  glassBorderSubtle: '#383834',
+  glassHighlight: '#4E4E49',
 
   // Typography hierarchy
-  textPrimary: '#111827',
-  textSecondary: '#4B5563',
-  textMuted: '#6B7280',
+  textPrimary: '#F5F4F0',
+  textSecondary: '#C2C0B8',
+  textMuted: '#94928A',
   textOnAccent: '#FFFFFF',
 
   // Primary accent aliases
   accent: '#D97757',
-  accentDark: '#A95033',
-  accentPressed: '#A95033',
-  accentSoft: '#FAE4DC',
-  accentChartFill: '#FDF3EF',
-  accentBorder: '#F3C5B6',
-  accentGlow: 'rgba(217, 119, 87, 0.30)',
+  accentDark: '#E69276',
+  accentPressed: '#B85D40',
+  accentSoft: '#3E2B24',
+  accentChartFill: '#332520',
+  accentBorder: '#5A3A2F',
+  accentGlow: 'rgba(217, 119, 87, 0.34)',
 
   // Semantic colors
   success: '#059669',
@@ -231,25 +231,25 @@ export const theme = {
   typography,
   shadow: {
     card: {
-      shadowColor: '#111827',
-      shadowOffset: { width: 0, height: 1 },
-      shadowOpacity: 0.04,
-      shadowRadius: 4,
-      elevation: 1,
+      shadowColor: '#000000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.24,
+      shadowRadius: 6,
+      elevation: 2,
     },
     cardHover: {
-      shadowColor: '#0F172A',
-      shadowOffset: { width: 0, height: 6 },
-      shadowOpacity: 0.07,
+      shadowColor: '#000000',
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: 0.34,
       shadowRadius: 18,
-      elevation: 4,
+      elevation: 5,
     },
     float: {
-      shadowColor: '#111827',
-      shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: 0.08,
-      shadowRadius: 20,
-      elevation: 6,
+      shadowColor: '#000000',
+      shadowOffset: { width: 0, height: 10 },
+      shadowOpacity: 0.42,
+      shadowRadius: 22,
+      elevation: 8,
     },
     glowAccent: {
       shadowColor: '#D97757',

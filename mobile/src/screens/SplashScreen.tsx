@@ -35,18 +35,17 @@ export function SplashScreen({
     return (
       <View style={styles.loadingRoot}>
         <StatusBar style="light" />
-        <Animated.View
+        <Animated.Text
           style={[
-            styles.splashBrandWrap,
+            styles.splashWordmark,
             {
               opacity: fade,
               transform: [{ scale: fade.interpolate({ inputRange: [0, 1], outputRange: [0.95, 1] }) }],
             },
           ]}
         >
-          <BrandSplashMark size={48} color="#FFFFFF" />
-          <Text style={styles.splashWordmark}>WAYMARK</Text>
-        </Animated.View>
+          WAYMARK
+        </Animated.Text>
       </View>
     );
   }

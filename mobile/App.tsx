@@ -141,7 +141,14 @@ function Shell(): React.ReactElement {
     return () => clearInterval(timer);
   }, [isRecording]);
 
-  if (hydrating) {
+  const [splashTimedOut, setSplashTimedOut] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setSplashTimedOut(true), 2000);
+    return () => clearTimeout(timer);
+  }, []);
+
+  if (hydrating && !splashTimedOut) {
     return <SplashScreen mode="loading" />;
   }
 
@@ -303,7 +310,7 @@ export default function App(): React.ReactElement {
       <SafeAreaProvider>
         <ToastProvider>
           <AppProvider>
-            <StatusBar style="dark" />
+            <StatusBar style="light" />
             <View style={styles.webBackdrop}>
               <View style={[styles.frame, Platform.OS === 'web' && styles.webFrame]}>
                 <Shell />
@@ -338,7 +345,9 @@ const styles = StyleSheet.create({
     bottom: 94,
     height: 44,
     borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.ink900,
+    backgroundColor: theme.colors.surfaceRaised,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
     paddingHorizontal: 16,
     flexDirection: 'row',
     alignItems: 'center',

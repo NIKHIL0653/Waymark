@@ -250,6 +250,12 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
           hydratedDemo = restoredDemo;
           setState(nextHydrated);
         }
+        const queued = await loadOfflineQueue();
+        if (active) {
+          setPendingOfflineCount(queued.length);
+          // Dismiss splash immediately once local state is ready; never block on Cloud Run cold starts.
+          setHydrating(false);
+        }
         const online = await pingBackend();
         if (active) setBackendOnline(online);
         // Always sync fresh profile/onboarding state, quests & feed from backend when online with a real session.
@@ -348,8 +354,6 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       } catch {
         // Ignore corrupt cache
       }
-      const queued = await loadOfflineQueue();
-      if (active) setPendingOfflineCount(queued.length);
       if (active) setHydrating(false);
     })();
     return () => {

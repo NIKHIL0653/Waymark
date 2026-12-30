@@ -366,10 +366,10 @@ export function QuestsScreen({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: theme.colors.ink100,
+    backgroundColor: theme.colors.canvas,
   },
   topBar: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -380,9 +380,9 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.surface,
     borderWidth: 1,
-    borderColor: theme.colors.ink200,
+    borderColor: theme.colors.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -393,7 +393,7 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
   },
   searchWrap: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
     paddingHorizontal: 16,
     paddingBottom: 10,
   },
@@ -413,10 +413,10 @@ const styles = StyleSheet.create({
     color: theme.colors.ink900,
   },
   tabRow: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
     flexDirection: 'row',
     borderBottomWidth: 1,
-    borderBottomColor: theme.colors.ink200,
+    borderBottomColor: theme.colors.border,
   },
   tabItem: {
     flex: 1,
@@ -441,10 +441,10 @@ const styles = StyleSheet.create({
     paddingBottom: 112,
   },
   pillsContainer: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: theme.colors.ink200,
+    borderBottomColor: theme.colors.border,
   },
   pillsRow: {
     paddingHorizontal: 16,
@@ -457,9 +457,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: theme.radius.pill,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.surface,
     borderWidth: 1,
-    borderColor: theme.colors.ink200,
+    borderColor: theme.colors.border,
   },
   pillActive: {
     backgroundColor: theme.colors.purple500,
@@ -493,7 +493,7 @@ const styles = StyleSheet.create({
   },
   emptyCard: {
     marginHorizontal: 16,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.surface,
     borderRadius: 16,
     padding: 28,
     alignItems: 'center',
@@ -519,12 +519,12 @@ const styles = StyleSheet.create({
   },
   questCard: {
     width: '49%',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.surface,
     borderRadius: 14,
     padding: 12,
     gap: 10,
     borderWidth: 1,
-    borderColor: theme.colors.ink200,
+    borderColor: theme.colors.border,
     justifyContent: 'space-between',
     ...theme.shadow.cardHover,
   },
@@ -593,7 +593,7 @@ const styles = StyleSheet.create({
   sheetBackdrop: { flex: 1, justifyContent: 'flex-end' },
   sheetScrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(20,18,26,0.48)' },
   sheet: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.surface,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     paddingHorizontal: 20,

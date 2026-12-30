@@ -451,7 +451,7 @@ export function PulseScreen({
         {Platform.OS === 'web' ? (
           <View style={styles.topBlurWeb} pointerEvents="none" />
         ) : (
-          <BlurView intensity={48} tint="light" style={StyleSheet.absoluteFill} pointerEvents="none" />
+          <BlurView intensity={48} tint="dark" style={StyleSheet.absoluteFill} pointerEvents="none" />
         )}
         <View style={styles.topBarInner}>
           <View style={styles.iconGroup}>
@@ -519,7 +519,7 @@ export function PulseScreen({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
   },
   tripsSection: {
     paddingTop: theme.spacing[3],
@@ -644,9 +644,9 @@ const styles = StyleSheet.create({
     height: 17,
     borderRadius: 9,
     paddingHorizontal: 4,
-    backgroundColor: theme.colors.purple500,
+    backgroundColor: theme.colors.accent,
     borderWidth: 2,
-    borderColor: '#FFFFFF',
+    borderColor: theme.colors.canvas,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -664,7 +664,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   flatPost: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
     paddingTop: 18,
     paddingBottom: 8,
     gap: 12,
@@ -805,7 +805,7 @@ const styles = StyleSheet.create({
     height: 18,
     borderRadius: 9,
     borderWidth: 1.5,
-    borderColor: '#FFFFFF',
+    borderColor: theme.colors.canvas,
   },
   kudosText: {
     fontFamily: theme.font.sans,
