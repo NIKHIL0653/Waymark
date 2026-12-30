@@ -411,12 +411,7 @@ export function BoardScreen(): React.ReactElement {
           {profile.bio ? <Text style={styles.bio}>{profile.bio}</Text> : null}
 
           <View style={styles.streakLine}>
-            <Flame
-              size={15}
-              color={displayStreakWeeks > 0 ? theme.colors.purple500 : theme.colors.ink400}
-              fill={displayStreakWeeks > 0 ? theme.colors.purple500 : 'transparent'}
-              strokeWidth={1.8}
-            />
+            <Flame size={15} color={theme.colors.purple500} fill={theme.colors.purple500} strokeWidth={1.8} />
             <Text style={styles.streakText}>
               {displayStreakWeeks} week streak
             </Text>

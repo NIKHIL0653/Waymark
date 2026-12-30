@@ -33,8 +33,8 @@ import { AppButton } from '@/components/ui/AppButton';
 import { theme } from '@/theme/tokens';
 import type { QuestModel } from '@/types/domain';
 
-const HERO_EXPEDITION = require('../../assets/triund-trail.webp');
-const HERO_GROUP = require('../../assets/group-trail.webp');
+const HERO_EXPEDITION = require('../../assets/triund-trail.png');
+const HERO_GROUP = require('../../assets/group-trail.png');
 
 export interface QuestDetailModalProps {
   visible: boolean;

@@ -78,12 +78,6 @@ export const colors = {
     gold: '#D97706',
     obsidian: '#1E293B',
   },
-  difficultyTier: {
-    easy: '#2563EB',
-    moderate: '#059669',
-    hard: '#DC2626',
-    extreme: '#7C3AED',
-  },
 
   // Minimalist light map tones
   mapLand: '#F8F9FA',

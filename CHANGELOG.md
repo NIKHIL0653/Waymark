@@ -7,15 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added & Fixed (Refinements & Audit Fixes)
-- Added `DELETE /v1/trips/{trip_id}` with strict owner enforcement (`403` non-owner, `404` missing) and `TripDetailModal` full-screen map layout with owner-only 3-dots **Delete post** menu and confirmation overlay.
-- Added Alembic migration `0007_streak_default_zero` and updated `001_init_schema.sql` and `UserProfile.current_streak_weeks` default from `1` to `0` so new users start at `0 week streak`.
-- Viewport-gated `RouteMapPreview` WebGL `MapLibre` mounting on web via `IntersectionObserver` (`rootMargin: '200px 0px'`), falling back to lightweight SVG `RoutePolyline` off-screen to prevent Safari WebGL context eviction and reduce tile requests.
-- Compressed custom badge & hero trail PNG assets (~14.0 MB) to high-quality WebP (~0.47 MB, 96.6% reduction) and switched `mobile/App.tsx` to direct `@expo-google-fonts/geist` subpath imports (4 weights instead of 18).
-- Moved `Badge.tsx` difficulty tier colors into `mobile/src/theme/tokens.ts` (`colors.difficultyTier`) and aligned the Profile header streak `Flame` icon when streak is `0`.
-- Enabled profile navigation from `UserSearchModal` and `CommentsSheet` into `ExplorerProfileModal`, plus full-width `RouteMapPreview` and read-only `TripDetailModal` from other users' profiles.
-- Added `backend/tests/test_m6_profiles_safety.py::test_delete_trip_enforces_ownership_and_removes_from_feed` and WebP/IntersectionObserver regression tests in `mobile/tests/p1_regressions.test.mjs`.
-
 ### Changed (Map Stack — MapLibre + MapTiler Light Mode)
 - Replaced Leaflet + `tile.openstreetmap.org` iframe maps in `LiveMapView` and `RouteMapPreview` with a platform-split **MapLibre (`maplibre-gl`) + MapTiler** architecture (`LiveMapView.types.ts`, `LiveMapView.web.tsx`, `LiveMapView.native.tsx`, `mobile/src/config/mapConfig.ts`).
 - Added 12-Factor map provider config reading `EXPO_PUBLIC_MAPTILER_KEY` and `EXPO_PUBLIC_MAP_STYLE_URL` with clean fallback to SVG `RoutePolyline` when unconfigured, offline, on style/tile error, or on `webglcontextlost`.
