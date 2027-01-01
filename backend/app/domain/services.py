@@ -982,6 +982,62 @@ class ProfileService:
                 )
         return results
 
+    def _persist_profile_to_db(self, profile: UserProfile) -> None:
+        if self._session_factory is None:
+            return
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import UsersProfileRow
+
+        with session_scope(self._session_factory, actor_id=profile.id) as session:
+            stmt = pg_insert(UsersProfileRow).values(
+                id=uuid.UUID(profile.id),
+                handle=profile.handle,
+                display_name=profile.display_name[:40],
+                avatar_preset_id=profile.avatar_preset_id[:40],
+                avatar_object_key=profile.avatar_data_url,
+                bio=profile.bio[:160],
+                macro_region=profile.macro_region[:80],
+                home_lat=profile.home_lat,
+                home_lng=profile.home_lng,
+                terrain_pref=profile.terrain_pref,
+                birth_year=profile.birth_year,
+                activity_interests=list(profile.activity_interests),
+                pulse_visibility=profile.pulse_visibility,
+                total_points=profile.total_points,
+                explorer_level=profile.explorer_level,
+                xp=profile.xp,
+                level=profile.level,
+                country_code=profile.country_code,
+                current_streak_weeks=profile.current_streak_weeks,
+                onboarding_completed_at=profile.onboarding_completed_at,
+                created_at=profile.created_at,
+                updated_at=profile.updated_at,
+                deleted_at=profile.deleted_at,
+            )
+            session.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=["id"],
+                    set_={
+                        "handle": stmt.excluded.handle,
+                        "display_name": stmt.excluded.display_name,
+                        "avatar_preset_id": stmt.excluded.avatar_preset_id,
+                        "avatar_object_key": stmt.excluded.avatar_object_key,
+                        "bio": stmt.excluded.bio,
+                        "macro_region": stmt.excluded.macro_region,
+                        "home_lat": stmt.excluded.home_lat,
+                        "home_lng": stmt.excluded.home_lng,
+                        "terrain_pref": stmt.excluded.terrain_pref,
+                        "birth_year": stmt.excluded.birth_year,
+                        "activity_interests": stmt.excluded.activity_interests,
+                        "pulse_visibility": stmt.excluded.pulse_visibility,
+                        "onboarding_completed_at": stmt.excluded.onboarding_completed_at,
+                        "updated_at": stmt.excluded.updated_at,
+                    },
+                )
+            )
+
     def validate_handle(self, raw_handle: str) -> str:
         handle = raw_handle.strip().lower().lstrip("@")
         if not HANDLE_PATTERN.match(handle):
@@ -1084,7 +1140,8 @@ class ProfileService:
                     created_at=now,
                 )
             )
-            return updated
+        self._persist_profile_to_db(updated)
+        return updated
 
     def get_board_payload(self, user_id: str) -> dict[str, Any]:
         db_badges = self._load_db_badges(user_id)

@@ -660,6 +660,7 @@ export function LiveMapView({
       if (interactive && checkpointsKey && checkpointsKey !== lastCheckpointsKeyRef.current) {
         lastCheckpointsKeyRef.current = checkpointsKey;
         hasCenteredFreeWalkUserRef.current = false;
+        activeMap.stop();
         // Always frame ALL quest checkpoints (including geofence radius) centered above the sheet.
         fitCheckpointsInView(activeMap, safeCheckpoints, payload.maxZoom, true);
         hasFittedRef.current = true;
@@ -671,6 +672,7 @@ export function LiveMapView({
         lastCheckpointsKeyRef.current = '';
         if (safeUserLoc && (switchedFromQuest || !hasCenteredFreeWalkUserRef.current)) {
           hasCenteredFreeWalkUserRef.current = true;
+          activeMap.stop();
           const fitPadding = computeRecordFitPadding(activeMap);
           activeMap.easeTo({
             center: [safeUserLoc.lng, safeUserLoc.lat],
