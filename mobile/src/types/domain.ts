@@ -221,6 +221,9 @@ export type TripCompleteResponseDto = ApiSchemas['TripCompleteResponse'];
 export type TripFeedResponseDto = ApiSchemas['PaginatedTripsFeedResponse'];
 export type UpdateProfileRequestDto = ApiSchemas['UpdateProfileRequest'];
 export type ReportTargetKind = ApiSchemas['ReportCreateRequest']['target_kind'];
+export type WeeklyStatBucketDto = ApiSchemas['WeeklyStatBucketDto'];
+export type UserStreakStatsDto = ApiSchemas['UserStreakStatsDto'];
+export type UserStatsResponseDto = ApiSchemas['UserStatsResponse'];
 
 export interface UserProfileDetailDto {
   profile: ProfilePublic;

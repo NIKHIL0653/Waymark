@@ -5,14 +5,17 @@ from __future__ import annotations
 import base64
 import json
 import math
+import re
 import threading
 import time
 import uuid
+import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationDomainError
 from app.core.logging import get_logger
@@ -41,7 +44,7 @@ from app.infra.store import InMemoryStore
 
 FEED_SIMPLIFY_TOLERANCE_DEG = 0.0005
 DETAIL_SIMPLIFY_TOLERANCE_DEG = 0.00005
-ELEVATION_GAIN_THRESHOLD_M = 2.0
+ELEVATION_HYSTERESIS_M = 3.0
 POLYLINE_PRECISION = 5
 QUEST_EVAL_LEASE_SECONDS = 60
 MAP_SNAPSHOT_RETRY_TTL_SECONDS = 300.0
@@ -80,18 +83,82 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
         ) from exc
 
 
+def _median_smooth_elevations(elevations: Sequence[float]) -> list[float]:
+    n = len(elevations)
+    if n < 3:
+        return [float(e) for e in elevations]
+    out = [float(elevations[0])]
+    for i in range(1, n - 1):
+        out.append(float(sorted((elevations[i - 1], elevations[i], elevations[i + 1]))[1]))
+    out.append(float(elevations[-1]))
+    return out
+
+
 def compute_elevation_gain_m(points: Sequence[TripPoint]) -> float:
-    """Sum positive elevation deltas >= 2.0m across ordered trip points."""
+    """Apply 3-point rolling median filter + 3.0m hysteresis before summing positive gain."""
     if len(points) < 2:
         return 0.0
+    smoothed = _median_smooth_elevations([float(pt.elevation_m) for pt in points])
     gain = 0.0
-    prev_alt = points[0].elevation_m
-    for pt in points[1:]:
-        delta = pt.elevation_m - prev_alt
-        if delta >= ELEVATION_GAIN_THRESHOLD_M:
+    anchor_alt = smoothed[0]
+    for alt in smoothed[1:]:
+        delta = alt - anchor_alt
+        if delta >= ELEVATION_HYSTERESIS_M:
             gain += delta
-        prev_alt = pt.elevation_m
+            anchor_alt = alt
+        elif delta <= -ELEVATION_HYSTERESIS_M:
+            anchor_alt = alt
     return round(gain, 2)
+
+
+def _resolve_timezone(tz_name: str) -> tuple[str, ZoneInfo]:
+    clean = (tz_name or "UTC").strip() or "UTC"
+    try:
+        return clean, ZoneInfo(clean)
+    except (ZoneInfoNotFoundError, KeyError, ValueError) as exc:
+        raise ValidationDomainError(
+            f"Unsupported timezone: {clean}",
+            code="invalid_timezone",
+            status_code=400,
+        ) from exc
+
+
+def build_gpx_xml(trip: Trip, points: Sequence[TripPoint]) -> tuple[str, str]:
+    """Serialize a trip's recorded points into standard GPX 1.1 XML."""
+    gpx = ET.Element(
+        "gpx",
+        attrib={
+            "version": "1.1",
+            "creator": "Waymark",
+            "xmlns": "http://www.topografix.com/GPX/1/1",
+        },
+    )
+    meta = ET.SubElement(gpx, "metadata")
+    meta_name = ET.SubElement(meta, "name")
+    meta_name.text = trip.title
+    meta_time = ET.SubElement(meta, "time")
+    started = trip.started_at if trip.started_at.tzinfo else trip.started_at.replace(tzinfo=UTC)
+    meta_time.text = started.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+    trk = ET.SubElement(gpx, "trk")
+    trk_name = ET.SubElement(trk, "name")
+    trk_name.text = trip.title
+    trkseg = ET.SubElement(trk, "trkseg")
+    for pt in points:
+        trkpt = ET.SubElement(
+            trkseg,
+            "trkpt",
+            attrib={"lat": f"{pt.lat:.7f}", "lon": f"{pt.lng:.7f}"},
+        )
+        ele = ET.SubElement(trkpt, "ele")
+        ele.text = f"{float(pt.elevation_m):.2f}"
+        pt_time = ET.SubElement(trkpt, "time")
+        ts = pt.recorded_at if pt.recorded_at.tzinfo else pt.recorded_at.replace(tzinfo=UTC)
+        pt_time.text = ts.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+    xml_bytes = ET.tostring(gpx, encoding="utf-8", xml_declaration=True)
+    slug = re.sub(r"[^a-z0-9]+", "-", trip.title.lower()).strip("-")[:48] or trip.id[:8]
+    return xml_bytes.decode("utf-8"), f"waymark-{slug}.gpx"
 
 
 def compute_track_distance_m(points: Sequence[TripPoint]) -> float:
@@ -354,6 +421,16 @@ class TripRepository(Protocol):
         trip_ids: Sequence[str],
         viewer_id: str | None = None,
     ) -> dict[str, list[str]]: ...
+
+    def get_trip_points(self, *, trip_id: str) -> list[TripPoint]: ...
+
+    def get_user_analytics(
+        self,
+        *,
+        user_id: str,
+        tz_name: str,
+        now_utc: datetime | None = None,
+    ) -> dict[str, Any]: ...
 
     def delete_user_account_data(self, *, user_id: str, deleted_at: datetime) -> None: ...
 
@@ -968,6 +1045,104 @@ class InMemoryTripRepository:
                 if tid in target_ids:
                     out.setdefault(str(tid), []).append(ub.badge.id)
         return out
+
+    def get_trip_points(self, *, trip_id: str) -> list[TripPoint]:
+        with self._store.lock:
+            pts_map = self._store.trip_points_by_trip.get(trip_id, {})
+            return [pts_map[k] for k in sorted(pts_map)]
+
+    def get_user_analytics(
+        self,
+        *,
+        user_id: str,
+        tz_name: str,
+        now_utc: datetime | None = None,
+    ) -> dict[str, Any]:
+        resolved_tz_name, tz_info = _resolve_timezone(tz_name)
+        ref_utc = now_utc or _utcnow()
+        if ref_utc.tzinfo is None:
+            ref_utc = ref_utc.replace(tzinfo=UTC)
+        now_local = ref_utc.astimezone(tz_info)
+        cur_date = now_local.date()
+        cur_week_start = cur_date - timedelta(days=cur_date.weekday())
+        cur_month_start = date(cur_date.year, cur_date.month, 1)
+
+        with self._store.lock:
+            trips = [
+                t
+                for t in self._store.trips.values()
+                if t.user_id == user_id and t.status == "published"
+            ]
+            points_by_trip: dict[str, int] = {}
+            for ub in self._store.user_badges:
+                earned_tid = getattr(ub, "earned_via_trip_id", None)
+                if ub.user_id == user_id and earned_tid:
+                    tid = str(earned_tid)
+                    points_by_trip[tid] = points_by_trip.get(tid, 0) + int(ub.points_awarded or 0)
+
+        buckets: dict[date, dict[str, Any]] = {}
+        for offset in range(11, -1, -1):
+            ws = cur_week_start - timedelta(weeks=offset)
+            buckets[ws] = {
+                "week_start": ws.isoformat(),
+                "distance_m": 0.0,
+                "elevation_gain_m": 0.0,
+                "trip_count": 0,
+                "points_earned": 0,
+            }
+
+        distinct_weeks: set[date] = set()
+        active_weekdays: set[int] = set()
+        active_days_month: set[int] = set()
+
+        for trip in trips:
+            ts = trip.started_at if trip.started_at.tzinfo else trip.started_at.replace(tzinfo=UTC)
+            local_dt = ts.astimezone(tz_info)
+            local_d = local_dt.date()
+            ws = local_d - timedelta(days=local_d.weekday())
+            distinct_weeks.add(ws)
+            if ws in buckets:
+                b = buckets[ws]
+                b["distance_m"] = round(float(b["distance_m"]) + float(trip.distance_m or 0.0), 2)
+                b["elevation_gain_m"] = round(
+                    float(b["elevation_gain_m"]) + float(trip.elevation_gain_m or 0.0), 2
+                )
+                b["trip_count"] = int(b["trip_count"]) + 1
+                b["points_earned"] = int(b["points_earned"]) + points_by_trip.get(trip.id, 0)
+            if ws == cur_week_start:
+                # Match Postgres EXTRACT(DOW): 0=Sunday..6=Saturday
+                active_weekdays.add((local_d.weekday() + 1) % 7)
+            if date(local_d.year, local_d.month, 1) == cur_month_start:
+                active_days_month.add(local_d.day)
+
+        sorted_weeks = sorted(distinct_weeks)
+        longest_streak = 0
+        current_run = 0
+        prev_week: date | None = None
+        last_run_end: date | None = None
+        for wk in sorted_weeks:
+            if prev_week is not None and (wk - prev_week).days == 7:
+                current_run += 1
+            else:
+                current_run = 1
+            longest_streak = max(longest_streak, current_run)
+            prev_week = wk
+            last_run_end = wk
+
+        current_streak = 0
+        if last_run_end is not None and (cur_week_start - last_run_end).days <= 7:
+            current_streak = current_run
+
+        return {
+            "tz": resolved_tz_name,
+            "weekly_buckets": [buckets[k] for k in sorted(buckets)],
+            "streak": {
+                "current_streak_weeks": current_streak,
+                "longest_streak_weeks": longest_streak,
+                "active_weekdays_current_week": sorted(active_weekdays),
+                "active_days_current_month": sorted(active_days_month),
+            },
+        }
 
     def delete_user_account_data(self, *, user_id: str, deleted_at: datetime) -> None:
         # In-memory store cleanup is handled atomically inside ProfileService.delete_account.
@@ -2016,6 +2191,186 @@ class PostGISTripRepository:
                 out.setdefault(str(earned_trip_id), []).append(str(badge_id))
         return out
 
+    def get_trip_points(self, *, trip_id: str) -> list[TripPoint]:
+        from geoalchemy2 import Geometry
+        from sqlalchemy import func, select
+        from sqlalchemy.sql.expression import cast
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import TripPointRow
+
+        try:
+            trip_uuid = uuid.UUID(trip_id)
+        except ValueError:
+            return []
+        with session_scope(self._session_factory) as session:
+            geom = cast(TripPointRow.location, Geometry(geometry_type="POINTZ", srid=4326))
+            rows = session.execute(
+                select(
+                    TripPointRow.id,
+                    TripPointRow.trip_id,
+                    TripPointRow.seq,
+                    TripPointRow.recorded_at,
+                    func.ST_Y(geom).label("lat"),
+                    func.ST_X(geom).label("lng"),
+                    func.ST_Z(geom).label("elevation_m"),
+                    TripPointRow.accuracy_m,
+                    TripPointRow.speed_mps,
+                )
+                .where(TripPointRow.trip_id == trip_uuid)
+                .order_by(TripPointRow.seq.asc())
+            ).all()
+        return [
+            TripPoint(
+                id=str(r.id),
+                trip_id=str(r.trip_id),
+                seq=int(r.seq),
+                recorded_at=r.recorded_at,
+                lat=float(r.lat),
+                lng=float(r.lng),
+                elevation_m=float(r.elevation_m or 0.0),
+                accuracy_m=float(r.accuracy_m) if r.accuracy_m is not None else None,
+                speed_mps=float(r.speed_mps) if r.speed_mps is not None else None,
+            )
+            for r in rows
+        ]
+
+    def get_user_analytics(
+        self,
+        *,
+        user_id: str,
+        tz_name: str,
+        now_utc: datetime | None = None,
+    ) -> dict[str, Any]:
+        from sqlalchemy import text
+
+        from app.infra.database import session_scope
+
+        resolved_tz_name, _ = _resolve_timezone(tz_name)
+        ref_utc = now_utc or _utcnow()
+        if ref_utc.tzinfo is None:
+            ref_utc = ref_utc.replace(tzinfo=UTC)
+
+        rollup_sql = text(
+            """
+            WITH params AS (
+                SELECT
+                    CAST(:user_id AS uuid) AS uid,
+                    CAST(:tz AS text) AS tz_name,
+                    date_trunc('week', timezone(CAST(:tz AS text), CAST(:now_utc AS timestamptz)))::date AS cur_week_start,
+                    date_trunc('month', timezone(CAST(:tz AS text), CAST(:now_utc AS timestamptz)))::date AS cur_month_start
+            ),
+            trip_local AS (
+                SELECT
+                    t.id,
+                    timezone(p.tz_name, t.started_at)::date AS local_date,
+                    date_trunc('week', timezone(p.tz_name, t.started_at))::date AS week_start,
+                    COALESCE(t.distance_m, 0.0)::double precision AS distance_m,
+                    COALESCE(t.elevation_gain_m, 0.0)::double precision AS elevation_gain_m
+                FROM app.trips t
+                CROSS JOIN params p
+                WHERE t.user_id = p.uid
+                  AND t.status = 'published'
+            ),
+            badge_pts AS (
+                SELECT
+                    ub.earned_via_trip_id AS trip_id,
+                    COALESCE(SUM(ub.points_awarded), 0)::int AS points_earned
+                FROM app.user_badges ub
+                CROSS JOIN params p
+                WHERE ub.user_id = p.uid
+                  AND ub.earned_via_trip_id IS NOT NULL
+                GROUP BY ub.earned_via_trip_id
+            ),
+            week_series AS (
+                SELECT generate_series(
+                    p.cur_week_start - INTERVAL '11 weeks',
+                    p.cur_week_start,
+                    INTERVAL '1 week'
+                )::date AS week_start
+                FROM params p
+            ),
+            weekly_agg AS (
+                SELECT
+                    ws.week_start,
+                    ROUND(COALESCE(SUM(tl.distance_m), 0.0)::numeric, 2)::double precision AS distance_m,
+                    ROUND(COALESCE(SUM(tl.elevation_gain_m), 0.0)::numeric, 2)::double precision AS elevation_gain_m,
+                    COUNT(tl.id)::int AS trip_count,
+                    COALESCE(SUM(COALESCE(bp.points_earned, 0)), 0)::int AS points_earned
+                FROM week_series ws
+                LEFT JOIN trip_local tl ON tl.week_start = ws.week_start
+                LEFT JOIN badge_pts bp ON bp.trip_id = tl.id
+                GROUP BY ws.week_start
+                ORDER BY ws.week_start ASC
+            ),
+            distinct_weeks AS (
+                SELECT DISTINCT week_start FROM trip_local ORDER BY week_start ASC
+            ),
+            streak_islands AS (
+                SELECT
+                    week_start,
+                    (week_start - (ROW_NUMBER() OVER (ORDER BY week_start) * 7)::int) AS grp
+                FROM distinct_weeks
+            ),
+            streak_runs AS (
+                SELECT
+                    grp,
+                    MAX(week_start) AS run_end,
+                    COUNT(*)::int AS run_len
+                FROM streak_islands
+                GROUP BY grp
+            )
+            SELECT
+                (SELECT json_agg(row_to_json(w) ORDER BY w.week_start) FROM weekly_agg w) AS weekly_buckets,
+                COALESCE((
+                    SELECT sr.run_len
+                    FROM streak_runs sr, params p
+                    WHERE sr.run_end >= p.cur_week_start - 7
+                    ORDER BY sr.run_end DESC
+                    LIMIT 1
+                ), 0)::int AS current_streak_weeks,
+                COALESCE((SELECT MAX(run_len) FROM streak_runs), 0)::int AS longest_streak_weeks,
+                COALESCE((
+                    SELECT json_agg(DISTINCT EXTRACT(DOW FROM tl.local_date)::int ORDER BY EXTRACT(DOW FROM tl.local_date)::int)
+                    FROM trip_local tl, params p
+                    WHERE tl.week_start = p.cur_week_start
+                ), '[]'::json) AS active_weekdays_current_week,
+                COALESCE((
+                    SELECT json_agg(DISTINCT EXTRACT(DAY FROM tl.local_date)::int ORDER BY EXTRACT(DAY FROM tl.local_date)::int)
+                    FROM trip_local tl, params p
+                    WHERE date_trunc('month', tl.local_date)::date = p.cur_month_start
+                ), '[]'::json) AS active_days_current_month
+            """
+        )
+
+        with session_scope(self._session_factory, actor_id=user_id) as session:
+            row = session.execute(
+                rollup_sql,
+                {"user_id": user_id, "tz": resolved_tz_name, "now_utc": ref_utc},
+            ).mappings().one()
+
+        raw_buckets = row["weekly_buckets"] or []
+        buckets = [
+            {
+                "week_start": str(b["week_start"]),
+                "distance_m": round(float(b["distance_m"]), 2),
+                "elevation_gain_m": round(float(b["elevation_gain_m"]), 2),
+                "trip_count": int(b["trip_count"]),
+                "points_earned": int(b["points_earned"]),
+            }
+            for b in raw_buckets
+        ]
+        return {
+            "tz": resolved_tz_name,
+            "weekly_buckets": buckets,
+            "streak": {
+                "current_streak_weeks": int(row["current_streak_weeks"] or 0),
+                "longest_streak_weeks": int(row["longest_streak_weeks"] or 0),
+                "active_weekdays_current_week": [int(d) for d in (row["active_weekdays_current_week"] or [])],
+                "active_days_current_month": [int(d) for d in (row["active_days_current_month"] or [])],
+            },
+        }
+
     def delete_user_account_data(self, *, user_id: str, deleted_at: datetime) -> None:
         from sqlalchemy import delete, func, or_, select, text, update
 
@@ -2443,6 +2798,28 @@ class TripService:
         if not self._can_view(trip, viewer_id=viewer_id):
             raise ForbiddenError("You do not have permission to view this trip.")
         return self._serialize_detail(trip, viewer_id=viewer_id)
+
+    def export_trip_gpx(self, *, trip_id: str, user_id: str) -> tuple[str, str]:
+        trip = self._repo.get_trip(trip_id)
+        if trip is None:
+            raise NotFoundError("Trip not found.")
+        if trip.user_id != user_id:
+            raise ForbiddenError("Only the trip owner can export GPX data.")
+        points = self._repo.get_trip_points(trip_id=trip_id)
+        return build_gpx_xml(trip, points)
+
+    def get_user_analytics(
+        self,
+        *,
+        user_id: str,
+        tz_name: str = "UTC",
+        now_utc: datetime | None = None,
+    ) -> dict[str, Any]:
+        return self._repo.get_user_analytics(
+            user_id=user_id,
+            tz_name=tz_name,
+            now_utc=now_utc,
+        )
 
     def list_stories(
         self,

@@ -41,6 +41,7 @@ from app.api.v1.schemas import (
     UpdateProfileRequest,
     UpdateTripRequest,
     UserProfileDetailDto,
+    UserStatsResponse,
 )
 from app.core.errors import AuthenticationError, DomainError
 from app.core.logging import get_logger
@@ -324,6 +325,18 @@ async def complete_onboarding(
 @router.get("/me/board", response_model=ApiEnvelope)
 def get_my_board(request: Request, user_id: str = Depends(require_user_id)) -> ApiEnvelope:
     return _ok(request, _profile_service(request).get_board_payload(user_id))
+
+
+@router.get("/me/stats", response_model=ApiEnvelope[UserStatsResponse])
+def get_my_stats(
+    request: Request,
+    tz: str = Query(default="UTC", min_length=1, max_length=64),
+    user_id: str = Depends(require_user_id),
+) -> ApiEnvelope:
+    return _ok(
+        request,
+        _trip_service(request).get_user_analytics(user_id=user_id, tz_name=tz),
+    )
 
 
 @router.get("/me/export", response_model=ApiEnvelope)
@@ -1003,6 +1016,25 @@ def delete_trip_comment(
             comment_id=comment_id,
             user_id=user_id,
         ),
+    )
+
+
+@router.get("/trips/{trip_id}/gpx")
+def export_trip_gpx(
+    trip_id: str,
+    request: Request,
+    user_id: str = Depends(require_user_id),
+) -> Response:
+    gpx_xml, filename = _trip_service(request).export_trip_gpx(
+        trip_id=trip_id,
+        user_id=user_id,
+    )
+    return Response(
+        content=gpx_xml,
+        media_type="application/gpx+xml",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
     )
 
 

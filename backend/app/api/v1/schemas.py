@@ -443,3 +443,24 @@ class PushTokenDeleteRequest(BaseModel):
 class PushTokenResponse(BaseModel):
     registered: bool
     platform: Literal["ios", "android", "web"]
+
+
+class WeeklyStatBucketDto(BaseModel):
+    week_start: str
+    distance_m: float
+    elevation_gain_m: float
+    trip_count: int
+    points_earned: int
+
+
+class UserStreakStatsDto(BaseModel):
+    current_streak_weeks: int
+    longest_streak_weeks: int
+    active_weekdays_current_week: list[int] = Field(default_factory=list)
+    active_days_current_month: list[int] = Field(default_factory=list)
+
+
+class UserStatsResponse(BaseModel):
+    tz: str
+    weekly_buckets: list[WeeklyStatBucketDto]
+    streak: UserStreakStatsDto

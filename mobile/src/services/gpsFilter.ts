@@ -88,3 +88,143 @@ export function shouldKeepPoint(
 
   return false;
 }
+
+export const ELEVATION_HYSTERESIS_METERS = 3.0;
+export const AUTO_PAUSE_SPEED_MPS = 0.4;
+export const AUTO_PAUSE_DISPLACEMENT_M = 6;
+export const AUTO_PAUSE_DURATION_MS = 20_000;
+
+/**
+ * 3-point rolling median filter preserving endpoints to reject isolated GPS altitude spikes.
+ */
+export function medianSmoothElevations(elevations: readonly number[]): number[] {
+  const n = elevations.length;
+  if (n < 3) {
+    return elevations.map((e) => (Number.isFinite(e) ? e : 0));
+  }
+  const clean = elevations.map((e) => (Number.isFinite(e) ? e : 0));
+  const out: number[] = [clean[0]];
+  for (let i = 1; i < n - 1; i += 1) {
+    const window = [clean[i - 1], clean[i], clean[i + 1]].sort((a, b) => a - b);
+    out.push(window[1]);
+  }
+  out.push(clean[n - 1]);
+  return out;
+}
+
+/**
+ * Matches backend compute_elevation_gain_m: 3-point rolling median + 3m hysteresis threshold.
+ */
+export function computeSmoothedElevationGainM(elevations: readonly number[]): number {
+  if (elevations.length < 2) {
+    return 0;
+  }
+  const smoothed = medianSmoothElevations(elevations);
+  let gain = 0;
+  let anchorAlt = smoothed[0];
+  for (let i = 1; i < smoothed.length; i += 1) {
+    const alt = smoothed[i];
+    const delta = alt - anchorAlt;
+    if (delta >= ELEVATION_HYSTERESIS_METERS) {
+      gain += delta;
+      anchorAlt = alt;
+    } else if (delta <= -ELEVATION_HYSTERESIS_METERS) {
+      anchorAlt = alt;
+    }
+  }
+  return Math.round(gain * 100) / 100;
+}
+
+export interface AutoPauseSample extends LatLngPoint {
+  recordedAtMs: number;
+  speedMps: number | null | undefined;
+}
+
+export interface AutoPauseState {
+  isPaused: boolean;
+  anchorPoint: LatLngPoint | null;
+  stationarySinceMs: number | null;
+  movingDurationMs: number;
+  lastTickMs: number | null;
+}
+
+export function createAutoPauseState(): AutoPauseState {
+  return {
+    isPaused: false,
+    anchorPoint: null,
+    stationarySinceMs: null,
+    movingDurationMs: 0,
+    lastTickMs: null,
+  };
+}
+
+/**
+ * Pure toggleable stationary auto-pause state machine:
+ * - When disabled, clears pause state and counts all elapsed time as moving duration.
+ * - When enabled, transitions to paused if speed < 0.4 m/s and displacement < 6m for >= 20s.
+ * - Immediately resumes when movement resumes (speed >= 0.4 m/s or displacement >= 6m).
+ */
+export function evaluateAutoPause(
+  prev: AutoPauseState,
+  sample: AutoPauseSample,
+  enabled: boolean,
+): AutoPauseState {
+  const dtMs =
+    prev.lastTickMs !== null && sample.recordedAtMs > prev.lastTickMs
+      ? sample.recordedAtMs - prev.lastTickMs
+      : 0;
+
+  if (!enabled) {
+    return {
+      isPaused: false,
+      anchorPoint: { lat: sample.lat, lng: sample.lng },
+      stationarySinceMs: null,
+      movingDurationMs: prev.movingDurationMs + dtMs,
+      lastTickMs: sample.recordedAtMs,
+    };
+  }
+
+  if (prev.anchorPoint === null) {
+    return {
+      isPaused: false,
+      anchorPoint: { lat: sample.lat, lng: sample.lng },
+      stationarySinceMs: null,
+      movingDurationMs: prev.movingDurationMs,
+      lastTickMs: sample.recordedAtMs,
+    };
+  }
+
+  const displacementM = haversineMeters(prev.anchorPoint, sample);
+  const hasExplicitSpeed =
+    sample.speedMps !== null &&
+    sample.speedMps !== undefined &&
+    Number.isFinite(sample.speedMps) &&
+    sample.speedMps >= 0;
+  const impliedSpeedMps = dtMs > 0 ? displacementM / (dtMs / 1000) : 0;
+  const effectiveSpeedMps = hasExplicitSpeed ? (sample.speedMps as number) : impliedSpeedMps;
+
+  const isStationary =
+    effectiveSpeedMps < AUTO_PAUSE_SPEED_MPS && displacementM < AUTO_PAUSE_DISPLACEMENT_M;
+
+  if (!isStationary) {
+    return {
+      isPaused: false,
+      anchorPoint: { lat: sample.lat, lng: sample.lng },
+      stationarySinceMs: null,
+      movingDurationMs: prev.movingDurationMs + dtMs,
+      lastTickMs: sample.recordedAtMs,
+    };
+  }
+
+  const stationarySinceMs = prev.stationarySinceMs ?? prev.lastTickMs ?? sample.recordedAtMs;
+  const stationaryForMs = Math.max(0, sample.recordedAtMs - stationarySinceMs);
+  const shouldPause = stationaryForMs >= AUTO_PAUSE_DURATION_MS;
+
+  return {
+    isPaused: shouldPause,
+    anchorPoint: prev.anchorPoint,
+    stationarySinceMs,
+    movingDurationMs: prev.movingDurationMs + (shouldPause ? 0 : dtMs),
+    lastTickMs: sample.recordedAtMs,
+  };
+}

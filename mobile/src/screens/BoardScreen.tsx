@@ -40,7 +40,13 @@ import { SettingsModal } from '@/screens/SettingsModal';
 import { TripDetailModal } from '@/screens/TripDetailModal';
 import { triggerLightHaptic } from '@/services/shareStudio';
 import { theme } from '@/theme/tokens';
-import type { TripFeedItemDto, TripFeedResponseDto, UserProfileDetailDto } from '@/types/domain';
+import type {
+  TripFeedItemDto,
+  TripFeedResponseDto,
+  UserProfileDetailDto,
+  UserStatsResponseDto,
+  WeeklyStatBucketDto,
+} from '@/types/domain';
 
 type ProfileTab = 'progress' | 'activities' | 'gallery' | 'more';
 
@@ -71,20 +77,6 @@ function resolveBadgeMonthGroup(bucket: string | undefined): { key: string; labe
   const label = dt.toLocaleString('en-US', { month: 'long', year: 'numeric' });
   const sortTs = new Date(year, month, 1).getTime();
   return { key, label, sortTs };
-}
-
-function resolveDaysAgoFromBucket(bucket: string | undefined): number | null {
-  const raw = (bucket ?? '').trim().toLowerCase();
-  if (!raw) return null;
-  if (raw === 'recently' || raw === 'just now' || raw === 'today' || /^\d+(m|h|s)\s+ago$/.test(raw)) {
-    return 0;
-  }
-  if (raw === 'yesterday') return 1;
-  const dayMatch = raw.match(/^(\d+)d\s+ago$/);
-  if (dayMatch) return Number(dayMatch[1]);
-  const weekMatch = raw.match(/^(\d+)w\s+ago$/);
-  if (weekMatch) return Number(weekMatch[1]) * 7;
-  return null;
 }
 
 function MonthlyStreakMatrix({ activeDaysOfMonth }: { activeDaysOfMonth: Set<number> }): React.ReactElement {
@@ -132,25 +124,28 @@ function MonthlyStreakMatrix({ activeDaysOfMonth }: { activeDaysOfMonth: Set<num
   );
 }
 
-function TrendChart({ points, postsCount }: { points: number; postsCount: number }): React.ReactElement {
-  const hasData = points > 0 || postsCount > 0;
-  // Honest trend: flat baseline for past weeks until server-side weekly buckets exist,
-  // with the current week reflecting real logged points/activity.
-  const currentY = hasData ? Math.max(18, 76 - Math.min(58, Math.round(points / 4))) : 76;
-  const coords: [number, number][] = [
-    [8, 76],
-    [44, 76],
-    [80, 76],
-    [116, 76],
-    [152, 76],
-    [188, 76],
-    [224, 76],
-    [260, 76],
-    [292, currentY],
-  ];
+function TrendChart({ buckets }: { buckets: readonly WeeklyStatBucketDto[] }): React.ReactElement {
+  const safeBuckets = buckets.slice(-12);
+  const maxDistance = Math.max(100, ...safeBuckets.map((b) => b.distance_m));
+  const hasData = safeBuckets.some((b) => b.distance_m > 0 || b.trip_count > 0 || b.points_earned > 0);
+  const count = safeBuckets.length;
+  const coords: [number, number][] =
+    count === 0
+      ? [
+          [8, 76],
+          [292, 76],
+        ]
+      : safeBuckets.map((b, idx) => {
+          const x = count === 1 ? 292 : 8 + (idx / (count - 1)) * 284;
+          const ratio = Math.min(1, Math.max(0, b.distance_m / maxDistance));
+          const y = hasData ? 76 - Math.round(ratio * 58) : 76;
+          return [Math.round(x * 10) / 10, y];
+        });
 
   const linePath = coords.map(([x, y], i) => `${i === 0 ? 'M' : 'L'} ${x} ${y}`).join(' ');
-  const areaPath = `${linePath} L 292 84 L 8 84 Z`;
+  const lastX = coords[coords.length - 1]?.[0] ?? 292;
+  const firstX = coords[0]?.[0] ?? 8;
+  const areaPath = `${linePath} L ${lastX} 84 L ${firstX} 84 Z`;
 
   return (
     <View style={styles.chartSection}>
@@ -174,11 +169,15 @@ function TrendChart({ points, postsCount }: { points: number; postsCount: number
         />
         {coords.map(([x, y], idx) => (
           <Circle
-            key={idx}
+            key={safeBuckets[idx]?.week_start ?? String(idx)}
             cx={x}
             cy={y}
             r={idx === coords.length - 1 ? 4 : 3}
-            fill={idx === coords.length - 1 && hasData ? theme.colors.purple500 : theme.colors.canvas}
+            fill={
+              (safeBuckets[idx]?.trip_count ?? 0) > 0 || (idx === coords.length - 1 && hasData)
+                ? theme.colors.purple500
+                : theme.colors.canvas
+            }
             stroke={theme.colors.purple500}
             strokeWidth={1.8}
           />
@@ -209,7 +208,6 @@ export function BoardScreen(): React.ReactElement {
   const { data: quests = [] } = useQuestsQuery();
   const { data: pulse = [] } = usePulseFeedQuery();
   const gallery = board?.gallery ?? [];
-  const activity = board?.activity ?? [];
   const { showToast } = useToast();
   const [subTab, setSubTab] = useState<ProfileTab>('progress');
   const [streakView, setStreakView] = useState<'month' | 'week'>('month');
@@ -227,6 +225,8 @@ export function BoardScreen(): React.ReactElement {
   const [totalDistanceM, setTotalDistanceM] = useState<number | null>(null);
   const [followingError, setFollowingError] = useState<string | null>(null);
   const [completedTrips, setCompletedTrips] = useState<TripFeedItemDto[]>([]);
+  const [userStats, setUserStats] = useState<UserStatsResponseDto | null>(null);
+  const [statsError, setStatsError] = useState<string | null>(null);
   const [tripsError, setTripsError] = useState<string | null>(null);
   const [selectedTrip, setSelectedTrip] = useState<TripFeedItemDto | null>(null);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
@@ -268,6 +268,22 @@ export function BoardScreen(): React.ReactElement {
       });
   };
 
+  const loadUserStats = () => {
+    if (!token || demoMode) return;
+    setStatsError(null);
+    const tz =
+      typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function'
+        ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+        : 'UTC';
+    apiRequest<UserStatsResponseDto>(`/v1/me/stats?tz=${encodeURIComponent(tz)}`, { token })
+      .then((res) => setUserStats(res))
+      .catch((err) => {
+        const statusPart = err instanceof ApiError ? ` (HTTP ${err.status})` : '';
+        const detail = err instanceof Error ? err.message : 'Please try again.';
+        setStatsError(`Could not load weekly analytics${statusPart}: ${detail}`);
+      });
+  };
+
   useEffect(() => {
     if (hydrating || !token || demoMode) return;
     if (profile404IdRef.current && profile404IdRef.current !== profile?.id) {
@@ -275,6 +291,7 @@ export function BoardScreen(): React.ReactElement {
     }
     loadFollowing();
     loadCompletedTrips();
+    loadUserStats();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demoMode, hydrating, profile?.id, token]);
 
@@ -325,31 +342,14 @@ export function BoardScreen(): React.ReactElement {
 
   const todayIdx = new Date().getDay();
   const { activeDaysOfMonth, activeWeekdays } = useMemo(() => {
-    const monthDays = new Set<number>();
-    const weekDays = new Set<number>();
-    const now = new Date();
-    const curYear = now.getFullYear();
-    const curMonth = now.getMonth();
-    const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
-    const weekEnd = new Date(weekStart.getTime() + 7 * 86_400_000);
-
-    const recordBucket = (bucket: string | undefined) => {
-      const daysAgo = resolveDaysAgoFromBucket(bucket);
-      if (daysAgo === null || !Number.isFinite(daysAgo)) return;
-      const dt = new Date(now.getTime() - daysAgo * 86_400_000);
-      if (dt.getFullYear() === curYear && dt.getMonth() === curMonth) {
-        monthDays.add(dt.getDate());
-      }
-      if (dt >= weekStart && dt < weekEnd) {
-        weekDays.add(dt.getDay());
-      }
-    };
-
-    for (const post of myPosts) recordBucket(post.posted_bucket);
-    for (const trip of completedTrips) recordBucket(trip.started_bucket);
-    for (const item of activity) recordBucket(item.time_bucket);
-    return { activeDaysOfMonth: monthDays, activeWeekdays: weekDays };
-  }, [activity, completedTrips, myPosts]);
+    if (userStats) {
+      return {
+        activeDaysOfMonth: new Set<number>(userStats.streak.active_days_current_month),
+        activeWeekdays: new Set<number>(userStats.streak.active_weekdays_current_week),
+      };
+    }
+    return { activeDaysOfMonth: new Set<number>(), activeWeekdays: new Set<number>() };
+  }, [userStats]);
 
   const badgesByMonth = useMemo(() => {
     const groups = new Map<string, { label: string; sortTs: number; items: BadgeProps[] }>();
@@ -375,8 +375,9 @@ export function BoardScreen(): React.ReactElement {
 
   if (!profile) return <></>;
   const latestBadge = badges[0]?.badge ?? null;
-  const displayStreakWeeks =
-    activeWeekdays.size > 0 ? Math.max(1, profile.current_streak_weeks) : 0;
+  const displayStreakWeeks = userStats
+    ? userStats.streak.current_streak_weeks
+    : profile.current_streak_weeks;
 
   // Single source of truth: both Progress KPI and More Trophy Case read from /v1/users/me/badges.
   const earnedBadges: BadgeProps[] = badges.map((ub) => ({
@@ -537,7 +538,11 @@ export function BoardScreen(): React.ReactElement {
                 </View>
               </View>
 
-              <TrendChart points={profile.total_points} postsCount={myPosts.length} />
+              {statsError ? (
+                <ErrorBanner message={statsError} onRetry={loadUserStats} />
+              ) : null}
+
+              <TrendChart buckets={userStats?.weekly_buckets ?? []} />
             </View>
 
             {/* Card 2: Streak card with toggle between Monthly matrix and Weekly snapshot */}

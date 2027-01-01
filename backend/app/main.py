@@ -141,6 +141,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         max_requests=cfg.report_rate_limit_requests,
         window_seconds=cfg.rate_limit_window_seconds,
     )
+    gpx_rate_limiter = InMemorySlidingWindowRateLimiter(
+        max_requests=10,
+        window_seconds=cfg.rate_limit_window_seconds,
+    )
 
     app.state.settings = cfg
     app.state.store = store
@@ -321,6 +325,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         is_presign_path = path == "/v1/media/presign" and method == "POST"
         is_comment_write = path.endswith("/comments") and method == "POST"
         is_report_write = path == "/v1/reports" and method == "POST"
+        is_gpx_export = path.startswith("/v1/trips/") and path.endswith("/gpx") and method == "GET"
         is_limited = (
             path not in {"/health", "/healthz", "/readyz"}
             and (
@@ -329,6 +334,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 or (is_presign_path and not presign_rate_limiter.allow(f"presign:{client_ip}"))
                 or (is_comment_write and not comment_rate_limiter.allow(f"comment:{client_ip}"))
                 or (is_report_write and not report_rate_limiter.allow(f"report:{client_ip}"))
+                or (is_gpx_export and not gpx_rate_limiter.allow(f"gpx:{client_ip}"))
             )
         )
         if is_limited:

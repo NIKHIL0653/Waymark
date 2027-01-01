@@ -42,6 +42,11 @@ import { triggerLightHaptic } from '@/services/shareStudio';
 import { apiRequest } from '@/services/api';
 import type { TripCompleteResponseDto, TripDetailDto } from '@/types/domain';
 import {
+  AutoPauseState,
+  createAutoPauseState,
+  evaluateAutoPause,
+} from '@/services/gpsFilter';
+import {
   createLocalTrip,
   getLatestAcceptedPoint,
   getLocalTripStats,
@@ -261,6 +266,8 @@ export function CheckInModal({
   const [gpsStatus, setGpsStatus] = useState<'idle' | 'searching' | 'locked' | 'unavailable'>('idle');
   const [, setLocationVerified] = useState(false);
   const [trackingWarning, setTrackingWarning] = useState<string | null>(null);
+  const [autoPauseEnabled, setAutoPauseEnabled] = useState<boolean>(true);
+  const [autoPauseState, setAutoPauseState] = useState<AutoPauseState>(() => createAutoPauseState());
   const [tripStats, setTripStats] = useState<LocalTripStats | null>(null);
   const [finishingTrip, setFinishingTrip] = useState(false);
   const [postTripResult, setPostTripResult] = useState<{
@@ -295,6 +302,39 @@ export function CheckInModal({
   const handledReviewTripIdRef = useRef<string | null>(null);
   const activeReviewTripIdRef = useRef<string | null>(null);
   const wasVisibleRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!recording) {
+      setAutoPauseState(createAutoPauseState());
+      return;
+    }
+    const nowMs = Date.now();
+    const latest = routePoints[routePoints.length - 1];
+    if (!latest) {
+      setAutoPauseState((prev) => {
+        const dtMs = prev.lastTickMs !== null && nowMs > prev.lastTickMs ? nowMs - prev.lastTickMs : 0;
+        return {
+          ...prev,
+          isPaused: false,
+          movingDurationMs: prev.movingDurationMs + dtMs,
+          lastTickMs: nowMs,
+        };
+      });
+      return;
+    }
+    setAutoPauseState((prev) =>
+      evaluateAutoPause(
+        prev,
+        {
+          lat: latest.lat,
+          lng: latest.lng,
+          recordedAtMs: nowMs,
+          speedMps: null,
+        },
+        autoPauseEnabled,
+      ),
+    );
+  }, [autoPauseEnabled, elapsedSeconds, recording, routePoints]);
 
   useEffect(() => {
     const unsub = subscribeTripSyncStatus(setSyncSnapshot);
@@ -938,12 +978,20 @@ export function CheckInModal({
                 <View
                   style={[
                     styles.statusDot,
-                    { backgroundColor: recording ? theme.colors.purple500 : theme.colors.ink400 },
+                    {
+                      backgroundColor: recording
+                        ? autoPauseState.isPaused
+                          ? theme.colors.warning
+                          : theme.colors.purple500
+                        : theme.colors.ink400,
+                    },
                   ]}
                 />
                 <Text style={styles.statusText}>
                   {recording
-                    ? `Live · ${formatDuration(elapsedSeconds)}`
+                    ? autoPauseState.isPaused
+                      ? `Auto-paused · ${formatDuration(elapsedSeconds)}`
+                      : `Live · ${formatDuration(elapsedSeconds)}`
                     : gpsStatus === 'locked'
                       ? 'GPS ready'
                       : 'Ready'}
@@ -1197,7 +1245,11 @@ export function CheckInModal({
                 <View style={styles.statBox}>
                   <Text style={styles.eyebrow}>DURATION</Text>
                   <Text style={styles.statNum} numberOfLines={1} adjustsFontSizeToFit>
-                    {formatDuration(elapsedSeconds)}
+                    {formatDuration(
+                      recording
+                        ? Math.floor(autoPauseState.movingDurationMs / 1000)
+                        : elapsedSeconds,
+                    )}
                   </Text>
                 </View>
                 <View style={styles.statDivider} />
@@ -1214,6 +1266,23 @@ export function CheckInModal({
                     {activeQuest ? `${activeQuest.cleared_spots}/${activeQuest.total_spots}` : '0/0'}
                   </Text>
                 </View>
+              </View>
+
+              <View style={styles.syncRow}>
+                <AppText variant="caption" color="secondary" style={styles.syncLabel}>
+                  Auto-pause when stationary (20s)
+                </AppText>
+                <Switch
+                  value={autoPauseEnabled}
+                  onValueChange={(next) => {
+                    setAutoPauseEnabled(next);
+                    if (!next) {
+                      setAutoPauseState((prev) => ({ ...prev, isPaused: false, stationarySinceMs: null }));
+                    }
+                  }}
+                  trackColor={{ false: theme.colors.ink200, true: theme.colors.purple500 }}
+                  accessibilityLabel="Toggle stationary auto-pause"
+                />
               </View>
 
               {snaps.length > 0 ? (

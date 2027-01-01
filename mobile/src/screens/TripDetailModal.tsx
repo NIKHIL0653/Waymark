@@ -3,13 +3,15 @@ import {
   ActivityIndicator,
   Image,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Globe, Lock, MoreVertical, Share2, Trash2, Users, X } from 'lucide-react-native';
+import { Download, Globe, Lock, MoreVertical, Share2, Trash2, Users, X } from 'lucide-react-native';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
 import { LiveMapView } from '@/components/ui/LiveMapView';
@@ -87,6 +89,7 @@ export function TripDetailModal({
   const [shareOpen, setShareOpen] = useState(false);
   const [updatingVis, setUpdatingVis] = useState(false);
   const [ownerMenuOpen, setOwnerMenuOpen] = useState(false);
+  const [exportingGpx, setExportingGpx] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [authorProfileHandle, setAuthorProfileHandle] = useState<string | null>(null);
@@ -99,6 +102,60 @@ export function TripDetailModal({
         ? trip.author_id === profile.id
         : Boolean(trip.author_handle && profile.handle && trip.author_handle === profile.handle)),
   );
+
+  const handleExportGpx = async () => {
+    if (!trip || exportingGpx || !token) return;
+    setExportingGpx(true);
+    setOwnerMenuOpen(false);
+    try {
+      const apiBase = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8000';
+      const res = await fetch(`${apiBase}/v1/trips/${encodeURIComponent(trip.id)}/gpx`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/gpx+xml',
+        },
+      });
+      if (!res.ok) {
+        throw new Error(`Export failed (HTTP ${res.status})`);
+      }
+      const gpxXml = await res.text();
+      const safeSlug =
+        trip.title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 48) || trip.id.slice(0, 8);
+      const filename = `waymark-${safeSlug}.gpx`;
+
+      if (Platform.OS === 'web' && typeof document !== 'undefined' && typeof Blob !== 'undefined') {
+        const blob = new Blob([gpxXml], { type: 'application/gpx+xml;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+      } else {
+        await Share.share({ title: filename, message: gpxXml });
+      }
+      showToast({
+        kind: 'success',
+        title: 'GPX exported',
+        description: filename,
+      });
+    } catch (err) {
+      showToast({
+        kind: 'error',
+        title: 'Could not export GPX',
+        description: err instanceof Error ? err.message : 'Please try again.',
+      });
+    } finally {
+      setExportingGpx(false);
+    }
+  };
 
   const handleDeleteTrip = async () => {
     if (!trip || deleting) return;
@@ -287,6 +344,18 @@ export function TripDetailModal({
           {/* Owner 3-dots Dropdown Menu */}
           {ownerMenuOpen && trip && isOwner ? (
             <View style={[styles.ownerMenuCard, { top: topInset + 46 }]}>
+              <Pressable
+                onPress={() => void handleExportGpx()}
+                disabled={exportingGpx}
+                style={({ pressed }) => [styles.ownerMenuItem, pressed && { opacity: 0.72 }]}
+                accessibilityRole="button"
+                accessibilityLabel="Export GPX"
+              >
+                <Download size={16} color={theme.colors.textPrimary} strokeWidth={2} />
+                <AppText variant="body">
+                  {exportingGpx ? 'Exporting...' : 'Export GPX'}
+                </AppText>
+              </Pressable>
               <Pressable
                 onPress={() => {
                   setOwnerMenuOpen(false);

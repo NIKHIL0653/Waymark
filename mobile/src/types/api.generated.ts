@@ -208,6 +208,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get My Stats */
+        get: operations["get_my_stats_v1_me_stats_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/export": {
         parameters: {
             query?: never;
@@ -982,6 +999,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/trips/{trip_id}/gpx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Trip Gpx */
+        get: operations["export_trip_gpx_v1_trips__trip_id__gpx_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/trips/{trip_id}": {
         parameters: {
             query?: never;
@@ -1146,6 +1180,18 @@ export interface components {
             /** Ok */
             ok: boolean;
             data?: components["schemas"]["UserProfileDetailDto"] | null;
+            /** Error */
+            error?: {
+                [key: string]: string;
+            } | null;
+            /** Request Id */
+            request_id: string;
+        };
+        /** ApiEnvelope[UserStatsResponse] */
+        ApiEnvelope_UserStatsResponse_: {
+            /** Ok */
+            ok: boolean;
+            data?: components["schemas"]["UserStatsResponse"] | null;
             /** Error */
             error?: {
                 [key: string]: string;
@@ -1832,6 +1878,25 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
+        /** UserStatsResponse */
+        UserStatsResponse: {
+            /** Tz */
+            tz: string;
+            /** Weekly Buckets */
+            weekly_buckets: components["schemas"]["WeeklyStatBucketDto"][];
+            streak: components["schemas"]["UserStreakStatsDto"];
+        };
+        /** UserStreakStatsDto */
+        UserStreakStatsDto: {
+            /** Current Streak Weeks */
+            current_streak_weeks: number;
+            /** Longest Streak Weeks */
+            longest_streak_weeks: number;
+            /** Active Weekdays Current Week */
+            active_weekdays_current_week?: number[];
+            /** Active Days Current Month */
+            active_days_current_month?: number[];
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -1844,6 +1909,19 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** WeeklyStatBucketDto */
+        WeeklyStatBucketDto: {
+            /** Week Start */
+            week_start: string;
+            /** Distance M */
+            distance_m: number;
+            /** Elevation Gain M */
+            elevation_gain_m: number;
+            /** Trip Count */
+            trip_count: number;
+            /** Points Earned */
+            points_earned: number;
         };
     };
     responses: never;
@@ -2191,6 +2269,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiEnvelope"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_my_stats_v1_me_stats_get: {
+        parameters: {
+            query?: {
+                tz?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_UserStatsResponse_"];
                 };
             };
             /** @description Validation Error */
@@ -3977,6 +4088,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiEnvelope"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_trip_gpx_v1_trips__trip_id__gpx_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                trip_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

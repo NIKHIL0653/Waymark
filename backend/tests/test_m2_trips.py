@@ -232,7 +232,7 @@ def test_polyline_simplification_length_and_elevation_threshold() -> None:
     # kept by detail (0.00005), simplified away by feed (0.0005).
     points = []
     elevations = [100.0, 101.2, 102.0, 106.0, 107.5, 110.5, 109.0, 111.0, 111.5, 116.5]
-    # Positive deltas >= 2.0: (106-102=4.0), (110.5-107.5=3.0), (111-109=2.0), (116.5-111.5=5.0) => 14.0m
+    # M7.8 3-point median + 3.0m hysteresis sums the true climb 100.0 -> 116.5 => 16.5m
     for idx, alt in enumerate(elevations):
         lat = 38.70 + idx * 0.001
         lng = -9.14 + (0.0002 if idx % 2 == 1 else -0.0002)
@@ -251,7 +251,7 @@ def test_polyline_simplification_length_and_elevation_threshold() -> None:
     trip = comp.json()["data"]["trip"]
     assert trip["status"] == "published"
     assert trip["distance_m"] > 500
-    assert trip["elevation_gain_m"] == 14.0
+    assert trip["elevation_gain_m"] == 16.5
     assert trip["feed_polyline"]
     assert trip["detail_polyline"]
     assert trip["feed_polyline"] == trip["detail_polyline"]
