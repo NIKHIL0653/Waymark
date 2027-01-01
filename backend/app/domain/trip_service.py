@@ -291,6 +291,7 @@ class TripRepository(Protocol):
         include_private: bool,
         include_followers: bool,
         limit: int = 20,
+        offset: int = 0,
     ) -> list[Trip]: ...
 
     def list_stories(
@@ -762,6 +763,7 @@ class InMemoryTripRepository:
         include_private: bool,
         include_followers: bool,
         limit: int = 20,
+        offset: int = 0,
     ) -> list[Trip]:
         with self._store.lock:
             visible = [
@@ -780,7 +782,8 @@ class InMemoryTripRepository:
                 )
             ]
         visible.sort(key=lambda t: (t.started_at, t.id), reverse=True)
-        return visible[: max(1, min(limit, 50))]
+        start = max(0, offset)
+        return visible[start : start + max(1, min(limit, 50))]
 
     def list_stories(
         self,
@@ -1671,6 +1674,7 @@ class PostGISTripRepository:
         include_private: bool,
         include_followers: bool,
         limit: int = 20,
+        offset: int = 0,
     ) -> list[Trip]:
         from sqlalchemy import or_, select
 
@@ -1682,6 +1686,7 @@ class PostGISTripRepository:
         except ValueError:
             return []
         effective_limit = max(1, min(limit, 50))
+        effective_offset = max(0, offset)
         with session_scope(self._session_factory) as session:
             filters: list[Any] = [TripRow.user_id == owner_uuid]
             if not include_private:
@@ -1697,6 +1702,7 @@ class PostGISTripRepository:
                     select(TripRow)
                     .where(*filters)
                     .order_by(TripRow.started_at.desc(), TripRow.id.desc())
+                    .offset(effective_offset)
                     .limit(effective_limit)
                 )
                 .scalars()
@@ -1922,7 +1928,7 @@ class PostGISTripRepository:
         return out
 
     def delete_user_account_data(self, *, user_id: str, deleted_at: datetime) -> None:
-        from sqlalchemy import delete, func, or_, select, update
+        from sqlalchemy import delete, func, or_, select, text, update
 
         from app.infra.database import session_scope
         from app.infra.db_models import (
@@ -2019,6 +2025,18 @@ class PostGISTripRepository:
                     update(TripRow)
                     .where(TripRow.id.in_(commented_trip_ids))
                     .values(comment_count=comment_count_subq)
+                )
+
+            # Remove any legacy auth_accounts rows for this user if the table exists.
+            auth_table_rows: Sequence[Any] = (
+                session.execute(text("SELECT to_regclass('app.auth_accounts') IS NOT NULL"))
+                .scalars()
+                .all()
+            )
+            if auth_table_rows and bool(auth_table_rows[0]):
+                session.execute(
+                    text("DELETE FROM app.auth_accounts WHERE user_id = :uid"),
+                    {"uid": user_uuid},
                 )
 
             # Remove the user profile row so any remaining FK ON DELETE CASCADE tables clean up atomically.

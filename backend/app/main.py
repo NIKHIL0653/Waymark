@@ -305,6 +305,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
     )
 
+    def _security_headers(req_id: str) -> dict[str, str]:
+        headers = {
+            "X-Request-ID": req_id,
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+        }
+        if cfg.env == "production":
+            headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        return headers
+
     @app.middleware("http")
     async def observability_and_rate_limit(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
@@ -355,12 +367,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "error": {"code": "rate_limited", "message": "Too many requests. Please slow down."},
                     "request_id": req_id,
                 },
-                headers={
-                    "X-Request-ID": req_id,
-                    "X-Content-Type-Options": "nosniff",
-                    "X-Frame-Options": "DENY",
-                    "Referrer-Policy": "no-referrer",
-                },
+                headers=_security_headers(req_id),
             )
 
         should_persist = request.method in {"POST", "DELETE", "PUT", "PATCH"} and (
@@ -418,20 +425,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                 },
                                 "request_id": req_id,
                             },
-                            headers={
-                                "X-Request-ID": req_id,
-                                "X-Content-Type-Options": "nosniff",
-                                "X-Frame-Options": "DENY",
-                                "Referrer-Policy": "no-referrer",
-                            },
+                            headers=_security_headers(req_id),
                         )
         else:
             response = await call_next(request)
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
-        response.headers["X-Request-ID"] = req_id
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "no-referrer"
+        for header_name, header_val in _security_headers(req_id).items():
+            response.headers[header_name] = header_val
         user_id = getattr(request.state, "user_id", None)
         logger.info(
             "http_request",

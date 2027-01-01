@@ -63,10 +63,33 @@ jobs:
         working-directory: mobile
     steps:
       - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: mobile/package-lock.json
       - run: npm ci --no-audit --no-fund
+      - name: Verify OpenAPI TypeScript parity (offline)
+        working-directory: .
+        env:
+          ENV: test
+        run: |
+          unset DATABASE_URL
+          (cd backend && uv run python -c "import json; from pathlib import Path; from app.main import app; Path('/tmp/waymark_openapi_ci.json').write_text(json.dumps(app.openapi(), indent=2), encoding='utf-8')")
+          (cd mobile && npx openapi-typescript /tmp/waymark_openapi_ci.json -o /tmp/waymark_api_generated_ci.ts)
+          diff -u --strip-trailing-cr mobile/src/types/api.generated.ts /tmp/waymark_api_generated_ci.ts
       - run: npx tsc --noEmit
+      - name: Mobile regression tests
+        run: node --experimental-strip-types --test tests/p1_regressions.test.mjs
+      - name: Web bundle export & native-leak scan
+        env:
+          EXPO_NO_TELEMETRY: "1"
+        run: |
+          npx expo export --platform web
+          if grep -Eq 'ExpoSQLite|TaskManager|RNShare' dist/_expo/static/js/web/*.js; then
+            echo "ERROR: Forbidden native module leaked into web bundle."
+            exit 1
+          fi

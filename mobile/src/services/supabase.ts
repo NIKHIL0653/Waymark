@@ -7,6 +7,7 @@ export interface SupabaseAuthSession {
   user: {
     id: string;
     email?: string;
+    identities?: unknown[];
     user_metadata?: { full_name?: string; name?: string };
   };
 }
@@ -42,6 +43,12 @@ async function authFetch<T>(path: string, body?: Record<string, unknown>, bearer
     const text = await res.text();
     const data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
     if (!res.ok) {
+      if (res.status === 429) {
+        throw new SupabaseAuthError(
+          'Too many email requests right now. Please wait a minute and try again.',
+          429,
+        );
+      }
       const msg = String(data.msg || data.error_description || data.message || `Auth failed (HTTP ${res.status})`);
       throw new SupabaseAuthError(msg, res.status);
     }
@@ -66,6 +73,17 @@ export async function supabaseSignUp(
     password,
     data: { full_name: displayName.trim() },
   });
+  // Supabase returns HTTP 200 with an empty identities array when an email is already registered.
+  if (
+    data.user &&
+    Array.isArray(data.user.identities) &&
+    data.user.identities.length === 0
+  ) {
+    throw new SupabaseAuthError(
+      'An account with this email already exists. Please log in instead.',
+      409,
+    );
+  }
   const session: SupabaseAuthSession | null =
     data.session ??
     (data.access_token && data.refresh_token && data.user

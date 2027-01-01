@@ -18,7 +18,7 @@ import { ShieldCheck, X } from 'lucide-react-native';
 import { DEMO_MODE_ENABLED, useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { isOAuthConfigured, OAuthProvider } from '@/services/oauth';
-import { isSupabaseAuthConfigured } from '@/services/supabase';
+import { isSupabaseAuthConfigured, SupabaseAuthError } from '@/services/supabase';
 import { BrandSplashMark } from '@/screens/SplashScreen';
 import { PRIVACY_POLICY_URL, TERMS_URL } from '@/screens/SettingsModal';
 import { Button, InputField } from '@/components/ui/Primitives';
@@ -297,9 +297,23 @@ export function AuthScreen({
           await signup(cleanEmail, password, derivedName);
         } catch (err) {
           const code = (err as { code?: string })?.code;
-          if (code === 'email_taken') {
+          const status = err instanceof SupabaseAuthError ? err.status : (err as { status?: number })?.status;
+          if (code === 'email_taken' || status === 409) {
             setPassword('');
             setMode('login');
+            showToast({
+              kind: 'info',
+              title: 'Account already exists',
+              description: 'Sign in with your password instead.',
+            });
+            return;
+          }
+          if (status === 429) {
+            showToast({
+              kind: 'warning',
+              title: 'Email limit reached',
+              description: 'Too many signup emails were sent. Please wait a minute and retry.',
+            });
             return;
           }
           throw err;

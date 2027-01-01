@@ -1,11 +1,17 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
-import { ApiError, apiRequest, pingBackend, setTokenRefreshHandler } from '@/services/api';
+import {
+  ApiError,
+  apiRequest,
+  isExplicitAuthRevocationError,
+  pingBackend,
+  setTokenRefreshHandler,
+} from '@/services/api';
 import { MediaUploadError, MediaUploadState, uploadMediaBlobPresigned, uploadMediaPresigned } from '@/services/mediaUpload';
 import {
   isSupabaseAuthConfigured,
-  SupabaseAuthError,
   supabaseRefresh,
   supabaseSignIn,
   supabaseSignOut,
@@ -150,9 +156,10 @@ interface AppContextValue extends PersistedState {
   toggleKudos: (postId: string) => Promise<void>;
   toggleBookmark: (questId: string) => Promise<void>;
   refreshFeed: () => Promise<void>;
+  setFeedPollingActive: (active: boolean) => void;
   createParty: (title: string, questId: string, mode: PartyMode) => Promise<void>;
   updateProfile: (payload: UpdateProfileRequestDto) => Promise<void>;
-  exportMyData: () => string;
+  exportMyData: () => Promise<string>;
   signOut: () => Promise<void>;
   deleteAccount: () => Promise<void>;
 }
@@ -195,6 +202,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const [pendingWelcome, setPendingWelcome] = useState(false);
   const flushingRef = useRef(false);
   const kudosInFlightRef = useRef<Set<string>>(new Set());
+  const [feedPollingActive, setFeedPollingActive] = useState(true);
 
   const dismissPendingReview = useCallback(async (localTripId: string) => {
     await updateLocalTripStatus(localTripId, 'completed', {
@@ -248,12 +256,25 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
           refreshToken: refreshed.refresh_token,
         });
         return refreshed.access_token;
-      } catch {
+      } catch (refreshErr) {
+        if (isExplicitAuthRevocationError(refreshErr)) {
+          await AsyncStorage.removeItem(STORAGE_KEY);
+          await clearOfflineQueue();
+          setPendingWelcome(false);
+          setPendingOfflineCount(0);
+          setSyncError(null);
+          setState(DEFAULT_STATE);
+          showToast({
+            kind: 'info',
+            title: 'Session expired',
+            description: 'Please sign in again.',
+          });
+        }
         return null;
       }
     });
     return () => setTokenRefreshHandler(null);
-  }, [persist]);
+  }, [persist, showToast]);
 
   useEffect(() => {
     let active = true;
@@ -313,13 +334,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
                     await persist(nextHydrated);
                   }
                 } catch (refreshErr) {
-                  const isExplicitAuthFailure =
-                    (refreshErr instanceof ApiError &&
-                      (refreshErr.status === 401 || refreshErr.status === 403)) ||
-                    (refreshErr instanceof SupabaseAuthError &&
-                      (refreshErr.status === 400 ||
-                        refreshErr.status === 401 ||
-                        refreshErr.status === 403));
+                  // Only clear session & offline queue on explicit 401/403 revocation; never wipe on
+                  // transient network drops, timeouts, 5xx, or HTTP 400 refresh glitches.
+                  const isExplicitAuthFailure = isExplicitAuthRevocationError(refreshErr);
                   if (isExplicitAuthFailure) {
                     await AsyncStorage.removeItem(STORAGE_KEY);
                     await clearOfflineQueue();
@@ -1041,12 +1058,66 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   }, []);
 
   useEffect(() => {
-    if (!state.token || state.demoMode) return;
-    const id = setInterval(() => {
-      void refreshFeed();
-    }, 15_000);
-    return () => clearInterval(id);
-  }, [refreshFeed, state.demoMode, state.token]);
+    if (!state.token || state.demoMode || !feedPollingActive) return;
+
+    let cancelled = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    let appActive = AppState.currentState === 'active';
+
+    const isWebVisible = () =>
+      typeof document === 'undefined' || document.visibilityState === 'visible';
+
+    const clearTimer = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    const scheduleNext = () => {
+      clearTimer();
+      if (cancelled || !appActive || !isWebVisible()) return;
+      const jitterMs = Math.floor(Math.random() * 10_000);
+      timerId = setTimeout(() => {
+        if (cancelled || !appActive || !isWebVisible()) return;
+        void refreshFeed().finally(() => {
+          scheduleNext();
+        });
+      }, 60_000 + jitterMs);
+    };
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      appActive = nextState === 'active';
+      if (appActive && isWebVisible()) {
+        scheduleNext();
+      } else {
+        clearTimer();
+      }
+    });
+
+    const onVisibilityChange = () => {
+      if (appActive && isWebVisible()) {
+        scheduleNext();
+      } else {
+        clearTimer();
+      }
+    };
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+
+    scheduleNext();
+
+    return () => {
+      cancelled = true;
+      clearTimer();
+      appStateSub.remove();
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+    };
+  }, [feedPollingActive, refreshFeed, state.demoMode, state.token]);
 
   const toggleBookmark = useCallback(
     async (questId: string) => {
@@ -1136,20 +1207,24 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     [persist, showToast, state.demoMode, state.token],
   );
 
-  const exportMyData = useCallback(
-    () =>
-      JSON.stringify(
-        {
-          profile: state.profile,
-          badges_count: state.badges.length,
-          snaps_count: state.gallery.length,
-          activity_count: state.activity.length,
-        },
-        null,
-        2,
-      ),
-    [state],
-  );
+  const exportMyData = useCallback(async (): Promise<string> => {
+    if (state.token && !state.demoMode) {
+      const serverExport = await apiRequest<Record<string, unknown>>('/v1/me/export', {
+        token: state.token,
+      });
+      return JSON.stringify(serverExport, null, 2);
+    }
+    return JSON.stringify(
+      {
+        profile: state.profile,
+        badges_count: state.badges.length,
+        snaps_count: state.gallery.length,
+        activity_count: state.activity.length,
+      },
+      null,
+      2,
+    );
+  }, [state]);
 
   const signOut = useCallback(async () => {
     if (state.token && state.authProvider === 'supabase' && isSupabaseAuthConfigured()) {
@@ -1330,6 +1405,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         toggleKudos,
         toggleBookmark,
         refreshFeed,
+        setFeedPollingActive,
         createParty,
         updateProfile,
         exportMyData,
