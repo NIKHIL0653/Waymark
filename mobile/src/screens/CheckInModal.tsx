@@ -199,6 +199,13 @@ export function CheckInModal({
   const handledReviewTripIdRef = useRef<string | null>(null);
   const activeReviewTripIdRef = useRef<string | null>(null);
   const wasVisibleRef = useRef<boolean>(false);
+  const onCloseRef = useRef(onClose);
+  const showToastRef = useRef(showToast);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+    showToastRef.current = showToast;
+  }, [onClose, showToast]);
 
   useEffect(() => {
     if (!recording) {
@@ -309,52 +316,86 @@ export function CheckInModal({
     setExitPromptOpen(false);
     setStep('record');
 
-    // Immediately fetch user's real GPS position on open so the map centers on THEM
+    // Immediately fetch user's real GPS position on open so the map centers on THEM.
+    // Only redirect back to the previous page when permission is explicitly denied.
     if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.geolocation) {
+      let active = true;
       setGpsStatus('searching');
+
+      const handleSuccess = (pos: GeolocationPosition) => {
+        if (!active) return;
+        setLastCoords({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracyMeters: pos.coords.accuracy ?? 15,
+          isMockLocation: false,
+          heading:
+            typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading)
+              ? pos.coords.heading
+              : null,
+        });
+        setGpsStatus('locked');
+      };
+
+      const handleDenied = () => {
+        if (!active) return;
+        setGpsStatus('unavailable');
+        showToastRef.current({
+          kind: 'warning',
+          title: 'Location required',
+          description: 'Allow location access to record a trip or use the map.',
+        });
+        onCloseRef.current();
+      };
+
       navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          setLastCoords({
-            lat: pos.coords.latitude,
-            lng: pos.coords.longitude,
-            accuracyMeters: pos.coords.accuracy ?? 15,
-            isMockLocation: false,
-            heading:
-              typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading)
-                ? pos.coords.heading
-                : null,
-          });
-          setGpsStatus('locked');
-        },
-        () => {
-          setGpsStatus('unavailable');
-          showToast({
-            kind: 'warning',
-            title: 'Location required',
-            description: 'Allow location access to record a trip or use the map.',
-          });
-          onClose();
+        handleSuccess,
+        (err) => {
+          if (!active) return;
+          if (err && err.code === 1) {
+            handleDenied();
+            return;
+          }
+          // Non-permission failure (timeout/unavailable on desktop web): fall back to coarse location
+          navigator.geolocation.getCurrentPosition(
+            handleSuccess,
+            (fallbackErr) => {
+              if (!active) return;
+              if (fallbackErr && fallbackErr.code === 1) {
+                handleDenied();
+                return;
+              }
+              setGpsStatus('unavailable');
+            },
+            { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 },
+          );
         },
         { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 },
       );
+
+      return () => {
+        active = false;
+      };
     } else if (Platform.OS !== 'web') {
+      let active = true;
       setGpsStatus('searching');
       Location.requestForegroundPermissionsAsync()
         .then(({ status }) => {
+          if (!active) return null;
           if (status !== 'granted') {
             setGpsStatus('unavailable');
-            showToast({
+            showToastRef.current({
               kind: 'warning',
               title: 'Location required',
               description: 'Allow location access to record a trip or use the map.',
             });
-            onClose();
+            onCloseRef.current();
             return null;
           }
           return Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
         })
         .then((loc) => {
-          if (!loc) return;
+          if (!active || !loc) return;
           setLastCoords({
             lat: loc.coords.latitude,
             lng: loc.coords.longitude,
@@ -368,24 +409,16 @@ export function CheckInModal({
           setGpsStatus('locked');
         })
         .catch(() => {
+          if (!active) return;
           setGpsStatus('unavailable');
-          showToast({
-            kind: 'warning',
-            title: 'Location unavailable',
-            description: 'Enable location services to continue.',
-          });
-          onClose();
         });
+      return () => {
+        active = false;
+      };
     } else {
       setGpsStatus('unavailable');
-      showToast({
-        kind: 'warning',
-        title: 'Location unavailable',
-        description: 'Your browser does not support geolocation.',
-      });
-      onClose();
     }
-  }, [initialQuestId, initialSpotId, onClose, recording, showToast, visible]);
+  }, [initialQuestId, initialSpotId, recording, visible]);
 
   const activeQuest = isFreeWalk ? null : (quests.find((q) => q.id === questId) ?? quests[0] ?? null);
   const activeSpot = isFreeWalk
