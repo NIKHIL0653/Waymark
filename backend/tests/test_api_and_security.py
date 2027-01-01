@@ -448,7 +448,7 @@ def test_onboarding_persists_coarse_home_location_and_filters_quests_by_proximit
     # User 1 in Kolkata (near Neighbourhood Quest at 22.527, 88.388)
     s1 = client.post(
         "/v1/auth/signup",
-        json={"email": "kol@example.com", "password": "strongpassword1", "display_name": "Kolkata User"},
+        json={"email": "kol@example.com", "password": "StrongPassword1!", "display_name": "Kolkata User"},
     )
     t1 = s1.json()["data"]["access_token"]
     h1 = {"Authorization": f"Bearer {t1}"}
@@ -468,7 +468,7 @@ def test_onboarding_persists_coarse_home_location_and_filters_quests_by_proximit
     assert o1.status_code == 200
     assert o1.json()["data"]["onboarding_completed"] is True
     # Subsequent login must report onboarding_completed=True so onboarding never restarts
-    l1 = client.post("/v1/auth/login", json={"email": "kol@example.com", "password": "strongpassword1"})
+    l1 = client.post("/v1/auth/login", json={"email": "kol@example.com", "password": "StrongPassword1!"})
     assert l1.status_code == 200
     assert l1.json()["data"]["onboarding_completed"] is True
 
@@ -496,7 +496,7 @@ def test_onboarding_persists_coarse_home_location_and_filters_quests_by_proximit
     # and explicit ?radius_km=50 returns [] as expected.
     s2 = client.post(
         "/v1/auth/signup",
-        json={"email": "blr@example.com", "password": "strongpassword1", "display_name": "Bengaluru User"},
+        json={"email": "blr@example.com", "password": "StrongPassword1!", "display_name": "Bengaluru User"},
     )
     t2 = s2.json()["data"]["access_token"]
     h2 = {"Authorization": f"Bearer {t2}"}

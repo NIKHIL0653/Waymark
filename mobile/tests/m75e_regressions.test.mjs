@@ -49,7 +49,7 @@ test('TripDetailModal uses SafeArea insets for edge-to-edge compliance', () => {
 
 test('OnboardingScreen defaults to private and removes seed/Nominatim dependencies', () => {
   const source = readSrc('screens/OnboardingScreen.tsx');
-  assert.match(source, /useState<PulseVisibility>\('private'\)/);
+  assert.match(source, /pulse_visibility:\s*'private'/);
   assert.doesNotMatch(source, /@\/data\/seed/);
   assert.doesNotMatch(source, /nominatim\.openstreetmap\.org/);
   assert.match(source, /\/v1\/meta\/options/);

@@ -157,8 +157,9 @@ test('RouteMapPreview renders two-layer stack (RoutePolyline underneath + overla
   assert.doesNotMatch(preview, /maplibre-gl/);
 
   const pulse = readSrc('screens/PulseScreen.tsx');
-  assert.match(pulse, /encodedPolyline=\{trip\.feed_polyline\}/);
-  assert.match(pulse, /mapSnapshotUrl=\{trip\.map_snapshot_url\}/);
-  assert.match(pulse, /Number\.isFinite\(trip\.distance_m\)/);
+  const tripCard = readSrc('features/feed/TripFeedCard.tsx');
+  assert.match(tripCard, /encodedPolyline=\{trip\.feed_polyline\}/);
+  assert.match(tripCard, /mapSnapshotUrl=\{trip\.map_snapshot_url\}/);
+  assert.match(tripCard, /Number\.isFinite\(trip\.distance_m\)/);
   assert.match(pulse, /navigation\.navigate\('TripDetail',/);
 });

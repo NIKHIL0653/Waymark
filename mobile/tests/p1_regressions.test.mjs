@@ -180,11 +180,15 @@ test('M5.5: shouldKeepPoint enforces 25m accuracy cap and rejects multipath spee
 // P1 #1/#2/#3: BoardScreen uses server-side scope=mine without client-side handle filtering
 test('M5.5 P1 #1: BoardScreen uses scope=mine, uses feed_polyline, and surfaces tripsError', () => {
   const boardSrc = readMobileFile('src/screens/BoardScreen.tsx');
+  const viewSrc = readMobileFile('src/features/profile/ProfileView.tsx');
   assert.match(boardSrc, /\/v1\/trips\/feed\?scope=mine&limit=20/);
   assert.doesNotMatch(boardSrc, /items\.filter\(\(t\) => t\.author_handle === profile\.handle\)/);
   assert.match(boardSrc, /setTripsError\(/);
-  assert.match(boardSrc, /<ErrorBanner message=\{tripsError\} onRetry=\{loadCompletedTrips\} \/>/);
+  assert.match(boardSrc, /tripsError=\{tripsError\}/);
+  assert.match(boardSrc, /onRetryTrips=\{loadCompletedTrips\}/);
+  assert.match(viewSrc, /<ErrorBanner message=\{tripsError\} onRetry=\{onRetryTrips\} \/>/);
   assert.doesNotMatch(boardSrc, /trip\.detail_polyline/);
+  assert.doesNotMatch(viewSrc, /trip\.detail_polyline/);
 });
 
 // P1 #2: Generated OpenAPI types include trip DTOs and domain.ts aliases them
@@ -221,9 +225,9 @@ test('M6 P1 #1: AuthContext.updateProfile gates local fallback on current.demoMo
   assert.match(ctxSrc, /if \(!current\.token\) \{\s*throw new Error\(/);
 });
 
-// M6 P1 #4: BoardScreen preserves the More profile sub-tab and account controls
+// M6 P1 #4: ProfileView preserves the More profile sub-tab and account controls
 test('M6 P1 #4: BoardScreen preserves More sub-tab with Export my data, Sign out, and Delete account', () => {
-  const boardSrc = readMobileFile('src/screens/BoardScreen.tsx');
+  const boardSrc = readMobileFile('src/features/profile/ProfileView.tsx');
   assert.match(boardSrc, /\['more',\s*'More',\s*Menu\]/);
   assert.match(boardSrc, /subTab === 'more'/);
   assert.match(boardSrc, /Export my data/);
@@ -339,16 +343,20 @@ test('Map stack: LiveMapView.web mounts once, updates via setData, cleans up on 
 
 test('Map stack: Feed, Profile Activities, and Share Studio render lightweight previews without direct maplibre-gl imports', () => {
   const pulseSrc = readMobileFile('src/screens/PulseScreen.tsx');
-  assert.match(pulseSrc, /TripMediaCarousel/, 'PulseScreen must use TripMediaCarousel');
+  const tripCardSrc = readMobileFile('src/features/feed/TripFeedCard.tsx');
+  assert.match(tripCardSrc, /TripMediaCarousel/, 'TripFeedCard must use TripMediaCarousel');
   assert.doesNotMatch(pulseSrc, /maplibre-gl/, 'PulseScreen must not import maplibre-gl directly');
+  assert.doesNotMatch(tripCardSrc, /maplibre-gl/, 'TripFeedCard must not import maplibre-gl directly');
 
-  for (const rel of ['src/screens/BoardScreen.tsx', 'src/components/share/ShareCardTemplates.tsx']) {
-    const src = readMobileFile(rel);
-    assert.match(src, /RouteMapPreview/, `${rel} must use RouteMapPreview for map parity`);
-    assert.doesNotMatch(src, /maplibre-gl/, `${rel} must not import maplibre-gl directly`);
-  }
+  const boardSrc = readMobileFile('src/screens/BoardScreen.tsx');
+  const profileViewSrc = readMobileFile('src/features/profile/ProfileView.tsx');
+  assert.match(profileViewSrc, /RouteMapPreview/, 'ProfileView must use RouteMapPreview for map parity');
+  assert.doesNotMatch(boardSrc, /maplibre-gl/, 'BoardScreen must not import maplibre-gl directly');
+  assert.doesNotMatch(profileViewSrc, /maplibre-gl/, 'ProfileView must not import maplibre-gl directly');
 
   const shareTemplatesSrc = readMobileFile('src/components/share/ShareCardTemplates.tsx');
+  assert.match(shareTemplatesSrc, /RouteMapPreview/, 'ShareCardTemplates.tsx must use RouteMapPreview for map parity');
+  assert.doesNotMatch(shareTemplatesSrc, /maplibre-gl/, 'ShareCardTemplates.tsx must not import maplibre-gl directly');
   assert.match(shareTemplatesSrc, /<RoutePolyline[\s\S]*?animated=\{false\}/);
 });
 

@@ -144,19 +144,19 @@ def test_auth_signup_and_login_return_refresh_token_and_rate_limit() -> None:
     client = TestClient(create_app(settings))
     s1 = client.post(
         "/v1/auth/signup",
-        json={"email": "rt@example.com", "password": "strongpassword1", "display_name": "RT User"},
+        json={"email": "rt@example.com", "password": "StrongPassword1!", "display_name": "RT User"},
     )
     assert s1.status_code == 200
     assert s1.json()["data"]["refresh_token"]
 
-    l1 = client.post("/v1/auth/login", json={"email": "rt@example.com", "password": "strongpassword1"})
+    l1 = client.post("/v1/auth/login", json={"email": "rt@example.com", "password": "StrongPassword1!"})
     assert l1.status_code == 200
     assert l1.json()["data"]["refresh_token"]
 
-    l2 = client.post("/v1/auth/login", json={"email": "rt@example.com", "password": "strongpassword1"})
+    l2 = client.post("/v1/auth/login", json={"email": "rt@example.com", "password": "StrongPassword1!"})
     assert l2.status_code == 200
 
-    l3 = client.post("/v1/auth/login", json={"email": "rt@example.com", "password": "strongpassword1"})
+    l3 = client.post("/v1/auth/login", json={"email": "rt@example.com", "password": "StrongPassword1!"})
     assert l3.status_code == 429
     assert l3.json()["error"]["code"] == "rate_limited"
 
