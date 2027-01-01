@@ -658,6 +658,7 @@ export function BoardScreen(): React.ReactElement {
                     {trip.feed_polyline ? (
                       <RouteMapPreview
                         encodedPolyline={trip.feed_polyline}
+                        mapSnapshotUrl={trip.map_snapshot_url}
                         strokeColor={theme.colors.accent}
                         height={230}
                         showAttribution={false}

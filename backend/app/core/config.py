@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     report_rate_limit_requests: int = Field(default=10, ge=1)
 
     sentry_dsn: str = ""
+    maptiler_api_key: str = ""
     expo_push_enabled: bool = True
 
     max_media_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)
@@ -96,6 +97,7 @@ class Settings(BaseSettings):
         self.supabase_jwt_secret = self.supabase_jwt_secret.strip()
         self.supabase_service_role_key = self.supabase_service_role_key.strip()
         self.sentry_dsn = self.sentry_dsn.strip()
+        self.maptiler_api_key = self.maptiler_api_key.strip()
         if self.env == "production":
             if self.app_secret_key.startswith("dev-"):
                 raise ValueError("APP_SECRET_KEY must be overridden in production.")

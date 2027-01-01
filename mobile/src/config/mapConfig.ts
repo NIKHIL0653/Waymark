@@ -18,6 +18,7 @@ export interface MapProviderConfig {
 }
 
 const DEFAULT_MAPTILER_LIGHT_STYLE = 'https://api.maptiler.com/maps/streets-v2-light/style.json';
+const FREE_LIGHT_FALLBACK_STYLE = 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json';
 
 function normalizeEnvValue(value: string | undefined): string {
   return (value ?? '').trim();
@@ -56,7 +57,7 @@ export function resolveMapStyleUrl(
     return `${DEFAULT_MAPTILER_LIGHT_STYLE}?key=${encodeURIComponent(key)}`;
   }
 
-  return null;
+  return FREE_LIGHT_FALLBACK_STYLE;
 }
 
 export function getMapProviderConfig(): MapProviderConfig {
@@ -83,7 +84,6 @@ export interface MercatorView {
 }
 
 const STATIC_MAP_TILE_SIZE = 512;
-const DEFAULT_STATIC_MAP_BASE = 'https://api.maptiler.com/maps/streets-v2-light/static';
 
 function lngToNormX(lng: number): number {
   return (lng + 180) / 360;
@@ -151,19 +151,13 @@ export function computeMercatorView(
  * EXPO_PUBLIC_MAPTILER_KEY (never hardcoded).
  */
 export function buildStaticMapUrl(
-  view: MercatorView,
-  width: number,
-  height: number,
-  rawMapTilerKey: string | undefined = process.env.EXPO_PUBLIC_MAPTILER_KEY,
+  _view: MercatorView,
+  _width: number,
+  _height: number,
+  _rawMapTilerKey?: string,
 ): string | null {
-  const key = normalizeEnvValue(rawMapTilerKey);
-  if (key.length === 0) {
-    return null;
-  }
-  const w = Math.max(200, Math.min(1024, Math.round(width)));
-  const h = Math.max(120, Math.min(1024, Math.round(height)));
-  const lng = view.centerLng.toFixed(5);
-  const lat = view.centerLat.toFixed(5);
-  const z = clampMapZoom(Math.floor(view.zoom), DEFAULT_MAP_ZOOM);
-  return `${DEFAULT_STATIC_MAP_BASE}/${lng},${lat},${z}/${w}x${h}@2x.png?key=${encodeURIComponent(key)}&attribution=bottomright`;
+  // Static map snapshots are generated server-side and served via signed GCS URLs
+  // (`map_snapshot_url`). Never construct a direct client-side MapTiler static URL
+  // that could expose or render an "Invalid key" error tile.
+  return null;
 }

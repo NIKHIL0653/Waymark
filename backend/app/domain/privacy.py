@@ -316,6 +316,7 @@ class PrivacySanitizer:
         is_owner: bool = False,
         media_assets: list[dict[str, Any]] | None = None,
         earned_badges: list[dict[str, Any]] | None = None,
+        map_snapshot_url: str | None = None,
     ) -> dict[str, Any]:
         """Feed payload: full route for owner, 200m radial start/end trim for non-owners."""
         canonical_polyline = trip.detail_polyline or trip.feed_polyline
@@ -338,6 +339,7 @@ class PrivacySanitizer:
             "share_to_stories": bool(trip.share_to_stories),
             "status": trip.status,
             "feed_polyline": exposed_polyline,
+            "map_snapshot_url": map_snapshot_url,
             "distance_m": round(trip.distance_m, 2),
             "elevation_gain_m": round(trip.elevation_gain_m, 2),
             "like_count": trip.like_count,
@@ -360,6 +362,7 @@ class PrivacySanitizer:
         is_owner: bool = False,
         media_assets: list[dict[str, Any]] | None = None,
         earned_badges: list[dict[str, Any]] | None = None,
+        map_snapshot_url: str | None = None,
     ) -> dict[str, Any]:
         """Detail payload: exact route for owner, 200m radial start/end trim for non-owners."""
         duration_seconds: int | None = None
@@ -388,6 +391,7 @@ class PrivacySanitizer:
             "status": trip.status,
             "detail_polyline": exposed_polyline,
             "feed_polyline": exposed_polyline,
+            "map_snapshot_url": map_snapshot_url,
             "distance_m": round(trip.distance_m, 2),
             "elevation_gain_m": round(trip.elevation_gain_m, 2),
             "like_count": trip.like_count,

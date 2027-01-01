@@ -177,6 +177,8 @@ jobs:
             --allow-unauthenticated
             --env-vars-file=./cloudrun-env.yaml
             --update-secrets=DATABASE_URL=waymark-database-url:latest,APP_SECRET_KEY=waymark-app-secret:latest,LOG_HASH_SECRET=waymark-log-hash-secret:latest,SUPABASE_SERVICE_ROLE_KEY=waymark-supabase-service-role-key:latest
+      # Optional static map snapshots: once Secret Manager secret `waymark-maptiler-api-key`
+      # is created, append `,MAPTILER_API_KEY=waymark-maptiler-api-key:latest` to --update-secrets.
       - name: Remove temporary env vars file and staged data
         if: always() && steps.check_gcp.outputs.mode != 'none'
         run: rm -rf ./cloudrun-env.yaml ./backend/data

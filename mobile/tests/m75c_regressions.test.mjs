@@ -136,21 +136,24 @@ test('Badge suppresses BadgeIcon overlay when custom raster artwork is rendered'
   assert.doesNotMatch(source, /\{!assetKey \? \(/);
 });
 
-test('RouteMapPreview layers static MapTiler raster beneath Mercator-aligned SVG RoutePolyline with zero WebGL', () => {
+test('RouteMapPreview renders server-side mapSnapshotUrl and falls back cleanly without client MapTiler static URLs', () => {
   const mapCfg = readSrc('config/mapConfig.ts');
-  assert.match(mapCfg, /export function computeMercatorView\(/);
   assert.match(mapCfg, /export function buildStaticMapUrl\(/);
-  assert.match(mapCfg, /EXPO_PUBLIC_MAPTILER_KEY/);
+  assert.match(mapCfg, /FREE_LIGHT_FALLBACK_STYLE/);
+  assert.doesNotMatch(mapCfg, /streets-v2-light\/static/);
 
   const preview = readSrc('components/ui/RouteMapPreview.tsx');
-  assert.match(preview, /buildStaticMapUrl/);
-  assert.match(preview, /computeMercatorView/);
-  assert.match(preview, /mercatorView=\{staticMapUrl \? mercatorView : null\}/);
+  assert.match(preview, /mapSnapshotUrl/);
+  assert.match(preview, /onError=\{\(\) => setSnapshotFailed\(true\)\}/);
+  assert.match(preview, /theme\.colors\.surfaceMuted/);
+  assert.doesNotMatch(preview, /buildStaticMapUrl/);
   assert.doesNotMatch(preview, /import[^\n]*LiveMapView/);
   assert.doesNotMatch(preview, /<LiveMapView/);
   assert.doesNotMatch(preview, /maplibre-gl/);
 
   const pulse = readSrc('screens/PulseScreen.tsx');
   assert.match(pulse, /encodedPolyline=\{trip\.feed_polyline\}/);
+  assert.match(pulse, /mapSnapshotUrl=\{trip\.map_snapshot_url\}/);
+  assert.match(pulse, /Number\.isFinite\(trip\.distance_m\)/);
   assert.match(pulse, /<TripDetailModal/);
 });

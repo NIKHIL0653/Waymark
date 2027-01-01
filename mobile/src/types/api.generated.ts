@@ -1627,6 +1627,8 @@ export interface components {
             detail_polyline?: string | null;
             /** Feed Polyline */
             feed_polyline?: string | null;
+            /** Map Snapshot Url */
+            map_snapshot_url?: string | null;
             /** Distance M */
             distance_m: number;
             /** Elevation Gain M */
@@ -1679,6 +1681,8 @@ export interface components {
             status: "recording" | "processing" | "published";
             /** Feed Polyline */
             feed_polyline?: string | null;
+            /** Map Snapshot Url */
+            map_snapshot_url?: string | null;
             /** Distance M */
             distance_m: number;
             /** Elevation Gain M */

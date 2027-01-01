@@ -261,6 +261,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         store,
         app.state.quest_evaluation_service,
         object_store=object_store,
+        maptiler_api_key=cfg.maptiler_api_key,
     )
     app.state.check_in_service = CheckInService(
         store,

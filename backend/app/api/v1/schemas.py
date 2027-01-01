@@ -347,6 +347,7 @@ class TripFeedItemDto(BaseModel):
     share_to_stories: bool = False
     status: TripStatus
     feed_polyline: str | None = None
+    map_snapshot_url: str | None = None
     distance_m: float
     elevation_gain_m: float
     like_count: int
@@ -371,6 +372,7 @@ class TripDetailDto(BaseModel):
     status: TripStatus
     detail_polyline: str | None = None
     feed_polyline: str | None = None
+    map_snapshot_url: str | None = None
     distance_m: float
     elevation_gain_m: float
     like_count: int

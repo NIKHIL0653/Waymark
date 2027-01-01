@@ -1,7 +1,6 @@
-import React, { useMemo, useState } from 'react';
-import { Image, StyleSheet, useWindowDimensions, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Image, StyleSheet, View } from 'react-native';
 import { decodePolyline, RoutePolyline } from '@/components/ui/RoutePolyline';
-import { buildStaticMapUrl, computeMercatorView } from '@/config/mapConfig';
 import { theme } from '@/theme/tokens';
 
 export interface RouteMapPreviewProps {
@@ -9,6 +8,8 @@ export interface RouteMapPreviewProps {
   encodedPolyline?: string | null;
   /** Raw [lat, lng] coordinate pairs (exact recorded coordinates; no trimming). */
   points?: ReadonlyArray<readonly [number, number]> | null;
+  /** Server-generated signed static map snapshot URL (private GCS WebP). */
+  mapSnapshotUrl?: string | null;
   height?: number;
   strokeColor?: string;
   strokeWidth?: number;
@@ -22,24 +23,26 @@ export interface RouteMapPreviewProps {
 
 /**
  * Lightweight route preview for scrolling feed and profile activity lists.
- * Layers a static MapTiler raster <Image> beneath a Mercator-aligned SVG RoutePolyline
- * — zero WebGL MapLibre instances inside scrolling lists. Reserve LiveMapView strictly
- * for active recording (CheckInModal) and TripDetailModal.
+ * Renders a server-generated static map snapshot (<Image>) when available,
+ * and falls back immediately to a clean vector RoutePolyline on surfaceMuted
+ * — zero WebGL MapLibre instances and zero client-side MapTiler static URLs.
  */
 export function RouteMapPreview({
   encodedPolyline,
   points,
-  height = 190,
+  mapSnapshotUrl = null,
+  height = 230,
   strokeColor = theme.colors.accent,
   strokeWidth = 3.5,
-  padding = 28,
   showBorder = true,
   animated = false,
   accessibilityLabel = 'Route map preview',
 }: RouteMapPreviewProps): React.ReactElement | null {
-  const { width: windowWidth } = useWindowDimensions();
-  const [measuredWidth, setMeasuredWidth] = useState(0);
-  const [mapFailed, setMapFailed] = useState(false);
+  const [snapshotFailed, setSnapshotFailed] = useState(false);
+
+  useEffect(() => {
+    setSnapshotFailed(false);
+  }, [mapSnapshotUrl]);
 
   const coords = useMemo<Array<[number, number]>>(() => {
     const raw: Array<[number, number]> =
@@ -53,20 +56,12 @@ export function RouteMapPreview({
     );
   }, [encodedPolyline, points]);
 
-  const renderWidth = Math.max(200, Math.round(measuredWidth > 0 ? measuredWidth : windowWidth));
-  const renderHeight = Math.max(120, Math.round(height));
+  const usableSnapshotUrl =
+    typeof mapSnapshotUrl === 'string' && mapSnapshotUrl.trim().length > 0 && !snapshotFailed
+      ? mapSnapshotUrl.trim()
+      : null;
 
-  const mercatorView = useMemo(
-    () => (coords.length >= 2 ? computeMercatorView(coords, renderWidth, renderHeight, padding) : null),
-    [coords, padding, renderHeight, renderWidth],
-  );
-
-  const staticMapUrl = useMemo(
-    () => (mercatorView && !mapFailed ? buildStaticMapUrl(mercatorView, renderWidth, renderHeight) : null),
-    [mapFailed, mercatorView, renderHeight, renderWidth],
-  );
-
-  if (coords.length < 2) {
+  if (!usableSnapshotUrl && coords.length < 2) {
     return null;
   }
 
@@ -77,37 +72,31 @@ export function RouteMapPreview({
         { height },
         !showBorder && styles.noBorder,
       ]}
-      onLayout={(e) => {
-        const w = Math.round(e.nativeEvent.layout.width);
-        if (w > 0 && Math.abs(w - measuredWidth) > 2) {
-          setMeasuredWidth(w);
-        }
-      }}
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel={accessibilityLabel}
     >
-      {staticMapUrl ? (
+      {usableSnapshotUrl ? (
         <Image
-          source={{ uri: staticMapUrl }}
+          source={{ uri: usableSnapshotUrl }}
           style={StyleSheet.absoluteFill}
           resizeMode="cover"
-          onError={() => setMapFailed(true)}
+          onError={() => setSnapshotFailed(true)}
           accessibilityIgnoresInvertColors
         />
-      ) : null}
-      <RoutePolyline
-        encodedPolyline={encodedPolyline}
-        points={coords}
-        height={height}
-        strokeColor={strokeColor}
-        strokeWidth={strokeWidth}
-        backgroundColor={staticMapUrl ? 'transparent' : theme.colors.surfaceSubtle}
-        showBorder={false}
-        animated={animated}
-        viewWidth={renderWidth}
-        viewHeight={renderHeight}
-        padding={padding}
-        mercatorView={staticMapUrl ? mercatorView : null}
-        accessibilityLabel={accessibilityLabel}
-      />
+      ) : (
+        <RoutePolyline
+          encodedPolyline={encodedPolyline}
+          points={coords}
+          height={height}
+          strokeColor={strokeColor}
+          strokeWidth={strokeWidth}
+          backgroundColor={theme.colors.surfaceMuted}
+          showBorder={false}
+          animated={animated}
+          accessibilityLabel={accessibilityLabel}
+        />
+      )}
     </View>
   );
 }
@@ -115,7 +104,7 @@ export function RouteMapPreview({
 const styles = StyleSheet.create({
   container: {
     width: '100%',
-    backgroundColor: theme.colors.surfaceSubtle,
+    backgroundColor: theme.colors.surfaceMuted,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderColor: theme.colors.border,

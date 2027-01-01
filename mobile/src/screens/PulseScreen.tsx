@@ -343,11 +343,15 @@ export function PulseScreen({
                 <View style={[styles.statsRow, styles.padX]}>
                   <View style={styles.statCol}>
                     <Text style={styles.statLabel}>Distance</Text>
-                    <Text style={styles.statVal}>{(trip.distance_m / 1000).toFixed(2)} km</Text>
+                    <Text style={styles.statVal}>
+                      {((Number.isFinite(trip.distance_m) ? trip.distance_m : 0) / 1000).toFixed(2)} km
+                    </Text>
                   </View>
                   <View style={styles.statCol}>
                     <Text style={styles.statLabel}>Elevation</Text>
-                    <Text style={styles.statVal}>{Math.round(trip.elevation_gain_m)} m</Text>
+                    <Text style={styles.statVal}>
+                      {Math.round(Number.isFinite(trip.elevation_gain_m) ? trip.elevation_gain_m : 0)} m
+                    </Text>
                   </View>
                   {firstBadge ? (
                     <View style={[styles.statCol, styles.achievementCol]}>
@@ -362,6 +366,7 @@ export function PulseScreen({
                 {hasMedia ? (
                   <TripMediaCarousel
                     encodedPolyline={trip.feed_polyline}
+                    mapSnapshotUrl={trip.map_snapshot_url}
                     mediaAssets={trip.media_assets}
                     height={250}
                     accessibilityLabel={`Route preview for ${trip.title}`}

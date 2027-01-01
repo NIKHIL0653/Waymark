@@ -26,6 +26,8 @@ export interface TripMediaCarouselProps {
   encodedPolyline?: string | null;
   /** Raw [lat, lng] coordinates for slide 0. */
   points?: ReadonlyArray<readonly [number, number]> | null;
+  /** Server-generated signed static map snapshot URL (private GCS WebP). */
+  mapSnapshotUrl?: string | null;
   /** Chronological attached media assets (feed_url 1080px shown in carousel). */
   mediaAssets?: ReadonlyArray<CarouselMediaAsset> | null;
   /** Optional single photo URL fallback for legacy Pulse posts. */
@@ -53,6 +55,7 @@ function isUsableImageUrl(url: string | null | undefined): url is string {
 export function TripMediaCarousel({
   encodedPolyline,
   points,
+  mapSnapshotUrl = null,
   mediaAssets,
   fallbackPhotoUrl = null,
   height = 250,
@@ -135,7 +138,9 @@ export function TripMediaCarousel({
       {slideCount === 1 ? (
         hasRoute ? (
           <RouteMapPreview
+            encodedPolyline={encodedPolyline}
             points={decodedCoords}
+            mapSnapshotUrl={mapSnapshotUrl}
             strokeColor={theme.colors.accent}
             height={height}
             showAttribution={false}
@@ -166,7 +171,9 @@ export function TripMediaCarousel({
           {hasRoute ? (
             <View style={{ width: slideWidth, height }}>
               <RouteMapPreview
+                encodedPolyline={encodedPolyline}
                 points={decodedCoords}
+                mapSnapshotUrl={mapSnapshotUrl}
                 strokeColor={theme.colors.accent}
                 height={height}
                 showAttribution={false}
