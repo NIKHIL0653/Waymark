@@ -337,14 +337,12 @@ test('Map stack: LiveMapView.web mounts once, updates via setData, cleans up on 
   assert.match(webMapSrc, /<RoutePolyline/);
 });
 
-test('Map stack: Feed, Profile Activities, and Share Studio render consistent RouteMapPreview without direct maplibre-gl imports', () => {
-  const previewFiles = [
-    'src/screens/PulseScreen.tsx',
-    'src/screens/BoardScreen.tsx',
-    'src/components/share/ShareCardTemplates.tsx',
-  ];
+test('Map stack: Feed, Profile Activities, and Share Studio render lightweight previews without direct maplibre-gl imports', () => {
+  const pulseSrc = readMobileFile('src/screens/PulseScreen.tsx');
+  assert.match(pulseSrc, /TripMediaCarousel/, 'PulseScreen must use TripMediaCarousel');
+  assert.doesNotMatch(pulseSrc, /maplibre-gl/, 'PulseScreen must not import maplibre-gl directly');
 
-  for (const rel of previewFiles) {
+  for (const rel of ['src/screens/BoardScreen.tsx', 'src/components/share/ShareCardTemplates.tsx']) {
     const src = readMobileFile(rel);
     assert.match(src, /RouteMapPreview/, `${rel} must use RouteMapPreview for map parity`);
     assert.doesNotMatch(src, /maplibre-gl/, `${rel} must not import maplibre-gl directly`);
@@ -365,11 +363,10 @@ test('Map stack: zero tile.openstreetmap.org or unpkg.com/leaflet references rem
   }
 });
 
-test('Map stack: RouteMapPreview is static non-interactive and falls back to RoutePolyline when unconfigured', () => {
+test('Map stack: RouteMapPreview always renders lightweight vector RoutePolyline (no WebGL)', () => {
   const previewSrc = readMobileFile('src/components/ui/RouteMapPreview.tsx');
-  assert.match(previewSrc, /interactive=\{false\}/);
-  assert.match(previewSrc, /resolveMapStyleUrl\(\)/);
-  assert.match(previewSrc, /if \(Platform\.OS !== 'web' \|\| !styleUrl\)/);
+  assert.doesNotMatch(previewSrc, /import[^\n]*LiveMapView/);
+  assert.doesNotMatch(previewSrc, /<LiveMapView/);
   assert.match(previewSrc, /<RoutePolyline/);
 });
 
@@ -381,11 +378,10 @@ test('Map stack: mapConfig resolves validated env vars without hardcoded keys', 
   assert.match(cfgSrc, /MAX_MAP_ZOOM\s*=\s*17/);
 });
 
-test('Audit fixes: RouteMapPreview viewport-gates WebGL via IntersectionObserver', () => {
+test('M7.5C: RouteMapPreview removes IntersectionObserver WebGL gate in favor of pure vector rendering', () => {
   const previewSrc = readMobileFile('src/components/ui/RouteMapPreview.tsx');
-  assert.match(previewSrc, /new IntersectionObserver/);
-  assert.match(previewSrc, /observer\.disconnect\(\)/);
-  assert.match(previewSrc, /inViewport \?/);
+  assert.doesNotMatch(previewSrc, /new IntersectionObserver/);
+  assert.match(previewSrc, /<RoutePolyline/);
 });
 
 test('Audit fixes: Badge and QuestDetailModal use WebP assets and App uses Geist subpath imports', () => {

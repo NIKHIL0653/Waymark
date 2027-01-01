@@ -337,6 +337,7 @@ class TripMediaAssetDto(BaseModel):
 
 class TripFeedItemDto(BaseModel):
     id: str
+    author_id: str | None = None
     author_handle: str | None = None
     author_name: str
     author_avatar_preset: str
@@ -359,6 +360,7 @@ class TripFeedItemDto(BaseModel):
 
 class TripDetailDto(BaseModel):
     id: str
+    author_id: str | None = None
     author_handle: str | None = None
     author_name: str
     author_avatar_preset: str

@@ -24,7 +24,8 @@ import { AppText } from '@/components/ui/AppText';
 import { ErrorBanner } from '@/components/ui/StateViews';
 import { RouteMapPreview } from '@/components/ui/RouteMapPreview';
 import { ProgressBar } from '@/components/ui/Primitives';
-import { ShareCardModal } from '@/components/ui/ShareCardModal';
+import { PhotoLightboxModal, type LightboxPhoto } from '@/components/feed/PhotoLightboxModal';
+import { ShareStudioModal } from '@/components/share/ShareStudioModal';
 import { RecapStoryModal } from '@/components/ui/StravaMotion';
 import { EditProfileModal } from '@/screens/EditProfileModal';
 import { MysteryModal } from '@/screens/MysteryModal';
@@ -220,6 +221,7 @@ export function BoardScreen(): React.ReactElement {
   const [completedTrips, setCompletedTrips] = useState<TripFeedItemDto[]>([]);
   const [tripsError, setTripsError] = useState<string | null>(null);
   const [selectedTrip, setSelectedTrip] = useState<TripFeedItemDto | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const profile404IdRef = useRef<string | null>(null);
 
   const loadCompletedTrips = () => {
@@ -285,22 +287,28 @@ export function BoardScreen(): React.ReactElement {
   }, [completedTrips, totalDistanceM]);
 
   const galleryItems = useMemo(() => {
-    const items: Array<{ id: string; uri: string }> = [];
+    const items: Array<{ id: string; thumbUri: string; fullUri: string }> = [];
     for (const trip of completedTrips) {
       for (const asset of trip.media_assets ?? []) {
-        const uri = asset.thumb_url ?? asset.feed_url ?? asset.full_url;
-        if (uri) {
-          items.push({ id: `media-${asset.media_id}`, uri });
+        const thumbUri = asset.thumb_url ?? asset.feed_url ?? asset.full_url;
+        const fullUri = asset.full_url ?? asset.feed_url ?? asset.thumb_url;
+        if (thumbUri && fullUri) {
+          items.push({ id: `media-${asset.media_id}`, thumbUri, fullUri });
         }
       }
     }
     for (const snap of gallery) {
       if (snap.image_data_url) {
-        items.push({ id: snap.id, uri: snap.image_data_url });
+        items.push({ id: snap.id, thumbUri: snap.image_data_url, fullUri: snap.image_data_url });
       }
     }
     return items;
   }, [completedTrips, gallery]);
+
+  const galleryLightboxPhotos = useMemo<LightboxPhoto[]>(
+    () => galleryItems.map((item) => ({ id: item.id, uri: item.fullUri })),
+    [galleryItems],
+  );
 
   const completedQuestsCount = useMemo(
     () => quests.filter((q) => q.total_spots > 0 && q.cleared_spots >= q.total_spots).length,
@@ -711,13 +719,20 @@ export function BoardScreen(): React.ReactElement {
             </View>
           ) : (
             <View style={styles.galleryGrid}>
-              {galleryItems.map((item) => (
-                <Image
+              {galleryItems.map((item, idx) => (
+                <Pressable
                   key={item.id}
-                  source={{ uri: item.uri }}
+                  onPress={() => setLightboxIndex(idx)}
                   style={styles.galleryImg}
-                  resizeMode="cover"
-                />
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open gallery photo ${idx + 1}`}
+                >
+                  <Image
+                    source={{ uri: item.thumbUri }}
+                    style={{ width: '100%', height: '100%' }}
+                    resizeMode="cover"
+                  />
+                </Pressable>
               ))}
             </View>
           )
@@ -972,17 +987,22 @@ export function BoardScreen(): React.ReactElement {
         latestBadgeIcon={latestBadge?.icon ?? null}
         onClose={() => setRecapOpen(false)}
       />
-      <ShareCardModal
+      <ShareStudioModal
         visible={shareOpen}
-        displayName={profile.display_name}
-        handle={profile.handle ?? 'explorer'}
-        macroRegion={profile.macro_region}
-        totalPoints={profile.total_points}
-        explorerLevel={profile.explorer_level}
-        streakWeeks={profile.current_streak_weeks}
-        badgeName={latestBadge?.name ?? null}
-        badgeIcon={latestBadge?.icon ?? null}
+        title={latestBadge?.name ?? `Level ${profile.explorer_level} Explorer`}
+        subtitle={`${profile.display_name} · ${profile.macro_region}`}
+        distanceLabel={`${totalKms.toFixed(1)} km`}
+        elevationLabel={`${profile.total_points.toLocaleString()} pts`}
+        durationLabel={`${displayStreakWeeks}w streak`}
+        badgeLabel={latestBadge?.name ?? null}
+        encodedPolyline={completedTrips[0]?.feed_polyline ?? null}
         onClose={() => setShareOpen(false)}
+      />
+      <PhotoLightboxModal
+        visible={lightboxIndex !== null}
+        photos={galleryLightboxPhotos}
+        initialIndex={lightboxIndex ?? 0}
+        onClose={() => setLightboxIndex(null)}
       />
       <TripDetailModal
         visible={selectedTrip !== null}

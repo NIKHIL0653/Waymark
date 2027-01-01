@@ -13,6 +13,8 @@ export interface RoutePolylineProps {
   points?: ReadonlyArray<readonly [number, number]> | null;
   /** Optional waypoint [lat, lng] coordinates to render as markers. */
   waypoints?: ReadonlyArray<readonly [number, number]> | null;
+  /** Optional current user [lat, lng] coordinate projected into the route SVG space. */
+  userLocation?: readonly [number, number] | null;
   height?: number;
   strokeColor?: string;
   strokeWidth?: number;
@@ -73,6 +75,7 @@ export function RoutePolyline({
   encodedPolyline,
   points,
   waypoints,
+  userLocation = null,
   height = 190,
   strokeColor = theme.colors.accent,
   strokeWidth = 3.5,
@@ -101,6 +104,13 @@ export function RoutePolyline({
     const validWaypoints = (waypoints ?? []).filter(
       ([lat, lng]) => Number.isFinite(lat) && Number.isFinite(lng),
     );
+    const validUser: readonly [number, number] | null =
+      userLocation &&
+      Number.isFinite(userLocation[0]) &&
+      Number.isFinite(userLocation[1]) &&
+      !(userLocation[0] === 0 && userLocation[1] === 0)
+        ? userLocation
+        : null;
 
     let minLat = Infinity;
     let maxLat = -Infinity;
@@ -117,6 +127,12 @@ export function RoutePolyline({
       if (lat > maxLat) maxLat = lat;
       if (lng < minLng) minLng = lng;
       if (lng > maxLng) maxLng = lng;
+    }
+    if (validUser) {
+      if (validUser[0] < minLat) minLat = validUser[0];
+      if (validUser[0] > maxLat) maxLat = validUser[0];
+      if (validUser[1] < minLng) minLng = validUser[1];
+      if (validUser[1] > maxLng) maxLng = validUser[1];
     }
 
     const latSpan = Math.max(maxLat - minLat, 0.0001);
@@ -145,9 +161,10 @@ export function RoutePolyline({
       start: xy[0],
       end: xy[xy.length - 1],
       waypointXY: validWaypoints.map(project),
+      userXY: validUser ? project(validUser) : null,
       totalLength: Math.max(totalLength, 1),
     };
-  }, [encodedPolyline, padding, points, viewHeight, viewWidth, waypoints]);
+  }, [encodedPolyline, padding, points, userLocation, viewHeight, viewWidth, waypoints]);
 
   useEffect(() => {
     if (!projected || !animated || reduced) {
@@ -231,6 +248,30 @@ export function RoutePolyline({
               fill={strokeColor}
               stroke={theme.colors.canvas}
               strokeWidth={2}
+            />
+          </>
+        ) : null}
+        {projected.userXY ? (
+          <>
+            <Circle
+              cx={projected.userXY[0]}
+              cy={projected.userXY[1]}
+              r={12}
+              fill={theme.colors.accentSoft}
+              stroke={theme.colors.accent}
+              strokeWidth={1.25}
+              opacity={0.45}
+            />
+            <Rect
+              x={projected.userXY[0] - 5}
+              y={projected.userXY[1] - 5}
+              width={10}
+              height={10}
+              rx={1.5}
+              fill={theme.colors.accent}
+              stroke={theme.colors.canvas}
+              strokeWidth={2}
+              transform={`rotate(45 ${projected.userXY[0]} ${projected.userXY[1]})`}
             />
           </>
         ) : null}

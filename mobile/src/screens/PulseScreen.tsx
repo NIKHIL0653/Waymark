@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Image,
   Platform,
   Pressable,
   RefreshControl,
@@ -25,7 +24,8 @@ import { apiRequest } from '@/services/api';
 import { Avatar } from '@/components/ui/Avatar';
 import { Badge, resolveBadgeEmblem, resolveBadgeTier } from '@/components/Badge';
 import { BadgeIcon } from '@/components/BadgeIcon';
-import { RouteMapPreview } from '@/components/ui/RouteMapPreview';
+import { PhotoLightboxModal, type LightboxPhoto } from '@/components/feed/PhotoLightboxModal';
+import { TripMediaCarousel } from '@/components/feed/TripMediaCarousel';
 import { ReportBlockMenu } from '@/components/ui/ReportBlockMenu';
 import { SkeletonShimmer } from '@/components/ui/MotionPrimitives';
 import { CommentsSheet } from '@/screens/CommentsSheet';
@@ -76,6 +76,10 @@ export function PulseScreen({
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [selectedAuthorHandle, setSelectedAuthorHandle] = useState<string | null>(null);
+  const [lightboxState, setLightboxState] = useState<{
+    photos: LightboxPhoto[];
+    initialIndex: number;
+  } | null>(null);
 
   const topBarHeight = Math.max(12, insets.top + 6) + 52;
 
@@ -361,22 +365,17 @@ export function PulseScreen({
                   ) : null}
                 </View>
 
-                {/* Full-Bleed Edge-to-Edge Media (real photo and/or lightweight vector polyline) */}
+                {/* Full-Bleed Edge-to-Edge Media Carousel (slide 0 = route, then attached photos) */}
                 {photoUrl || (post.route_points && post.route_points.length >= 2) ? (
-                  <View style={styles.mediaFull}>
-                    {photoUrl ? (
-                      <Image source={{ uri: photoUrl }} style={styles.mediaImg} resizeMode="cover" />
-                    ) : null}
-                    {post.route_points && post.route_points.length >= 2 ? (
-                      <RouteMapPreview
-                        points={post.route_points as Array<[number, number]>}
-                        strokeColor={theme.colors.accent}
-                        height={photoUrl ? 170 : 250}
-                        showAttribution={false}
-                        accessibilityLabel={`Route preview for ${post.spot_name}`}
-                      />
-                    ) : null}
-                  </View>
+                  <TripMediaCarousel
+                    points={post.route_points as Array<[number, number]> | undefined}
+                    fallbackPhotoUrl={photoUrl}
+                    height={250}
+                    accessibilityLabel={`Route preview for ${post.spot_name}`}
+                    onPressPhoto={(photos, initialIndex) =>
+                      setLightboxState({ photos, initialIndex })
+                    }
+                  />
                 ) : null}
 
                 {/* Kudos Social Proof Row */}
@@ -506,6 +505,12 @@ export function PulseScreen({
         onBlocked={() => {
           void refreshFeed();
         }}
+      />
+      <PhotoLightboxModal
+        visible={lightboxState !== null}
+        photos={lightboxState?.photos ?? []}
+        initialIndex={lightboxState?.initialIndex ?? 0}
+        onClose={() => setLightboxState(null)}
       />
     </View>
   );
