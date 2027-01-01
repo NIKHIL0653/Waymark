@@ -13,11 +13,19 @@ from typing import Any
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.v1.routes import router as v1_router
 from app.core.config import Settings, get_settings
 from app.core.errors import DomainError
+from app.core.http_cache import (
+    build_not_modified_response,
+    compute_weak_etag,
+    etag_matches,
+    is_catalog_cacheable_path,
+    is_private_no_store_path,
+)
 from app.core.logging import configure_logging, get_logger, hash_user_id
 from app.domain.media import AsyncMediaProcessor, MediaService
 from app.domain.phase2_services import (
@@ -182,16 +190,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         from app.infra.gcs import GCSMediaStore
 
         object_store = GCSMediaStore(cfg.gcs_bucket_name, cfg.gcp_project_id or None)
-    elif cfg.env == "production":
-        logger.warning(
-            "gcs_not_configured_in_production",
-            detail="Set GCS_BUCKET_NAME to keep photos out of DB/API payloads.",
-        )
-    if cfg.env == "production" and not cfg.database_url:
-        logger.warning(
-            "database_url_missing_in_production",
-            detail="Set DATABASE_URL so state survives container restarts.",
-        )
     def _persist_sqlite_sync() -> None:
         if sqlite_store is not None:
             sqlite_store.save_from(store)
@@ -411,8 +409,51 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         else:
             response = await call_next(request)
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
-        for header_name, header_val in _security_headers(req_id).items():
+        sec_headers = _security_headers(req_id)
+        for header_name, header_val in sec_headers.items():
             response.headers[header_name] = header_val
+
+        if is_private_no_store_path(path, method):
+            response.headers["Cache-Control"] = "private, no-store"
+        elif is_catalog_cacheable_path(path, method) and response.status_code == 200:
+            has_auth = bool(request.headers.get("authorization"))
+            cache_control = (
+                "private, max-age=60"
+                if has_auth
+                else "public, max-age=60, stale-while-revalidate=300"
+            )
+            vary_header = "Authorization, Accept-Encoding"
+            body_chunks = [
+                chunk async for chunk in response.body_iterator  # type: ignore[attr-defined]
+            ]
+            body = b"".join(
+                chunk if isinstance(chunk, bytes) else chunk.encode("utf-8")
+                for chunk in body_chunks
+            )
+            etag = compute_weak_etag(body)
+            if etag_matches(request.headers.get("if-none-match"), etag):
+                response = build_not_modified_response(
+                    etag=etag,
+                    cache_control=cache_control,
+                    vary=vary_header,
+                    extra_headers=sec_headers,
+                )
+            else:
+                headers = {
+                    k: v
+                    for k, v in response.headers.items()
+                    if k.lower() not in {"content-length"}
+                }
+                headers["ETag"] = etag
+                headers["Cache-Control"] = cache_control
+                headers["Vary"] = vary_header
+                response = Response(
+                    content=body,
+                    status_code=response.status_code,
+                    headers=headers,
+                    media_type=response.media_type,
+                )
+
         user_id = getattr(request.state, "user_id", None)
         logger.info(
             "http_request",
@@ -426,6 +467,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         return response
 
+    app.add_middleware(GZipMiddleware, minimum_size=500)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_origin_list,

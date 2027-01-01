@@ -144,10 +144,11 @@ def test_delete_account_fails_fast_503_in_prod_without_supabase_admin() -> None:
         created_at=now,
         updated_at=now,
     )
-    profile_service._settings = Settings(
+    profile_service._settings = Settings.model_construct(
         env="production",
         database_url="",
         sqlite_path="",
+        gcs_bucket_name="",
         supabase_url="https://example.supabase.co",
         supabase_service_role_key="",
         app_secret_key="prod-secret-key-at-least-32-chars-long!",
@@ -273,11 +274,17 @@ def test_export_my_data_paginates_all_trips_beyond_50() -> None:
 
 
 def test_security_headers_csp_and_hsts_including_429() -> None:
-    prod_client, _ = _make_app(
+    prod_cfg = Settings.model_construct(
         env="production",
+        database_url="",
+        sqlite_path="",
+        gcs_bucket_name="",
+        app_secret_key="test-secret-key-at-least-32-chars-long!",
+        log_hash_secret="test-log-hash-secret-at-least-32-chars!",
         cors_origins="https://nikhil0653.github.io",
         rate_limit_requests=1,
     )
+    prod_client = TestClient(create_app(prod_cfg))
     ok_res = prod_client.get("/v1/meta/options")
     assert ok_res.status_code == 200
     assert ok_res.headers["content-security-policy"] == "default-src 'none'; frame-ancestors 'none'"

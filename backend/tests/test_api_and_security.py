@@ -215,13 +215,14 @@ def test_production_settings_reject_dev_secrets() -> None:
 
 
 def test_simulate_at_spot_blocked_in_production() -> None:
-    settings = Settings(
+    settings = Settings.model_construct(
         env="production",
         app_secret_key="prod-secret-key-for-waymark-unit-tests-1234",
         log_hash_secret="prod-log-hash-secret-for-waymark-1234",
         gcs_bucket_name="",
         database_url="",
         sqlite_path="",
+        cors_origins="https://nikhil0653.github.io",
     )
     client = TestClient(create_app(settings))
     token = _signup_and_onboard(client, email="prod@example.com", handle="prod_user")

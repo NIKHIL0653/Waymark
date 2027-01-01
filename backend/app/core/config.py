@@ -60,7 +60,6 @@ class Settings(BaseSettings):
     gcp_region: str = "us-central1"
     gcs_bucket_name: str = ""
     database_url: str = ""
-    firebase_project_id: str = ""
     supabase_url: str = ""
     supabase_jwt_secret: str = ""
     supabase_service_role_key: str = ""
@@ -93,6 +92,7 @@ class Settings(BaseSettings):
         self.app_secret_key = self.app_secret_key.strip()
         self.log_hash_secret = self.log_hash_secret.strip()
         self.database_url = self.database_url.strip()
+        self.gcs_bucket_name = self.gcs_bucket_name.strip()
         self.supabase_url = self.supabase_url.strip().rstrip("/")
         self.supabase_jwt_secret = self.supabase_jwt_secret.strip()
         self.supabase_service_role_key = self.supabase_service_role_key.strip()
@@ -103,6 +103,14 @@ class Settings(BaseSettings):
                 raise ValueError("APP_SECRET_KEY must be overridden in production.")
             if self.log_hash_secret.startswith("dev-"):
                 raise ValueError("LOG_HASH_SECRET must be overridden in production.")
+            if not self.database_url:
+                raise ValueError("DATABASE_URL is required in production.")
+            if not self.gcs_bucket_name:
+                raise ValueError("GCS_BUCKET_NAME is required in production.")
+            if not self.supabase_url:
+                raise ValueError("SUPABASE_URL is required in production.")
+            if not self.supabase_service_role_key:
+                raise ValueError("SUPABASE_SERVICE_ROLE_KEY is required in production.")
             if any(origin == "*" for origin in self.cors_origin_list):
                 raise ValueError("CORS_ORIGINS must not contain wildcard '*' in production.")
         return self

@@ -222,6 +222,10 @@ def test_production_settings_rejects_wildcard_cors() -> None:
             env="production",
             app_secret_key="prod-secret-key-with-plenty-of-length",
             log_hash_secret="prod-hash-secret-with-plenty-of-length",
+            database_url="postgresql+psycopg://user:pass@host:5432/postgres",
+            gcs_bucket_name="waymark-media-prod",
+            supabase_url="https://example.supabase.co",
+            supabase_service_role_key="service-role-key-placeholder",
             cors_origins="*",
         )
 

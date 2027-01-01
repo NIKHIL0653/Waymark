@@ -172,8 +172,9 @@ jobs:
           source: ./backend
           flags: >-
             --min-instances=0
-            --max-instances=1
-            --memory=512Mi
+            --max-instances=2
+            --memory=1Gi
+            --no-cpu-throttling
             --allow-unauthenticated
             --env-vars-file=./cloudrun-env.yaml
             --update-secrets=DATABASE_URL=waymark-database-url:latest,APP_SECRET_KEY=waymark-app-secret:latest,LOG_HASH_SECRET=waymark-log-hash-secret:latest,SUPABASE_SERVICE_ROLE_KEY=waymark-supabase-service-role-key:latest,MAPTILER_API_KEY=waymark-maptiler-api-key:latest

@@ -111,7 +111,7 @@ Badges are composed from two independent layers plus an optional custom art over
 | **M7.5E** | **Upcoming** | Alembic SSOT + refreshed `uv.lock`, `expo-notifications` client wiring, `"Free Walk Anywhere"` recorder mode, default-private onboarding, `SafeArea` fixes & `PartiesScreen` cleanup. |
 | **M7.5F** | **Upcoming** | `FlatList` + `React.memo` across 5 screens, `expo-image` + WebP variant sizing, optimistic UI, zero raw hex / raw `<Text>` drift, bundle slimming. |
 | **M7.6** | **Upcoming** | **Pre-Beta Gate:** Retire `InMemoryStore`, `persist_lock`, and `app.kv_snapshot`; consolidate to a single SQLAlchemy DB pool. |
-| **M8A** | **Upcoming** | Multi-stage `uv sync` `Dockerfile` (`[observability]` + `$PORT` + `alembic/`), `GZipMiddleware` + `ETag`, `--no-cpu-throttling`, `--memory=1Gi`, `--max-instances=2`, `DEPLOY_BACKEND.md`. |
+| **M8A** | **Done** | Multi-stage `uv sync` `Dockerfile` (`[observability]` + `$PORT` + `alembic/`), `GZipMiddleware` + `ETag`, `--no-cpu-throttling`, `--memory=1Gi`, `--max-instances=2`, `DEPLOY_BACKEND.md`. |
 | **M8B** | **Upcoming** | `eas.json` profiles (`EXPO_PUBLIC_DEMO_MODE="false"`), Android API 36 / 16 KB page sizes, `ios.privacyManifests`, remove premature `RECORD_AUDIO`, `!__DEV__` API guard. |
 | **M8C** | **Upcoming** | GitHub Pages `privacy.html` / `terms.html` / `support.html` + `scripts/smoke_test.py` wired into `deploy.yml`. |
 | **Closed Test** | **GATE** | Delete retired `waymark-db`, run prod `alembic upgrade head` + `seed_quests`, submit EAS `.aab`/`.ipa`, start 14-day Play Store closed test (15–20 testers). |

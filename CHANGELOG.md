@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (M8A — Backend Production Hardening & Response-Speed Tuning)
+- Replaced single-stage `pip install` in `backend/Dockerfile` with a reproducible multi-stage `uv sync --frozen --no-dev --no-install-project --extra gcp --extra observability` build (installing `sentry-sdk[fastapi]` in production), copying `app/`, `alembic/`, `alembic.ini`, and `data/quests/` (omitting archived raw SQL `migrations/`), running as non-root `appuser`, and binding `0.0.0.0:${PORT:-8000}` with `--proxy-headers --forwarded-allow-ips='*' --timeout-keep-alive 30`.
+- Added `backend/.dockerignore` excluding `.venv/`, caches, `tests/`, `migrations/`, `waymark.db`, and `.env*` (except `.env.example`).
+- Added `GZipMiddleware(minimum_size=500)` in `backend/app/main.py` and HTTP caching helper `backend/app/core/http_cache.py` enforcing `Cache-Control: private, no-store` on auth/me/mutation endpoints and short `public`/`private` `Cache-Control` + weak `ETag` (`304 Not Modified`) on `/v1/quests/nearby`, `/v1/quests/{slug}`, and `/v1/meta/options`.
+- Updated `backend/.env.example` to match exact live variable names and removed obsolete `FIREBASE_PROJECT_ID` (also removed from `Settings`).
+- Hardened `Settings` validation to fail fast when `ENV=production` if `DATABASE_URL`, `GCS_BUCKET_NAME`, `SUPABASE_URL`, or `SUPABASE_SERVICE_ROLE_KEY` is empty (alongside existing `dev-` secret and wildcard `CORS_ORIGINS` checks).
+- Updated `.github/workflows/deploy.yml` Cloud Run flags to `--max-instances=2`, `--memory=1Gi`, and `--no-cpu-throttling`, preserving WIF auth, `--env-vars-file=./cloudrun-env.yaml`, and all existing `--update-secrets` bindings (no `--remove-secrets`).
+- Added `docs/DEPLOY_BACKEND.md` runbook covering Supabase pooler `alembic upgrade head`, `seed_quests` CLI, Cloud Run revision rollback, Secret Manager rotation (including optional `SENTRY_DSN` setup), and legacy `waymark-db` retirement verification.
+- Added `backend/tests/test_http_cache_and_settings.py`.
+
 ### Changed (M7.7B — Native Vector MapLibre SDK Parity)
 - Installed `@maplibre/maplibre-react-native` (`10.4.2`, React 18 / Expo SDK 52 compatible) and `expo-constants` in `mobile/package.json` and registered the `@maplibre/maplibre-react-native` plugin in `mobile/app.json` for EAS dev/production builds.
 - Upgraded `mobile/src/components/ui/LiveMapView.native.tsx` with a guarded lazy `require` that falls back to SVG `RoutePolyline` only when running inside Expo Go (`ExecutionEnvironment.StoreClient` / `appOwnership === 'expo'`) or when `EXPO_PUBLIC_MAPTILER_KEY` is unset (or if style loading fails).

@@ -108,13 +108,14 @@ def test_traveling_relic_chain_of_custody_and_shadow_league() -> None:
 
 
 def test_mystery_advance_blocked_in_production() -> None:
-    settings = Settings(
+    settings = Settings.model_construct(
         env="production",
         app_secret_key="prod-secret-key-for-waymark-phase2-1234",
         log_hash_secret="prod-log-hash-secret-for-waymark-phase2-1234",
         gcs_bucket_name="",
         database_url="",
         sqlite_path="",
+        cors_origins="https://nikhil0653.github.io",
     )
     client = TestClient(create_app(settings))
     signup = client.post(
