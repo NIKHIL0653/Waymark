@@ -28,6 +28,13 @@ WebBrowser.maybeCompleteAuthSession();
 
 const EMAIL_REGEX = /^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/;
 
+function getPasswordValidationError(value: string): string | null {
+  if (value.length < 8) return 'Use at least 8 characters.';
+  if (!/[A-Z]/.test(value)) return 'Include at least 1 uppercase letter.';
+  if (!/[^A-Za-z0-9]/.test(value)) return 'Include at least 1 symbol (e.g. ! @ # $).';
+  return null;
+}
+
 function GoogleLogo(): React.ReactElement {
   return (
     <Svg width={18} height={18} viewBox="0 0 24 24">
@@ -281,13 +288,16 @@ export function AuthScreen({
       showToast({ kind: 'warning', title: 'Enter your password' });
       return;
     }
-    if (mode === 'signup' && password.length < 8) {
-      showToast({
-        kind: 'warning',
-        title: 'Password too short',
-        description: 'Use at least 8 characters to create your account.',
-      });
-      return;
+    if (mode === 'signup') {
+      const pwError = getPasswordValidationError(password);
+      if (pwError) {
+        showToast({
+          kind: 'warning',
+          title: 'Weak password',
+          description: pwError,
+        });
+        return;
+      }
     }
     setLoading(true);
     try {
@@ -407,8 +417,8 @@ export function AuthScreen({
                 : `Could not deliver a code to ${email.trim().toLowerCase()} yet. Tap Resend below.`
               : mode === 'signup'
                 ? 'Save your quests, badges, and streaks securely.'
-                : Platform.OS === 'ios' || Boolean(process.env.EXPO_PUBLIC_APPLE_CLIENT_ID)
-                  ? 'Sign in with Google, Apple, password, or an email code.'
+                : Platform.OS === 'ios'
+                  ? 'Sign in with Google, Apple, password, or a 6-digit email code.'
                   : 'Sign in with Google, password, or a 6-digit email code.'}
           </Text>
         </View>
@@ -460,7 +470,7 @@ export function AuthScreen({
                 disabled={oauthLoading !== null}
                 onPress={() => void handleOAuth('google')}
               />
-              {Platform.OS === 'ios' || Boolean(process.env.EXPO_PUBLIC_APPLE_CLIENT_ID) ? (
+              {Platform.OS === 'ios' ? (
                 <Button
                   label="Continue with Apple"
                   variant="social"
@@ -492,13 +502,13 @@ export function AuthScreen({
               />
               <InputField
                 label="Password"
-                placeholder={mode === 'signup' ? 'At least 8 characters' : 'Your password'}
+                placeholder={mode === 'signup' ? '8+ chars, 1 capital, 1 symbol' : 'Your password'}
                 value={password}
                 onChangeText={setPassword}
                 secureTextEntry
                 hint={
-                  mode === 'signup' && password.length > 0 && password.length < 8
-                    ? `${8 - password.length} more character${8 - password.length === 1 ? '' : 's'} required`
+                  mode === 'signup' && password.length > 0
+                    ? (getPasswordValidationError(password) ?? undefined)
                     : undefined
                 }
                 hintTone="danger"

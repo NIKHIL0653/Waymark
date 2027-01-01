@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, Generic, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing_extensions import TypeVar
 
 from app.domain.models import (
@@ -16,6 +16,7 @@ from app.domain.models import (
     TripStatus,
     TripVisibility,
 )
+from app.domain.validators import validate_strong_password
 
 MAX_BASE64_IMAGE_CHARS = 3_000_000
 Base64ImageStr = Annotated[str, Field(max_length=MAX_BASE64_IMAGE_CHARS)]
@@ -35,6 +36,11 @@ class SignupRequest(BaseModel):
     email: str = Field(min_length=5, max_length=120)
     password: str = Field(min_length=8, max_length=128)
     display_name: str = Field(min_length=1, max_length=40)
+
+    @field_validator("password")
+    @classmethod
+    def check_password_strength(cls, v: str) -> str:
+        return validate_strong_password(v)
 
 
 class LoginRequest(BaseModel):
@@ -63,6 +69,11 @@ class PasswordResetRequest(BaseModel):
     email: str = Field(min_length=5, max_length=120)
     code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
     new_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def check_new_password_strength(cls, v: str) -> str:
+        return validate_strong_password(v)
 
 
 class RefreshTokenRequest(BaseModel):

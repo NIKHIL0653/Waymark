@@ -64,31 +64,17 @@ import {
 } from '@/services/tripSync';
 import { startTripLocationTracking, stopTripLocationTracking } from '@/tasks/locationTask';
 import { MediaUploadState } from '@/services/mediaUpload';
+import {
+  formatDuration,
+  haversineKm,
+  WebLiveCamera,
+  type RoutePoint,
+} from '@/features/recording';
 import { theme } from '@/theme/tokens';
 
+export { formatDuration, haversineKm, type RoutePoint };
+
 const MAX_SNAPS = 3;
-
-export interface RoutePoint {
-  lat: number;
-  lng: number;
-}
-
-export function haversineKm(a: RoutePoint, b: RoutePoint): number {
-  const R = 6371;
-  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
-  const dLng = ((b.lng - a.lng) * Math.PI) / 180;
-  const s1 = Math.sin(dLat / 2);
-  const s2 = Math.sin(dLng / 2);
-  const q = s1 * s1 + Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * s2 * s2;
-  return R * 2 * Math.atan2(Math.sqrt(q), Math.sqrt(Math.max(0, 1 - q)));
-}
-
-export function formatDuration(totalSeconds: number): string {
-  const h = Math.floor(totalSeconds / 3600);
-  const m = Math.floor((totalSeconds % 3600) / 60);
-  const s = totalSeconds % 60;
-  return [h, m, s].map((v) => String(v).padStart(2, '0')).join(':');
-}
 
 function FullBleedMap({
   points,
@@ -114,95 +100,6 @@ function FullBleedMap({
         interactive
         height="100%"
       />
-    </View>
-  );
-}
-
-function WebLiveCamera({
-  onCapture,
-  onFallbackUpload,
-}: {
-  onCapture: (dataUrl: string) => void;
-  onFallbackUpload: () => void;
-}): React.ReactElement {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const [camError, setCamError] = useState<string | null>(null);
-  const [ready, setReady] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    const startCamera = async () => {
-      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-        if (active) setCamError('Live camera is not supported in this browser.');
-        return;
-      }
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' } },
-          audio: false,
-        });
-        if (!active) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => {});
-        }
-        setReady(true);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Camera permission denied.';
-        if (active) setCamError(msg);
-      }
-    };
-    void startCamera();
-    return () => {
-      active = false;
-      streamRef.current?.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    };
-  }, []);
-
-  const handleSnap = () => {
-    const video = videoRef.current;
-    if (!video || !ready) return;
-    const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth || 640;
-    canvas.height = video.videoHeight || 480;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
-    streamRef.current?.getTracks().forEach((t) => t.stop());
-    onCapture(dataUrl);
-  };
-
-  if (camError) {
-    return (
-      <View style={styles.cameraFallback}>
-        <Camera size={32} color={theme.colors.ink400} strokeWidth={1.5} />
-        <Text style={styles.fallbackText}>{camError}</Text>
-        <Button label="Choose photo from device" variant="secondary" onPress={onFallbackUpload} />
-      </View>
-    );
-  }
-
-  return (
-    <View style={{ flex: 1, backgroundColor: theme.colors.ink900 }}>
-      {React.createElement('video', {
-        ref: videoRef,
-        autoPlay: true,
-        playsInline: true,
-        muted: true,
-        style: { width: '100%', height: '100%', objectFit: 'cover' },
-      })}
-      <View style={styles.shutterBar}>
-        <Pressable onPress={handleSnap} style={styles.shutterBtn} accessibilityLabel="Take photo">
-          <View style={styles.shutterInner} />
-        </Pressable>
-      </View>
     </View>
   );
 }
@@ -429,7 +326,15 @@ export function CheckInModal({
           });
           setGpsStatus('locked');
         },
-        () => setGpsStatus('unavailable'),
+        () => {
+          setGpsStatus('unavailable');
+          showToast({
+            kind: 'warning',
+            title: 'Location required',
+            description: 'Allow location access to record a trip or use the map.',
+          });
+          onClose();
+        },
         { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 },
       );
     } else if (Platform.OS !== 'web') {
@@ -438,6 +343,12 @@ export function CheckInModal({
         .then(({ status }) => {
           if (status !== 'granted') {
             setGpsStatus('unavailable');
+            showToast({
+              kind: 'warning',
+              title: 'Location required',
+              description: 'Allow location access to record a trip or use the map.',
+            });
+            onClose();
             return null;
           }
           return Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
@@ -456,9 +367,25 @@ export function CheckInModal({
           });
           setGpsStatus('locked');
         })
-        .catch(() => setGpsStatus('unavailable'));
+        .catch(() => {
+          setGpsStatus('unavailable');
+          showToast({
+            kind: 'warning',
+            title: 'Location unavailable',
+            description: 'Enable location services to continue.',
+          });
+          onClose();
+        });
+    } else {
+      setGpsStatus('unavailable');
+      showToast({
+        kind: 'warning',
+        title: 'Location unavailable',
+        description: 'Your browser does not support geolocation.',
+      });
+      onClose();
     }
-  }, [initialQuestId, initialSpotId, recording, visible]);
+  }, [initialQuestId, initialSpotId, onClose, recording, showToast, visible]);
 
   const activeQuest = isFreeWalk ? null : (quests.find((q) => q.id === questId) ?? quests[0] ?? null);
   const activeSpot = isFreeWalk
@@ -1573,6 +1500,7 @@ export function CheckInModal({
           visible={postTripResult !== null}
           tripResult={postTripResult?.result ?? null}
           fallbackPoints={postTripResult?.fallbackPoints}
+          loggedPhotos={snaps}
           durationLabel={postTripResult?.durationLabel ?? '00:00:00'}
           stopsLabel={postTripResult?.stopsLabel ?? '0'}
           onClose={() => {

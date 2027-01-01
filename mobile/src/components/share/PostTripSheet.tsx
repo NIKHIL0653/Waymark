@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Image, Modal, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Award, CheckCircle2, Globe, Lock, Share2, Users, X } from 'lucide-react-native';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
@@ -36,6 +36,7 @@ export interface PostTripSheetProps {
   visible: boolean;
   tripResult: TripCompleteResponseDto | null;
   fallbackPoints?: ReadonlyArray<readonly [number, number]>;
+  loggedPhotos?: ReadonlyArray<string>;
   durationLabel: string;
   stopsLabel?: string;
   onClose: () => void;
@@ -45,6 +46,7 @@ export function PostTripSheet({
   visible,
   tripResult,
   fallbackPoints,
+  loggedPhotos = [],
   durationLabel,
   stopsLabel = '0',
   onClose,
@@ -76,8 +78,9 @@ export function PostTripSheet({
   const primaryBadge = tripResult.newly_awarded_badges[0]?.name ?? null;
   const polyline = trip.detail_polyline ?? trip.feed_polyline ?? null;
 
-  const handleSaveVisibility = async () => {
+  const handleSaveVisibility = async (targetVisibility?: TripVisibility) => {
     if (saving) return;
+    const finalVisibility = targetVisibility ?? visibility;
     setSaving(true);
     setSaveError(null);
     try {
@@ -85,18 +88,18 @@ export function PostTripSheet({
         method: 'PATCH',
         token,
         body: {
-          visibility,
-          share_to_stories: visibility === 'private' ? false : shareToStories,
+          visibility: finalVisibility,
+          share_to_stories: finalVisibility === 'private' ? false : shareToStories,
         },
       });
       void refreshFeed();
       showToast({
         kind: 'success',
-        title: visibility === 'private' ? 'Saved privately' : 'Posted to Waymark Feed',
+        title: finalVisibility === 'private' ? 'Activity saved' : 'Posted to Waymark Feed',
         description:
-          visibility === 'private'
+          finalVisibility === 'private'
             ? 'Visible only to you.'
-            : visibility === 'followers'
+            : finalVisibility === 'followers'
               ? 'Visible to your followers. Hidden from public feeds.'
               : 'Visible to everyone on Waymark Feed.',
       });
@@ -149,6 +152,24 @@ export function PostTripSheet({
                 accessibilityLabel="Completed trip route"
               />
             </View>
+
+            {loggedPhotos.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.loggedPhotosStrip}
+              >
+                {loggedPhotos.map((uri, idx) => (
+                  <Image
+                    key={`${idx}-${uri.slice(-16)}`}
+                    source={{ uri }}
+                    style={styles.loggedPhotoThumb}
+                    resizeMode="cover"
+                    accessibilityLabel={`Logged photo ${idx + 1}`}
+                  />
+                ))}
+              </ScrollView>
+            ) : null}
 
             <View style={styles.statGrid}>
               <View style={styles.statCell}>
@@ -268,13 +289,24 @@ export function PostTripSheet({
                 accessibilityLabel="Share to Status / Stories"
               />
             </View>
-            <AppButton
-              label={visibility === 'private' ? 'Save Privately' : 'Post to Feed'}
-              variant="primary"
-              fullWidth
-              loading={saving}
-              onPress={() => void handleSaveVisibility()}
-            />
+            <View style={styles.primaryActionsRow}>
+              <AppButton
+                label="Post to Feed"
+                variant="primary"
+                loading={saving}
+                onPress={() =>
+                  void handleSaveVisibility(visibility === 'private' ? 'public' : visibility)
+                }
+                style={styles.secondaryActionBtn}
+              />
+              <AppButton
+                label="Save Activity"
+                variant="secondary"
+                disabled={saving}
+                onPress={() => void handleSaveVisibility(visibility)}
+                style={styles.secondaryActionBtn}
+              />
+            </View>
             <View style={styles.secondaryActionsRow}>
               <AppButton
                 label="Share card"
@@ -432,6 +464,19 @@ const styles = StyleSheet.create({
   secondaryActionsRow: {
     flexDirection: 'row',
     gap: theme.spacing[2],
+  },
+  primaryActionsRow: {
+    flexDirection: 'row',
+    gap: theme.spacing[2],
+  },
+  loggedPhotosStrip: {
+    gap: theme.spacing[2],
+  },
+  loggedPhotoThumb: {
+    width: 96,
+    height: 72,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.surfaceSubtle,
   },
   secondaryActionBtn: {
     flex: 1,

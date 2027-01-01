@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import * as Location from 'expo-location';
+import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowLeft,
@@ -9,13 +8,8 @@ import {
   Check,
   Coffee,
   Compass,
-  Eye,
-  EyeOff,
   Footprints,
-  Lock,
-  MapPin,
   Mountain,
-  ShieldCheck,
   Sunrise,
   Waves,
 } from 'lucide-react-native';
@@ -24,9 +18,9 @@ import { apiRequest } from '@/services/api';
 import { StepProgressBar } from '@/components/ui/MagicUI';
 import { Button, InputField } from '@/components/ui/Primitives';
 import { theme } from '@/theme/tokens';
-import { PulseVisibility, TerrainPref } from '@/types/domain';
+import { TerrainPref } from '@/types/domain';
 
-type StepIndex = 0 | 1 | 2 | 3;
+type StepIndex = 0 | 1 | 2;
 const EASE_OUT = Easing.bezier(0.22, 1, 0.36, 1);
 
 const MONTHS = [
@@ -49,33 +43,43 @@ const ACTIVITY_INTERESTS: ReadonlyArray<{
   { key: 'photo_walk', label: 'Photo Walk', Icon: Camera },
 ];
 
-const VISIBILITY_OPTIONS: ReadonlyArray<{
-  key: PulseVisibility;
+const EXPLORER_TYPES: ReadonlyArray<{
+  key: string;
   title: string;
   detail: string;
-  Icon: typeof Eye;
+  terrain: TerrainPref;
+  Icon: typeof Mountain;
 }> = [
   {
-    key: 'public_buffered',
-    title: 'Everyone (region only)',
-    detail: 'Exact GPS and timestamps stay hidden',
-    Icon: Eye,
+    key: 'trail_chaser',
+    title: 'Trail Chaser',
+    detail: 'Peaks, ridges, sunrise hikes, and scenic elevation',
+    terrain: 'expedition',
+    Icon: Mountain,
   },
   {
-    key: 'friends_only',
-    title: 'Followers only',
-    detail: 'Shared only with your circle',
-    Icon: ShieldCheck,
+    key: 'urban_explorer',
+    title: 'Urban Explorer',
+    detail: 'City loops, hidden cafes, landmarks, and street walks',
+    terrain: 'city',
+    Icon: Compass,
   },
   {
-    key: 'private',
-    title: 'Only you',
-    detail: 'Keep activities private on your board',
-    Icon: EyeOff,
+    key: 'all_terrain',
+    title: 'All-Terrain Strider',
+    detail: 'A mix of weekend trails and daily neighborhood routes',
+    terrain: 'both',
+    Icon: Footprints,
+  },
+  {
+    key: 'photo_chronicler',
+    title: 'Photo Chronicler',
+    detail: 'Slow walks focused on capturing stops, views, and stories',
+    terrain: 'city',
+    Icon: Camera,
   },
 ];
 
-const DEFAULT_FALLBACK_REGIONS: readonly string[] = ['Global / Traveling'];
 const DEFAULT_AVATAR_PRESET_ID = 'pine_compass';
 
 export function OnboardingScreen(): React.ReactElement {
@@ -93,14 +97,8 @@ export function OnboardingScreen(): React.ReactElement {
   const [birthYear, setBirthYear] = useState(1998);
 
   const [selectedInterests, setSelectedInterests] = useState<string[]>(['hike', 'walk', 'cafe_hop']);
-  const [macroRegions, setMacroRegions] = useState<readonly string[]>(DEFAULT_FALLBACK_REGIONS);
+  const [explorerTypeKey, setExplorerTypeKey] = useState<string>('all_terrain');
   const [defaultAvatarId, setDefaultAvatarId] = useState<string>(DEFAULT_AVATAR_PRESET_ID);
-  const [macroRegion, setMacroRegion] = useState<string>(profile?.macro_region ?? DEFAULT_FALLBACK_REGIONS[0]);
-  const [locationSearch, setLocationSearch] = useState(profile?.macro_region ?? DEFAULT_FALLBACK_REGIONS[0]);
-  const [homeCoords, setHomeCoords] = useState<{ lat: number; lng: number } | null>(null);
-  const [locating, setLocating] = useState(false);
-  const [locationError, setLocationError] = useState<string | null>(null);
-  const [visibility, setVisibility] = useState<PulseVisibility>('private');
   const [saving, setSaving] = useState(false);
   const [handleState, setHandleState] = useState<'idle' | 'checking' | 'available' | 'taken' | 'error'>('idle');
 
@@ -110,26 +108,13 @@ export function OnboardingScreen(): React.ReactElement {
   const displayName = `${firstName.trim()} ${lastName.trim()}`.trim();
   const normalizedHandle = handle.trim().toLowerCase().replace(/^@/, '');
   const handleValid = /^[a-z0-9_]{3,20}$/.test(normalizedHandle);
-  const filteredMacroRegions = macroRegions
-    .filter((region) => !locationSearch.trim() || region.toLowerCase().includes(locationSearch.trim().toLowerCase()))
-    .slice(0, 5);
-  const canUseCustomLocation = locationSearch.trim().length > 0 && !macroRegions.some((region) => region.toLowerCase() === locationSearch.trim().toLowerCase());
 
   useEffect(() => {
     if (!backendOnline) return;
     let active = true;
-    apiRequest<{ macro_regions: string[]; avatar_presets?: Array<{ id: string }> }>('/v1/meta/options')
+    apiRequest<{ avatar_presets?: Array<{ id: string }> }>('/v1/meta/options')
       .then((res) => {
         if (!active) return;
-        if (res.macro_regions.length > 0) {
-          setMacroRegions(res.macro_regions);
-          setMacroRegion((prev) =>
-            prev && prev !== DEFAULT_FALLBACK_REGIONS[0] ? prev : res.macro_regions[0],
-          );
-          setLocationSearch((prev) =>
-            prev && prev !== DEFAULT_FALLBACK_REGIONS[0] ? prev : res.macro_regions[0],
-          );
-        }
         if (res.avatar_presets && res.avatar_presets.length > 0) {
           setDefaultAvatarId(res.avatar_presets[0].id);
         }
@@ -179,13 +164,7 @@ export function OnboardingScreen(): React.ReactElement {
   };
 
   const deriveTerrain = (): TerrainPref => {
-    const hasExp = selectedInterests.some((k) => k === 'hike' || k === 'sunrise' || k === 'coast');
-    const hasCity = selectedInterests.some(
-      (k) => k === 'walk' || k === 'city_loop' || k === 'cafe_hop' || k === 'photo_walk',
-    );
-    if (hasExp && hasCity) return 'both';
-    if (hasExp) return 'expedition';
-    return 'city';
+    return EXPLORER_TYPES.find((t) => t.key === explorerTypeKey)?.terrain ?? 'both';
   };
 
   const canAdvanceStep0 =
@@ -193,63 +172,6 @@ export function OnboardingScreen(): React.ReactElement {
     handleValid &&
     handleState !== 'taken' &&
     handleState !== 'checking';
-
-  const handleUseCurrentLocation = async () => {
-    setLocating(true);
-    setLocationError(null);
-    try {
-      let lat: number;
-      let lng: number;
-      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.geolocation) {
-        const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
-          navigator.geolocation.getCurrentPosition(resolve, reject, {
-            enableHighAccuracy: false,
-            timeout: 10000,
-            maximumAge: 60000,
-          });
-        });
-        lat = pos.coords.latitude;
-        lng = pos.coords.longitude;
-      } else {
-        const perm = await Location.requestForegroundPermissionsAsync();
-        if (perm.status !== 'granted') {
-          setLocationError('Location permission denied. Pick a region below.');
-          return;
-        }
-        const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-        lat = loc.coords.latitude;
-        lng = loc.coords.longitude;
-      }
-      const coarseLat = Math.round(lat * 100) / 100;
-      const coarseLng = Math.round(lng * 100) / 100;
-      setHomeCoords({ lat: coarseLat, lng: coarseLng });
-
-      // Optional coarse device-native reverse geocode on native only (no public Nominatim calls).
-      if (Platform.OS !== 'web') {
-        try {
-          const [place] = await Location.reverseGeocodeAsync({
-            latitude: coarseLat,
-            longitude: coarseLng,
-          });
-          if (place) {
-            const label = [place.city || place.subregion, place.region || place.country]
-              .filter(Boolean)
-              .join(', ');
-            if (label) {
-              setMacroRegion(label);
-              setLocationSearch(label);
-            }
-          }
-        } catch {
-          // Coarse coordinates are still saved even if reverse geocode is unavailable.
-        }
-      }
-    } catch {
-      setLocationError('Could not detect location. Pick a region below.');
-    } finally {
-      setLocating(false);
-    }
-  };
 
   const submit = async () => {
     if (!canAdvanceStep0) return;
@@ -259,14 +181,12 @@ export function OnboardingScreen(): React.ReactElement {
         handle: normalizedHandle,
         display_name: displayName || firstName.trim(),
         avatar_preset_id: profile?.avatar_preset_id ?? defaultAvatarId,
-        macro_region: macroRegion,
-        home_lat: homeCoords?.lat,
-        home_lng: homeCoords?.lng,
+        macro_region: profile?.macro_region ?? 'Global / Traveling',
         birth_year: birthYear,
         activity_interests: selectedInterests,
         terrain_pref: deriveTerrain(),
         bio: '',
-        pulse_visibility: visibility,
+        pulse_visibility: 'private',
       });
     } catch {
       // Toast surfaced
@@ -286,12 +206,12 @@ export function OnboardingScreen(): React.ReactElement {
         >
           <ArrowLeft size={20} color={theme.colors.textPrimary} strokeWidth={2.2} />
         </Pressable>
-        <Text style={styles.stepPill}>{step + 1} of 4</Text>
+        <Text style={styles.stepPill}>{step + 1} of 3</Text>
         <View style={{ width: 38 }} />
       </View>
 
       <View style={styles.progressWrap}>
-        <StepProgressBar progress={(step + 1) / 4} height={4} />
+        <StepProgressBar progress={(step + 1) / 3} height={4} />
       </View>
 
       <ScrollView
@@ -343,28 +263,13 @@ export function OnboardingScreen(): React.ReactElement {
                       : handleState === 'error'
                         ? 'Could not check handle availability. Try again.'
                         : handleState === 'taken'
-                          ? 'Handle is taken or reserved'
+                          ? 'username already exists'
                           : `@${normalizedHandle} is available`
                 }
               />
-              <Text style={styles.microNote}>
-                Your profile shows your region only — never exact GPS.
-              </Text>
-            </>
-          ) : null}
-
-          {step === 1 ? (
-            <>
-              <View style={styles.headingBlock}>
-                <Text style={styles.title}>
-                  Welcome, {firstName.trim() || 'Explorer'}! When's your birthday?
-                </Text>
-                <Text style={styles.subtitle}>
-                  Used only for age-bracketed leaderboards and keeping younger explorers safe. Never displayed publicly.
-                </Text>
-              </View>
 
               <View style={styles.dateCard}>
+                <Text style={styles.colLabel}>DATE OF BIRTH</Text>
                 <Text style={styles.datePreview}>
                   {birthDay} {MONTHS[birthMonth]} {birthYear}
                 </Text>
@@ -421,13 +326,16 @@ export function OnboardingScreen(): React.ReactElement {
                   </View>
                 </View>
               </View>
+              <Text style={styles.microNote}>
+                Your birthday is kept private. Location permission is only requested when you open the map to record.
+              </Text>
             </>
           ) : null}
 
-          {step === 2 ? (
+          {step === 1 ? (
             <>
               <View style={styles.headingBlock}>
-                <Text style={styles.title}>What types of exploration do you like?</Text>
+                <Text style={styles.title}>What types of activities do you like?</Text>
                 <Text style={styles.subtitle}>
                   Pick a few so we can tailor your first quests and loops.
                 </Text>
@@ -467,106 +375,34 @@ export function OnboardingScreen(): React.ReactElement {
             </>
           ) : null}
 
-          {step === 3 ? (
+          {step === 2 ? (
             <>
               <View style={styles.headingBlock}>
-                <Text style={styles.title}>Location</Text>
+                <Text style={styles.title}>What type of explorer are you?</Text>
                 <Text style={styles.subtitle}>
-                  Search for any city, park, trail, or place on the map.
+                  Choose the style that fits you best. You can change this anytime.
                 </Text>
               </View>
-
-              <Text style={styles.sectionLabel}>LOCATION</Text>
-              <Pressable
-                onPress={() => void handleUseCurrentLocation()}
-                disabled={locating}
-                style={({ pressed }) => [styles.selectRow, styles.selectRowActive, pressed && { opacity: 0.85 }]}
-                accessibilityRole="button"
-                accessibilityLabel="Use my current location"
-              >
-                {locating ? (
-                  <ActivityIndicator size="small" color={theme.colors.accent} />
-                ) : (
-                  <Compass size={16} color={theme.colors.accent} strokeWidth={2} />
-                )}
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.selectTitle}>
-                    {locating ? 'Detecting your city...' : 'Use my current location'}
-                  </Text>
-                  <Text style={styles.selectDetail}>
-                    {homeCoords
-                      ? `Using ${macroRegion} (~1 km city radius)`
-                      : 'Show quests near your city (exact GPS stays private)'}
-                  </Text>
-                </View>
-                {homeCoords ? <Check size={18} color={theme.colors.accent} strokeWidth={2.5} /> : null}
-              </Pressable>
-              {locationError ? <Text style={styles.locationHint}>{locationError}</Text> : null}
-              <InputField
-                label="Search by city or region"
-                placeholder="e.g. Kolkata, Bengaluru, Lisbon"
-                value={locationSearch}
-                onChangeText={(value) => {
-                  setLocationSearch(value);
-                  if (value.trim()) setMacroRegion(value.trim());
-                  setHomeCoords(null);
-                }}
-                autoCapitalize="words"
-                maxLength={80}
-              />
-              <Text style={styles.locationHint}>Only your approximate city center (~1.1 km) is stored to find nearby quests.</Text>
               <View style={styles.listGroup}>
-                {canUseCustomLocation ? (
-                  <Pressable
-                    onPress={() => setMacroRegion(locationSearch.trim())}
-                    style={[styles.selectRow, styles.selectRowActive]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Use location ${locationSearch.trim()}`}
-                  >
-                    <MapPin size={16} color={theme.colors.accent} strokeWidth={2} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.selectTitle}>Use this location</Text>
-                      <Text style={styles.selectDetail}>{locationSearch.trim()}</Text>
-                    </View>
-                    <Check size={18} color={theme.colors.accent} strokeWidth={2.5} />
-                  </Pressable>
-                ) : null}
-                {filteredMacroRegions.map((region) => {
-                    const active = macroRegion === region;
-                    return (
-                      <Pressable
-                        key={region}
-                        onPress={() => {
-                          setMacroRegion(region);
-                          setLocationSearch(region);
-                        }}
-                        style={[styles.selectRow, active && styles.selectRowActive]}
-                      >
-                        <MapPin size={16} color={active ? theme.colors.accent : theme.colors.textMuted} strokeWidth={2} />
-                        <Text style={[styles.selectTitle, { flex: 1 }]}>{region}</Text>
-                        {active ? <Check size={18} color={theme.colors.accent} strokeWidth={2.5} /> : null}
-                      </Pressable>
-                    );
-                  })}
-              </View>
-
-              <Text style={styles.sectionLabel}>PRIVACY</Text>
-              <View style={styles.listGroup}>
-                {VISIBILITY_OPTIONS.map(({ key, title, detail, Icon }) => {
-                  const active = visibility === key;
+                {EXPLORER_TYPES.map(({ key, title, detail, Icon }) => {
+                  const active = explorerTypeKey === key;
                   return (
                     <Pressable
                       key={key}
-                      onPress={() => setVisibility(key)}
+                      onPress={() => setExplorerTypeKey(key)}
                       style={[styles.selectRow, active && styles.selectRowActive]}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: active }}
                     >
                       <Icon
-                        size={18}
+                        size={20}
                         color={active ? theme.colors.accent : theme.colors.textMuted}
                         strokeWidth={2}
                       />
                       <View style={{ flex: 1 }}>
-                        <Text style={styles.selectTitle}>{title}</Text>
+                        <Text style={[styles.selectTitle, active && { color: theme.colors.accent }]}>
+                          {title}
+                        </Text>
                         <Text style={styles.selectDetail}>{detail}</Text>
                       </View>
                       {active ? <Check size={18} color={theme.colors.accent} strokeWidth={2.5} /> : null}
@@ -574,27 +410,20 @@ export function OnboardingScreen(): React.ReactElement {
                   );
                 })}
               </View>
-
-              <View style={styles.noteBox}>
-                <Lock size={15} color={theme.colors.cyan} strokeWidth={2} />
-                <Text style={styles.noteText}>
-                  Exact GPS coordinates and timestamps are always stripped from public feeds and profiles.
-                </Text>
-              </View>
             </>
           ) : null}
         </Animated.View>
       </ScrollView>
 
       <View style={[styles.footer, { paddingBottom: Math.max(20, insets.bottom + 12) }]}>
-        {step < 3 ? (
+        {step < 2 ? (
           <Button
             label="Continue"
             variant="accent"
             onPress={() => goTo((step + 1) as StepIndex)}
             disabled={
               (step === 0 && !canAdvanceStep0) ||
-              (step === 2 && selectedInterests.length === 0)
+              (step === 1 && selectedInterests.length === 0)
             }
           />
         ) : (

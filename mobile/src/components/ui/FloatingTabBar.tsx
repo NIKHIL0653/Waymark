@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Compass, Home, User, Users } from 'lucide-react-native';
+import { Compass, Home, Lock, User, Users } from 'lucide-react-native';
 import { EASING_STANDARD, MOTION_DURATION, useReduceMotion } from '@/components/ui/MotionPrimitives';
 import { theme } from '@/theme/tokens';
 import { TabKey } from '@/types/domain';
@@ -20,8 +20,9 @@ const RIGHT_ITEMS: ReadonlyArray<{
   key: TabKey;
   label: string;
   Icon: typeof Home;
+  locked?: boolean;
 }> = [
-  { key: 'parties', label: 'Squads', Icon: Users },
+  { key: 'parties', label: 'Squads', Icon: Users, locked: true },
   { key: 'board', label: 'Profile', Icon: User },
 ];
 
@@ -77,25 +78,48 @@ export function FloatingTabBar({
     }).start();
   };
 
-  const renderItem = ({ key, label, Icon }: { key: TabKey; label: string; Icon: typeof Home }) => {
-    const active = activeTab === key;
+  const renderItem = ({
+    key,
+    label,
+    Icon,
+    locked = false,
+  }: {
+    key: TabKey;
+    label: string;
+    Icon: typeof Home;
+    locked?: boolean;
+  }) => {
+    const active = !locked && activeTab === key;
     return (
       <Pressable
         key={key}
+        disabled={locked}
         onPress={() => {
+          if (locked) return;
           void Haptics.selectionAsync().catch(() => {});
           onSelectTab(key);
         }}
-        style={({ pressed }) => [styles.navItem, pressed && styles.navItemPressed]}
+        style={({ pressed }) => [
+          styles.navItem,
+          locked && styles.navItemLocked,
+          !locked && pressed && styles.navItemPressed,
+        ]}
         accessibilityRole="tab"
-        accessibilityState={{ selected: active }}
-        accessibilityLabel={label}
+        accessibilityState={{ selected: active, disabled: locked }}
+        accessibilityLabel={locked ? `${label} (locked, coming soon)` : label}
       >
-        <Icon
-          size={19}
-          color={active ? theme.colors.purple500 : theme.colors.ink400}
-          strokeWidth={active ? 2.1 : 1.75}
-        />
+        <View style={styles.iconWrap}>
+          <Icon
+            size={19}
+            color={active ? theme.colors.purple500 : theme.colors.ink400}
+            strokeWidth={active ? 2.1 : 1.75}
+          />
+          {locked ? (
+            <View style={styles.lockBadge}>
+              <Lock size={8} color={theme.colors.ink600} strokeWidth={2.4} />
+            </View>
+          ) : null}
+        </View>
         <Text
           style={[
             styles.navLabel,
@@ -192,6 +216,27 @@ const styles = StyleSheet.create({
   navItemPressed: {
     opacity: 0.72,
     transform: [{ scale: 0.97 }],
+  },
+  navItemLocked: {
+    opacity: 0.48,
+  },
+  iconWrap: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lockBadge: {
+    position: 'absolute',
+    top: -3,
+    right: -6,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: theme.colors.ink100,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   navLabel: {
     fontSize: 10.5,
