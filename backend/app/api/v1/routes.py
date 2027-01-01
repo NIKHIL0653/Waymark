@@ -18,8 +18,10 @@ from app.api.v1.schemas import (
     EmailOtpVerifyRequest,
     JoinPartyRequest,
     LoginRequest,
+    MediaFinalizeResponse,
     MediaPresignRequest,
     MediaPresignResponse,
+    MediaStatusResponse,
     MysteryNoteRequest,
     OAuthLoginRequest,
     OnboardingRequest,
@@ -416,6 +418,7 @@ async def complete_check_in(
         route_points=body.route_points,
         caption=body.caption,
         publish_to_pulse=body.publish_to_pulse,
+        captured_at=body.captured_at,
         request_id=request.state.request_id,
     )
     return _ok(request, result)
@@ -816,6 +819,7 @@ def create_trip(
             title=body.title,
             description=body.description,
             visibility=body.visibility,
+            client_trip_id=body.client_trip_id,
         ),
     )
 
@@ -1047,7 +1051,7 @@ def presign_media_upload(
 
 @router.post(
     "/media/{media_id}/finalize",
-    response_model=ApiEnvelope,
+    response_model=ApiEnvelope[MediaFinalizeResponse],
     status_code=status.HTTP_202_ACCEPTED,
 )
 async def finalize_media_upload(
@@ -1072,7 +1076,7 @@ async def finalize_media_upload(
     return _ok(request, {"media_id": asset.id, "status": asset.status})
 
 
-@router.get("/media/{media_id}", response_model=ApiEnvelope)
+@router.get("/media/{media_id}", response_model=ApiEnvelope[MediaStatusResponse])
 def get_media_status(
     media_id: str,
     request: Request,

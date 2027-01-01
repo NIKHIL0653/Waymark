@@ -4,14 +4,25 @@ import * as Crypto from 'expo-crypto';
 import { ApiError, apiRequestWithStatus } from '@/services/api';
 import {
   claimNextBatch,
+  deletePendingCheckpoint,
+  deletePendingMediaForCheckpoint,
   getLocalTrip,
+  getPendingCheckpoints,
+  getPendingMediaForCheckpoint,
   getTripsPendingSync,
   getUnsyncedCount,
   markBatchSynced,
   setLocalTripError,
   setLocalTripRemoteId,
   updateLocalTripStatus,
+  updatePendingCheckpoint,
+  updatePendingMedia,
 } from '@/services/gpsStore';
+import {
+  MediaUploadError,
+  uploadMediaBlobPresigned,
+  uploadMediaPresigned,
+} from '@/services/mediaUpload';
 import {
   TripCompleteResponseDto,
   TripDetailDto,
@@ -32,7 +43,29 @@ export type SyncStateKind =
   | 'synced'
   | 'offline_buffered'
   | 'pending_complete'
+  | 'pending_review'
   | 'error';
+
+export interface PendingReviewEvent {
+  localTripId: string;
+  completeResult: TripCompleteResponseDto;
+}
+
+type PendingReviewListener = (event: PendingReviewEvent) => void;
+const pendingReviewListeners = new Set<PendingReviewListener>();
+
+export function subscribePendingReview(listener: PendingReviewListener): () => void {
+  pendingReviewListeners.add(listener);
+  return () => {
+    pendingReviewListeners.delete(listener);
+  };
+}
+
+function emitPendingReview(event: PendingReviewEvent): void {
+  for (const listener of pendingReviewListeners) {
+    listener(event);
+  }
+}
 
 export interface TripSyncStatusSnapshot {
   state: SyncStateKind;
@@ -156,7 +189,18 @@ function isAuthError(err: unknown): boolean {
   return err instanceof ApiError && err.status === 401;
 }
 
+const TERMINAL_MEDIA_ERROR_CODES: ReadonlySet<string> = new Set([
+  'media_empty',
+  'media_too_large',
+  'media_put_rejected',
+  'media_processing_failed',
+  'media_finalize_unexpected',
+]);
+
 function isPermanentClientError(err: unknown): boolean {
+  if (err instanceof MediaUploadError) {
+    return TERMINAL_MEDIA_ERROR_CODES.has(err.code);
+  }
   if (err instanceof ApiError) {
     if (err.code === 'insufficient_trip_points') return true;
     return (
@@ -208,6 +252,7 @@ async function ensureRemoteTripId(localTripId: string, token: string): Promise<s
     body: {
       title: trip.title,
       visibility: 'private',
+      client_trip_id: localTripId,
     },
   });
 
@@ -267,9 +312,127 @@ async function uploadPendingBatches(
   }
 }
 
+async function uploadPendingMediaAndCheckpoints(
+  localTripId: string,
+  ownerUserId: string,
+  token: string,
+): Promise<void> {
+  const checkpoints = await getPendingCheckpoints({
+    localTripId,
+    ownerUserId,
+    includeTerminal: false,
+  });
+
+  for (const cp of checkpoints) {
+    const mediaItems = await getPendingMediaForCheckpoint(cp.id);
+    const mediaIds: string[] = [];
+    let checkpointMediaFailed = false;
+
+    for (const media of mediaItems) {
+      if (media.remote_media_id) {
+        mediaIds.push(media.remote_media_id);
+        continue;
+      }
+      await updatePendingMedia(media.id, { status: 'uploading', last_error: null });
+      try {
+        const uploaded = media.blob
+          ? await uploadMediaBlobPresigned(media.blob, token, undefined, media.content_type)
+          : media.data_url
+            ? await uploadMediaPresigned(media.data_url, token, undefined, media.content_type)
+            : null;
+        if (uploaded) {
+          await updatePendingMedia(media.id, {
+            remote_media_id: uploaded.mediaId,
+            status: 'ready',
+            last_error: null,
+          });
+          mediaIds.push(uploaded.mediaId);
+        }
+      } catch (err) {
+        const formatted = formatSyncError(err);
+        await updatePendingMedia(media.id, {
+          status: 'failed',
+          last_error: formatted.message,
+        });
+        if (isPermanentClientError(err)) {
+          await updatePendingCheckpoint(cp.id, {
+            status: 'failed',
+            attempts: cp.attempts + 1,
+            last_error: formatted.message,
+            last_error_code:
+              err instanceof MediaUploadError ? err.code : formatted.code,
+          });
+          checkpointMediaFailed = true;
+          break;
+        }
+        throw err;
+      }
+    }
+
+    if (checkpointMediaFailed) {
+      continue;
+    }
+
+    await updatePendingCheckpoint(cp.id, { status: 'syncing' });
+    try {
+      const intent = await apiRequestWithStatus<{ nonce: string }>('/v1/check-ins/intent', {
+        method: 'POST',
+        token,
+        body: { quest_id: cp.quest_id, spot_id: cp.spot_id },
+      });
+      if (!isAcceptedSuccessStatus(intent.status)) {
+        throw new Error(`Check-in intent failed (HTTP ${intent.status}).`);
+      }
+
+      const completeRes = await apiRequestWithStatus<unknown>('/v1/check-ins/complete', {
+        method: 'POST',
+        token,
+        body: {
+          nonce: intent.data.nonce,
+          quest_id: cp.quest_id,
+          spot_id: cp.spot_id,
+          lat: cp.lat ?? 0,
+          lng: cp.lng ?? 0,
+          accuracy_meters: cp.accuracy_meters ?? 15,
+          is_mock_location: cp.is_mock_location,
+          simulate_at_spot: false,
+          media_ids: mediaIds,
+          caption: cp.caption,
+          publish_to_pulse: cp.publish_to_pulse,
+          captured_at: cp.captured_at_iso,
+        },
+      });
+      if (!isAcceptedSuccessStatus(completeRes.status)) {
+        throw new Error(`Check-in complete failed (HTTP ${completeRes.status}).`);
+      }
+
+      await deletePendingMediaForCheckpoint(cp.id);
+      await deletePendingCheckpoint(cp.id);
+    } catch (err) {
+      const formatted = formatSyncError(err);
+      if (isPermanentClientError(err)) {
+        await updatePendingCheckpoint(cp.id, {
+          status: 'failed',
+          attempts: cp.attempts + 1,
+          last_error: formatted.message,
+          last_error_code: formatted.code,
+        });
+        continue;
+      }
+      await updatePendingCheckpoint(cp.id, {
+        status: 'queued',
+        attempts: cp.attempts + 1,
+        last_error: formatted.message,
+        last_error_code: formatted.code,
+      });
+      throw err;
+    }
+  }
+}
+
 export async function syncLocalTrip(
   localTripId: string,
-  options?: { completeAfterSync?: boolean; force?: boolean },
+  options?: { completeAfterSync?: boolean; force?: boolean; isReconnectFlush?: boolean },
 ): Promise<{
   completed: boolean;
   completeResult?: TripCompleteResponseDto;
@@ -342,6 +505,7 @@ export async function syncLocalTrip(
       try {
         const remoteTripId = await ensureRemoteTripId(localTripId, token);
         await uploadPendingBatches(localTripId, remoteTripId, token);
+        await uploadPendingMediaAndCheckpoints(localTripId, trip.owner_user_id, token);
 
         const shouldComplete =
           options?.completeAfterSync ||
@@ -359,12 +523,17 @@ export async function syncLocalTrip(
           }
           completeResult = res.data;
           completed = true;
-          await updateLocalTripStatus(localTripId, 'completed', {
+          const nextTripStatus = options?.isReconnectFlush ? 'pending_review' : 'completed';
+          await updateLocalTripStatus(localTripId, nextTripStatus, {
             endedAtMs: trip.ended_at_ms ?? Date.now(),
             lastError: null,
+            lastErrorCode: null,
           });
+          if (options?.isReconnectFlush) {
+            emitPendingReview({ localTripId, completeResult: res.data });
+          }
         } else {
-          await setLocalTripError(localTripId, null);
+          await setLocalTripError(localTripId, null, null);
         }
 
         backoffAttempt = 0;
@@ -456,6 +625,7 @@ export async function flushAllPendingTrips(options?: {
     await syncLocalTrip(trip.local_id, {
       completeAfterSync: trip.status === 'pending_complete',
       force: true,
+      isReconnectFlush: trip.status === 'pending_complete',
     });
   }
 }

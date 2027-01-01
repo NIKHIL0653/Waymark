@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { ApiError, apiRequest, pingBackend, setTokenRefreshHandler } from '@/services/api';
-import { MediaUploadError, MediaUploadState, uploadMediaPresigned } from '@/services/mediaUpload';
+import { MediaUploadError, MediaUploadState, uploadMediaBlobPresigned, uploadMediaPresigned } from '@/services/mediaUpload';
 import {
   isSupabaseAuthConfigured,
   SupabaseAuthError,
@@ -16,7 +16,15 @@ import {
   enqueueCheckIn,
   flushOfflineQueue,
   loadOfflineQueue,
+  mergeQuestProgressWithPending,
 } from '@/services/offlineQueue';
+import {
+  getTripsPendingReview,
+  LocalTripRow,
+  updateLocalTripStatus,
+  updatePendingMedia,
+} from '@/services/gpsStore';
+import { PendingReviewEvent, subscribePendingReview } from '@/services/tripSync';
 import { useToast } from '@/components/ui/ToastProvider';
 import {
   ActivityItemModel,
@@ -102,6 +110,9 @@ interface AppContextValue extends PersistedState {
   syncError: string | null;
   retrySync: () => Promise<void>;
   pendingOfflineCount: number;
+  pendingReviewEvent: PendingReviewEvent | null;
+  pendingReviewTrips: LocalTripRow[];
+  dismissPendingReview: (localTripId: string) => Promise<void>;
   pendingWelcome: boolean;
   dismissWelcome: () => void;
   signup: (email: string, password: string, displayName: string) => Promise<void>;
@@ -125,11 +136,13 @@ interface AppContextValue extends PersistedState {
   checkInSpot: (payload: {
     questId: string;
     spotId: string;
+    localTripId?: string | null;
     caption: string;
     snapDataUrls: string[];
     routePoints?: [number, number][];
     publishToPulse: boolean;
     coords?: { lat: number; lng: number; accuracyMeters: number; isMockLocation: boolean };
+    capturedAtIso?: string;
     onUploadStateChange?: (state: MediaUploadState) => void;
   }) => Promise<'verified' | 'queued'>;
   toggleKudos: (postId: string) => Promise<void>;
@@ -175,9 +188,20 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const [backendOnline, setBackendOnline] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
+  const [pendingReviewEvent, setPendingReviewEvent] = useState<PendingReviewEvent | null>(null);
+  const [pendingReviewTrips, setPendingReviewTrips] = useState<LocalTripRow[]>([]);
   const [pendingWelcome, setPendingWelcome] = useState(false);
   const flushingRef = useRef(false);
   const kudosInFlightRef = useRef<Set<string>>(new Set());
+
+  const dismissPendingReview = useCallback(async (localTripId: string) => {
+    await updateLocalTripStatus(localTripId, 'completed', {
+      lastError: null,
+      lastErrorCode: null,
+    });
+    setPendingReviewEvent((prev) => (prev?.localTripId === localTripId ? null : prev));
+    setPendingReviewTrips((prev) => prev.filter((t) => t.local_id !== localTripId));
+  }, []);
 
   const dismissWelcome = useCallback(() => {
     setPendingWelcome(false);
@@ -323,6 +347,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
                 apiRequest<PulsePostModel[]>('/v1/pulse/stories', { token: sessionToken }),
               ]);
               if (active) {
+                const pendingCps = await loadOfflineQueue(board.profile.id);
+                setPendingOfflineCount(pendingCps.length);
                 setSyncError(null);
                 setState((prev) => ({
                   ...prev,
@@ -331,7 +357,11 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
                   badges: myBadges,
                   gallery: board.gallery,
                   activity: board.activity,
-                  quests: nearbyQuests.items,
+                  quests: mergeQuestProgressWithPending(
+                    nearbyQuests.items,
+                    pendingCps,
+                    board.profile.id,
+                  ),
                   pulse,
                   stories,
                 }));
@@ -367,6 +397,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         apiRequest<PulsePostModel[]>('/v1/pulse/stories', { token }),
         apiRequest<PartyQuestModel[]>('/v1/parties', { token }),
       ]);
+      const pendingCps = await loadOfflineQueue(board.profile.id);
+      setPendingOfflineCount(pendingCps.length);
       setSyncError(null);
       await persist({
         ...fallbackState,
@@ -377,7 +409,11 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         badges: myBadges,
         gallery: board.gallery,
         activity: board.activity,
-        quests: nearbyQuests.items,
+        quests: mergeQuestProgressWithPending(
+          nearbyQuests.items,
+          pendingCps,
+          board.profile.id,
+        ),
         pulse,
         stories,
         parties,
@@ -713,15 +749,18 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     async (payload: {
       questId: string;
       spotId: string;
+      localTripId?: string | null;
       caption: string;
       snapDataUrls: string[];
       routePoints?: [number, number][];
       publishToPulse: boolean;
       coords?: { lat: number; lng: number; accuracyMeters: number; isMockLocation: boolean };
+      capturedAtIso?: string;
       onUploadStateChange?: (state: MediaUploadState) => void;
     }) => {
       const snaps = payload.snapDataUrls.slice(0, 3);
       const primarySnap = snaps[0] ?? null;
+      const capturedAtIso = payload.capturedAtIso ?? new Date().toISOString();
 
       if (state.token && !state.demoMode) {
         try {
@@ -754,16 +793,16 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
                 nonce: intent.nonce,
                 quest_id: payload.questId,
                 spot_id: payload.spotId,
-                // Send real foreground GPS when provided; allow simulation only in __DEV__.
                 lat: payload.coords?.lat ?? 0,
                 lng: payload.coords?.lng ?? 0,
                 accuracy_meters: payload.coords?.accuracyMeters ?? 15,
                 is_mock_location: payload.coords?.isMockLocation ?? false,
-                simulate_at_spot: !payload.coords && __DEV__,
+                simulate_at_spot: false,
                 media_ids: mediaIds,
                 route_points: payload.routePoints ?? [],
                 caption: payload.caption,
                 publish_to_pulse: payload.publishToPulse,
+                captured_at: capturedAtIso,
               },
             },
           );
@@ -778,22 +817,29 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
           return 'verified';
         } catch (err) {
           if (err instanceof ApiError || err instanceof MediaUploadError) throw err;
-          // Network failure on the trail: queue locally so check-in is never lost.
-          await enqueueCheckIn({
-            ownerUserId: state.profile?.id ?? 'unknown',
+          // Network failure on the trail: persist checkpoint + photos (Blobs on web) in gpsStore.
+          const ownerId = state.profile?.id ?? 'unknown';
+          const queuedEntry = await enqueueCheckIn({
+            localTripId: payload.localTripId ?? null,
+            ownerUserId: ownerId,
             questId: payload.questId,
             spotId: payload.spotId,
             caption: payload.caption,
             snapDataUrls: snaps,
             publishToPulse: payload.publishToPulse,
             coords: payload.coords,
+            capturedAtIso,
           });
-          const updated = await loadOfflineQueue();
+          const updated = await loadOfflineQueue(ownerId);
           setPendingOfflineCount(updated.length);
+          setState((prev) => ({
+            ...prev,
+            quests: mergeQuestProgressWithPending(prev.quests, [queuedEntry], ownerId),
+          }));
           showToast({
             kind: 'warning',
             title: 'Saved offline',
-            description: 'Check-in queued and will sync when signal returns.',
+            description: 'Check-in and photos saved locally and will sync when signal returns.',
           });
           return 'queued';
         }
@@ -1130,6 +1176,44 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const activeUserId = state.profile?.id ?? null;
 
   useEffect(() => {
+    const unsub = subscribePendingReview((event) => {
+      setPendingReviewEvent(event);
+      showToast({
+        kind: 'success',
+        title: 'Offline trip synced',
+        description: 'Your saved trip finished syncing and is ready to review.',
+      });
+    });
+    return unsub;
+  }, [showToast]);
+
+  useEffect(() => {
+    if (!activeUserId) {
+      setPendingReviewTrips([]);
+      return;
+    }
+    let active = true;
+    void getTripsPendingReview(activeUserId)
+      .then((rows) => {
+        if (!active) return;
+        setPendingReviewTrips(rows);
+        if (rows.length > 0) {
+          showToast({
+            kind: 'success',
+            title: 'Synced trip ready to review',
+            description: 'Open tracking to review your completed offline trip.',
+          });
+        }
+      })
+      .catch(() => {
+        // Non-blocking recovery check
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeUserId, showToast]);
+
+  useEffect(() => {
     if (!backendOnline || !state.token || state.demoMode || !activeUserId || flushingRef.current) {
       return;
     }
@@ -1137,30 +1221,64 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     flushingRef.current = true;
     const activeToken = state.token;
 
-    flushOfflineQueue(activeUserId, async (item) => {
-      const intent = await apiRequest<{ nonce: string }>('/v1/check-ins/intent', {
-        method: 'POST',
-        token: activeToken,
-        body: { quest_id: item.questId, spot_id: item.spotId },
-      });
-      await apiRequest('/v1/check-ins/complete', {
-        method: 'POST',
-        token: activeToken,
-        body: {
-          nonce: intent.nonce,
-          quest_id: item.questId,
-          spot_id: item.spotId,
-          lat: item.coords?.lat ?? 0,
-          lng: item.coords?.lng ?? 0,
-          accuracy_meters: item.coords?.accuracyMeters ?? 15,
-          is_mock_location: item.coords?.isMockLocation ?? false,
-          simulate_at_spot: !item.coords && __DEV__,
-          snap_base64_list: item.snapDataUrls,
-          caption: item.caption,
-          publish_to_pulse: item.publishToPulse,
-        },
-      });
-    })
+    flushOfflineQueue(
+      activeUserId,
+      async (item, mediaItems) => {
+        const mediaIds: string[] = [];
+        for (const media of mediaItems) {
+          if (media.remote_media_id) {
+            mediaIds.push(media.remote_media_id);
+            continue;
+          }
+          await updatePendingMedia(media.id, { status: 'uploading', last_error: null });
+          try {
+            const uploaded = media.blob
+              ? await uploadMediaBlobPresigned(media.blob, activeToken, undefined, media.content_type)
+              : media.data_url
+                ? await uploadMediaPresigned(media.data_url, activeToken, undefined, media.content_type)
+                : null;
+            if (uploaded) {
+              await updatePendingMedia(media.id, {
+                remote_media_id: uploaded.mediaId,
+                status: 'ready',
+                last_error: null,
+              });
+              mediaIds.push(uploaded.mediaId);
+            }
+          } catch (err) {
+            await updatePendingMedia(media.id, {
+              status: 'failed',
+              last_error: err instanceof Error ? err.message : 'Media upload failed',
+            });
+            throw err;
+          }
+        }
+        const intent = await apiRequest<{ nonce: string }>('/v1/check-ins/intent', {
+          method: 'POST',
+          token: activeToken,
+          body: { quest_id: item.questId, spot_id: item.spotId },
+        });
+        await apiRequest('/v1/check-ins/complete', {
+          method: 'POST',
+          token: activeToken,
+          body: {
+            nonce: intent.nonce,
+            quest_id: item.questId,
+            spot_id: item.spotId,
+            lat: item.coords?.lat ?? 0,
+            lng: item.coords?.lng ?? 0,
+            accuracy_meters: item.coords?.accuracyMeters ?? 15,
+            is_mock_location: item.coords?.isMockLocation ?? false,
+            simulate_at_spot: false,
+            media_ids: mediaIds,
+            caption: item.caption,
+            publish_to_pulse: item.publishToPulse,
+            captured_at: item.createdAt,
+          },
+        });
+      },
+      { localTripId: null },
+    )
       .then(({ synced, remaining }) => {
         if (!active) return;
         setPendingOfflineCount(remaining.length);
@@ -1194,6 +1312,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         syncError,
         retrySync,
         pendingOfflineCount,
+        pendingReviewEvent,
+        pendingReviewTrips,
+        dismissPendingReview,
         pendingWelcome,
         dismissWelcome,
         signup,

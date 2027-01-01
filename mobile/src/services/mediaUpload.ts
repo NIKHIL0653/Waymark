@@ -17,23 +17,14 @@ export type AllowedMediaContentType = 'image/jpeg' | 'image/png' | 'image/webp';
 
 const MAX_MEDIA_BYTES = 15 * 1024 * 1024;
 const PUT_TIMEOUT_MS = 30_000;
-const POLL_INTERVAL_MS = 800;
-const MAX_POLL_ATTEMPTS = 10;
+const POLL_INITIAL_DELAY_MS = 1_000;
+const POLL_MAX_INTERVAL_MS = 5_000;
+const POLL_BACKOFF_FACTOR = 1.5;
+export const POLL_MAX_TOTAL_MS = 30_000;
 
 type MediaPresignResponse = components['schemas']['MediaPresignResponse'];
-
-interface MediaFinalizeResponse {
-  media_id: string;
-  status: 'pending_upload' | 'processing' | 'ready' | 'failed';
-}
-
-interface MediaStatusResponse {
-  media_id: string;
-  status: 'pending_upload' | 'processing' | 'ready' | 'failed';
-  variant_urls: Record<string, string>;
-  exif_stripped_at: string | null;
-  error_code: string | null;
-}
+type MediaFinalizeResponse = components['schemas']['MediaFinalizeResponse'];
+type MediaStatusResponse = components['schemas']['MediaStatusResponse'];
 
 export interface UploadedMediaResult {
   mediaId: string;
@@ -47,13 +38,17 @@ const ALLOWED_TYPES: ReadonlySet<string> = new Set([
   'image/webp',
 ]);
 
-async function dataUrlToBlob(
+function normalizeContentType(rawType?: string | null): AllowedMediaContentType {
+  const lowered = (rawType || 'image/jpeg').toLowerCase();
+  return (ALLOWED_TYPES.has(lowered) ? lowered : 'image/jpeg') as AllowedMediaContentType;
+}
+
+export async function dataUrlToBlob(
   dataUrl: string,
 ): Promise<{ blob: Blob; contentType: AllowedMediaContentType }> {
   const response = await fetch(dataUrl);
   const blob = await response.blob();
-  const rawType = (blob.type || 'image/jpeg').toLowerCase();
-  const contentType = (ALLOWED_TYPES.has(rawType) ? rawType : 'image/jpeg') as AllowedMediaContentType;
+  const contentType = normalizeContentType(blob.type);
   if (blob.size <= 0) {
     throw new MediaUploadError('Selected image is empty.', 'media_empty');
   }
@@ -107,6 +102,8 @@ async function pollMediaUntilSettled(
   mediaId: string,
   token: string,
 ): Promise<MediaStatusResponse> {
+  const startedAt = Date.now();
+  let delayMs = POLL_INITIAL_DELAY_MS;
   let last: MediaStatusResponse = {
     media_id: mediaId,
     status: 'processing',
@@ -114,8 +111,12 @@ async function pollMediaUntilSettled(
     exif_stripped_at: null,
     error_code: null,
   };
-  for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+
+  while (Date.now() - startedAt < POLL_MAX_TOTAL_MS) {
+    const remainingMs = POLL_MAX_TOTAL_MS - (Date.now() - startedAt);
+    const waitMs = Math.min(delayMs, Math.max(0, remainingMs));
+    if (waitMs <= 0) break;
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
     last = await apiRequest<MediaStatusResponse>(`/v1/media/${encodeURIComponent(mediaId)}`, {
       method: 'GET',
       token,
@@ -129,27 +130,36 @@ async function pollMediaUntilSettled(
         last.error_code ?? 'media_processing_failed',
       );
     }
+    delayMs = Math.min(POLL_MAX_INTERVAL_MS, Math.round(delayMs * POLL_BACKOFF_FACTOR));
   }
+
   throw new MediaUploadError(
-    'Photo processing timed out. Please retry in a moment.',
+    'Photo processing timed out after 30s. Please retry in a moment.',
     'media_processing_timeout',
   );
 }
 
 /**
- * Direct client-to-storage upload pipeline:
+ * Direct client-to-storage upload pipeline accepting a Blob directly (e.g., from IndexedDB):
  * 1. POST /v1/media/presign
  * 2. PUT raw binary directly to upload_url (never passes through FastAPI RAM)
  * 3. POST /v1/media/{media_id}/finalize (202 Accepted)
- * 4. Poll GET /v1/media/{media_id} until ready or failed
+ * 4. Poll GET /v1/media/{media_id} with exponential backoff up to 30s
  */
-export async function uploadMediaPresigned(
-  dataUrl: string,
+export async function uploadMediaBlobPresigned(
+  blob: Blob,
   token: string,
   onStateChange?: (state: MediaUploadState) => void,
+  explicitContentType?: AllowedMediaContentType,
 ): Promise<UploadedMediaResult> {
   try {
-    const { blob, contentType } = await dataUrlToBlob(dataUrl);
+    if (blob.size <= 0) {
+      throw new MediaUploadError('Selected image is empty.', 'media_empty');
+    }
+    if (blob.size > MAX_MEDIA_BYTES) {
+      throw new MediaUploadError('Image exceeds the 15 MB upload limit.', 'media_too_large');
+    }
+    const contentType = explicitContentType ?? normalizeContentType(blob.type);
     onStateChange?.('uploading');
 
     const presign = await apiRequest<MediaPresignResponse>('/v1/media/presign', {
@@ -199,10 +209,20 @@ export async function uploadMediaPresigned(
     return {
       mediaId: presign.media_id,
       status: 'ready',
-      variantUrls: settled.variant_urls,
+      variantUrls: settled.variant_urls ?? {},
     };
   } catch (err) {
     onStateChange?.('error');
     throw err;
   }
+}
+
+export async function uploadMediaPresigned(
+  dataUrl: string,
+  token: string,
+  onStateChange?: (state: MediaUploadState) => void,
+  explicitContentType?: AllowedMediaContentType,
+): Promise<UploadedMediaResult> {
+  const { blob, contentType } = await dataUrlToBlob(dataUrl);
+  return uploadMediaBlobPresigned(blob, token, onStateChange, explicitContentType ?? contentType);
 }

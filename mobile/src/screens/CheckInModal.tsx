@@ -34,9 +34,9 @@ import { Button, InputField } from '@/components/ui/Primitives';
 import { LiveMapView, MapCheckpoint } from '@/components/ui/LiveMapView';
 import { CheckInCelebrationOverlay } from '@/components/ui/StravaMotion';
 import { PostTripSheet } from '@/components/share/PostTripSheet';
-import { QuestCompleteModal } from '@/screens/QuestCompleteModal';
 import { triggerLightHaptic } from '@/services/shareStudio';
-import type { TripCompleteResponseDto } from '@/types/domain';
+import { apiRequest } from '@/services/api';
+import type { TripCompleteResponseDto, TripDetailDto } from '@/types/domain';
 import {
   createLocalTrip,
   getLatestAcceptedPoint,
@@ -229,7 +229,15 @@ export function CheckInModal({
   onResetSession: () => void;
   onClose: () => void;
 }): React.ReactElement {
-  const { quests, checkInSpot, profile } = useApp();
+  const {
+    quests,
+    checkInSpot,
+    profile,
+    token,
+    pendingReviewEvent,
+    pendingReviewTrips,
+    dismissPendingReview,
+  } = useApp();
   const { showToast } = useToast();
   const reduced = useReduceMotion();
   const [permission, requestPermission] = useCameraPermissions();
@@ -278,22 +286,11 @@ export function CheckInModal({
     badgeIcon: string;
     pointsEarned: number;
   } | null>(null);
-  const [questCompleteData, setQuestCompleteData] = useState<{
-    questTitle: string;
-    badgeName: string;
-    distanceKm: number;
-    durationText: string;
-    checkpointsCount: number;
-    totalPoints: number;
-    routePoints: RoutePoint[];
-    checkpoints: MapCheckpoint[];
-    snaps: string[];
-    finalSpotId: string;
-    finalQuestId: string;
-  } | null>(null);
 
   const pulseScale = useRef(new Animated.Value(1)).current;
   const pulseOpacity = useRef(new Animated.Value(0)).current;
+  const handledReviewTripIdRef = useRef<string | null>(null);
+  const activeReviewTripIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     const unsub = subscribeTripSyncStatus(setSyncSnapshot);
@@ -407,6 +404,59 @@ export function CheckInModal({
 
   const activeQuest = quests.find((q) => q.id === questId) ?? quests[0];
   const activeSpot = activeQuest?.spots.find((s) => s.id === spotId) ?? activeQuest?.spots[0];
+
+  useEffect(() => {
+    if (!pendingReviewEvent) {
+      handledReviewTripIdRef.current = null;
+      return;
+    }
+    if (handledReviewTripIdRef.current === pendingReviewEvent.localTripId) {
+      return;
+    }
+    handledReviewTripIdRef.current = pendingReviewEvent.localTripId;
+    activeReviewTripIdRef.current = pendingReviewEvent.localTripId;
+    const durationSec = pendingReviewEvent.completeResult.trip.duration_seconds ?? 0;
+    setPostTripResult({
+      result: pendingReviewEvent.completeResult,
+      fallbackPoints: [],
+      durationLabel: formatDuration(durationSec),
+      stopsLabel: '—',
+    });
+  }, [pendingReviewEvent]);
+
+  const handleOpenPendingReviewTrip = async () => {
+    const row = pendingReviewTrips[0];
+    if (!row) return;
+    if (!row.remote_trip_id || !token) {
+      await dismissPendingReview(row.local_id);
+      return;
+    }
+    try {
+      const detail = await apiRequest<TripDetailDto>(
+        `/v1/trips/${encodeURIComponent(row.remote_trip_id)}`,
+        { method: 'GET', token },
+      );
+      activeReviewTripIdRef.current = row.local_id;
+      setPostTripResult({
+        result: {
+          trip: detail,
+          already_published: detail.status === 'published',
+          newly_completed_quest_ids: [],
+          newly_awarded_badges: [],
+          xp_earned: 0,
+        },
+        fallbackPoints: [],
+        durationLabel: formatDuration(detail.duration_seconds ?? 0),
+        stopsLabel: '—',
+      });
+    } catch {
+      showToast({
+        kind: 'warning',
+        title: 'Could not load synced trip',
+        description: 'Check your connection and try again.',
+      });
+    }
+  };
 
   const checkpoints: MapCheckpoint[] = useMemo(() => {
     if (!activeQuest) return [];
@@ -747,40 +797,57 @@ export function CheckInModal({
       const outcome = await checkInSpot({
         questId: activeQuest.id,
         spotId: activeSpot.id,
+        localTripId: activeLocalTripId,
         caption: caption.trim(),
         snapDataUrls: snaps,
         routePoints: isFinalSpot ? serializedRoute : [],
-        // Keep mid-quest checkpoint quiet; publish full combined post on quest completion
+        // Keep mid-quest checkpoint quiet; publish full combined post on trip review
         publishToPulse: isFinalSpot ? publishToPulse : false,
         coords: effectiveCoords ?? undefined,
+        capturedAtIso: new Date().toISOString(),
         onUploadStateChange: setUploadState,
       });
       const earnedPts = activeSpot.points + (snaps.length > 0 ? Math.round(activeSpot.points * 0.15) : 0);
       setCaption('');
 
       if (isFinalSpot) {
-        // Final checkpoint verified -> auto-complete quest, STOP recording, open full map summary popup!
-        const summarySnapshot = {
-          questTitle: activeQuest.title,
-          badgeName: activeQuest.badge.name,
-          distanceKm,
-          durationText: formatDuration(elapsedSeconds),
-          checkpointsCount: activeQuest.spots.length,
-          totalPoints: activeQuest.spots.reduce((sum, s) => sum + s.points, 0) + (snaps.length > 0 ? Math.round(activeSpot.points * 0.15) : 0),
-          routePoints: [...routePoints],
-          checkpoints: checkpoints.map((c) => ({ ...c, cleared: true })),
-          snaps: [...snaps],
-          finalSpotId: activeSpot.id,
-          finalQuestId: activeQuest.id,
-        };
-        setLocationVerified(false);
-        setLastCoords(null);
-        setGpsStatus('idle');
-        onResetSession();
+        // Final checkpoint saved -> stop GPS tracking and hand off solely to PostTripSheet.
+        await stopTripLocationTracking();
+        onSetRecording(false);
+        const snapshotPoints: Array<[number, number]> = routePoints.map((p) => [p.lat, p.lng]);
+        const snapshotDuration = formatDuration(elapsedSeconds);
+        const snapshotStops = `${activeQuest.spots.length}`;
 
-        if (outcome === 'verified') {
-          setQuestCompleteData(summarySnapshot);
+        if (activeLocalTripId) {
+          const tripOutcome = await finishTripAndSync(activeLocalTripId);
+          setLocationVerified(false);
+          setLastCoords(null);
+          setGpsStatus('idle');
+          setTrackingWarning(null);
+          if (tripOutcome.status === 'completed' && tripOutcome.completeResult) {
+            setTripStats(null);
+            onResetSession();
+            setPostTripResult({
+              result: tripOutcome.completeResult,
+              fallbackPoints: snapshotPoints,
+              durationLabel: snapshotDuration,
+              stopsLabel: snapshotStops,
+            });
+          } else if (tripOutcome.status === 'pending_complete') {
+            showToast({
+              kind: 'info',
+              title: outcome === 'queued' ? 'Saved offline' : 'Trip queued to finish',
+              description: 'Your trip will sync automatically when online and open for review.',
+            });
+            setTripStats(await getLocalTripStats(activeLocalTripId));
+          } else {
+            setSaveError(tripOutcome.error ?? 'Could not finalize trip right now.');
+          }
         } else {
+          setLocationVerified(false);
+          setLastCoords(null);
+          setGpsStatus('idle');
+          onResetSession();
           onClose();
         }
       } else {
@@ -789,7 +856,7 @@ export function CheckInModal({
         setStep('record');
         showToast({
           kind: 'success',
-          title: `Verified ${activeSpot.name}`,
+          title: outcome === 'queued' ? `Saved ${activeSpot.name} offline` : `Verified ${activeSpot.name}`,
           description: `+${earnedPts} pts · Keep moving to ${remainingBefore[0].name}!`,
         });
       }
@@ -979,9 +1046,27 @@ export function CheckInModal({
                 </View>
               ) : null}
 
+              {pendingReviewTrips.length > 0 ? (
+                <View style={styles.warningBanner}>
+                  <AppText variant="caption" color="primary" style={styles.warningBannerText}>
+                    {pendingReviewTrips.length === 1
+                      ? `Offline trip "${pendingReviewTrips[0].title}" finished syncing.`
+                      : `${pendingReviewTrips.length} offline trips finished syncing.`}
+                  </AppText>
+                  <AppButton
+                    label="Review synced trip"
+                    variant="secondary"
+                    size="sm"
+                    onPress={() => {
+                      void handleOpenPendingReviewTrip();
+                    }}
+                  />
+                </View>
+              ) : null}
+
               {Platform.OS === 'web' && bufferedCount > 0 ? (
                 <AppText variant="caption" color="secondary" style={styles.syncLabel}>
-                  Unsynced web points stay in tab memory until synced.
+                  Unsynced web points and photos are saved locally in IndexedDB until synced.
                 </AppText>
               ) : null}
 
@@ -1319,32 +1404,6 @@ export function CheckInModal({
           </View>
         ) : null}
 
-        <QuestCompleteModal
-          visible={questCompleteData !== null}
-          questTitle={questCompleteData?.questTitle ?? ''}
-          badgeName={questCompleteData?.badgeName ?? ''}
-          distanceKm={questCompleteData?.distanceKm ?? 0}
-          durationText={questCompleteData?.durationText ?? '00:00:00'}
-          checkpointsCount={questCompleteData?.checkpointsCount ?? 0}
-          totalPoints={questCompleteData?.totalPoints ?? 0}
-          routePoints={questCompleteData?.routePoints ?? []}
-          checkpoints={questCompleteData?.checkpoints ?? []}
-          snaps={questCompleteData?.snaps ?? []}
-          onPublish={async (finalCaption) => {
-            showToast({
-              kind: 'success',
-              title: 'Posted to feed',
-              description: finalCaption || 'Your full trail and photos are live!',
-            });
-            setQuestCompleteData(null);
-            onClose();
-          }}
-          onClose={() => {
-            setQuestCompleteData(null);
-            onClose();
-          }}
-        />
-
         <CheckInCelebrationOverlay
           visible={celebration !== null}
           spotName={celebration?.spotName ?? ''}
@@ -1364,6 +1423,11 @@ export function CheckInModal({
           durationLabel={postTripResult?.durationLabel ?? '00:00:00'}
           stopsLabel={postTripResult?.stopsLabel ?? '0'}
           onClose={() => {
+            const reviewId = activeReviewTripIdRef.current ?? pendingReviewEvent?.localTripId ?? null;
+            activeReviewTripIdRef.current = null;
+            if (reviewId) {
+              void dismissPendingReview(reviewId);
+            }
             setPostTripResult(null);
             onClose();
           }}

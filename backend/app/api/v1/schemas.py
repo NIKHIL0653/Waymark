@@ -152,6 +152,7 @@ class CompleteCheckInRequest(BaseModel):
     route_points: list[list[float]] = Field(default_factory=list, max_length=250)
     caption: str = Field(default="", max_length=200)
     publish_to_pulse: bool = True
+    captured_at: datetime | None = None
 
 
 class CreatePartyRequest(BaseModel):
@@ -259,6 +260,7 @@ class CreateTripRequest(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=500)
     visibility: TripVisibility = "private"
+    client_trip_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class UpdateTripRequest(BaseModel):

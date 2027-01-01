@@ -193,6 +193,7 @@ class TripRepository(Protocol):
         description: str | None,
         visibility: TripVisibility,
         started_at: datetime,
+        client_trip_id: str | None = None,
     ) -> Trip: ...
 
     def get_trip(self, trip_id: str) -> Trip | None: ...
@@ -300,17 +301,27 @@ class InMemoryTripRepository:
         description: str | None,
         visibility: TripVisibility,
         started_at: datetime,
+        client_trip_id: str | None = None,
     ) -> Trip:
-        trip = Trip(
-            id=str(uuid.uuid4()),
-            user_id=user_id,
-            title=title.strip(),
-            description=description.strip() if description else None,
-            visibility=visibility,
-            status="recording",
-            started_at=started_at,
-        )
+        normalized_client_id = (client_trip_id or "").strip() or None
         with self._store.lock:
+            if normalized_client_id:
+                for existing in self._store.trips.values():
+                    if (
+                        existing.user_id == user_id
+                        and existing.client_trip_id == normalized_client_id
+                    ):
+                        return existing
+            trip = Trip(
+                id=str(uuid.uuid4()),
+                user_id=user_id,
+                title=title.strip(),
+                description=description.strip() if description else None,
+                client_trip_id=normalized_client_id,
+                visibility=visibility,
+                status="recording",
+                started_at=started_at,
+            )
             self._store.trips[trip.id] = trip
             self._store.trip_points_by_trip[trip.id] = {}
         return trip
@@ -723,28 +734,59 @@ class PostGISTripRepository:
         description: str | None,
         visibility: TripVisibility,
         started_at: datetime,
+        client_trip_id: str | None = None,
     ) -> Trip:
+        from sqlalchemy import select
+        from sqlalchemy.exc import IntegrityError
+
         from app.infra.database import ensure_users_profile_row, session_scope
         from app.infra.db_models import TripRow
 
+        normalized_client_id = (client_trip_id or "").strip() or None
+        user_uuid = uuid.UUID(user_id)
         trip_uuid = uuid.uuid4()
-        with session_scope(self._session_factory) as session:
-            ensure_users_profile_row(session, user_id)
-            row = TripRow(
-                id=trip_uuid,
-                user_id=uuid.UUID(user_id),
-                title=title.strip(),
-                description=description.strip() if description else None,
-                visibility=visibility,
-                status="recording",
-                started_at=started_at,
-            )
-            session.add(row)
+        try:
+            with session_scope(self._session_factory) as session:
+                ensure_users_profile_row(session, user_id)
+                if normalized_client_id:
+                    existing_row = session.execute(
+                        select(TripRow).where(
+                            TripRow.user_id == user_uuid,
+                            TripRow.client_trip_id == normalized_client_id,
+                        )
+                    ).scalar_one_or_none()
+                    if existing_row is not None:
+                        return _row_to_trip(existing_row)
+                row = TripRow(
+                    id=trip_uuid,
+                    user_id=user_uuid,
+                    title=title.strip(),
+                    description=description.strip() if description else None,
+                    client_trip_id=normalized_client_id,
+                    visibility=visibility,
+                    status="recording",
+                    started_at=started_at,
+                )
+                session.add(row)
+        except IntegrityError:
+            if not normalized_client_id:
+                raise
+            with session_scope(self._session_factory) as session:
+                existing_row = session.execute(
+                    select(TripRow).where(
+                        TripRow.user_id == user_uuid,
+                        TripRow.client_trip_id == normalized_client_id,
+                    )
+                ).scalar_one_or_none()
+                if existing_row is not None:
+                    return _row_to_trip(existing_row)
+            raise
         return Trip(
             id=str(trip_uuid),
             user_id=user_id,
             title=title.strip(),
             description=description.strip() if description else None,
+            client_trip_id=normalized_client_id,
             visibility=visibility,
             status="recording",
             started_at=started_at,
@@ -1555,6 +1597,7 @@ def _row_to_trip(row: Any) -> Trip:
         user_id=str(row.user_id),
         title=str(row.title),
         description=row.description,
+        client_trip_id=getattr(row, "client_trip_id", None),
         visibility=row.visibility,
         status=row.status,
         feed_polyline=row.feed_polyline,
@@ -1590,6 +1633,7 @@ class TripService:
         title: str,
         description: str | None = None,
         visibility: TripVisibility = "private",
+        client_trip_id: str | None = None,
     ) -> dict[str, Any]:
         trip = self._repo.create_trip(
             user_id=user_id,
@@ -1597,6 +1641,7 @@ class TripService:
             description=description,
             visibility=visibility,
             started_at=_utcnow(),
+            client_trip_id=client_trip_id,
         )
         return self._serialize_detail(trip, viewer_id=user_id)
 

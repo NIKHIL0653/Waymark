@@ -375,6 +375,7 @@ class Trip(BaseModel):
     user_id: str
     title: str
     description: str | None = None
+    client_trip_id: str | None = None
     visibility: TripVisibility = "private"
     status: TripStatus = "recording"
     feed_polyline: str | None = None

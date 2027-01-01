@@ -1325,6 +1325,7 @@ class CheckInService:
         route_points: list[list[float]] | None = None,
         caption: str,
         publish_to_pulse: bool,
+        captured_at: datetime | None = None,
         request_id: str,
     ) -> dict[str, Any]:
         if is_mock_location:
@@ -1336,6 +1337,13 @@ class CheckInService:
             )
 
         now = _utcnow()
+        effective_captured_at = now
+        if captured_at is not None:
+            normalized_captured = (
+                captured_at if captured_at.tzinfo is not None else captured_at.replace(tzinfo=UTC)
+            ).astimezone(UTC)
+            if normalized_captured <= now:
+                effective_captured_at = normalized_captured
         # Validate nonce, quest/spot, duplicate check-in, and geofence BEFORE uploading any media.
         with self._store.lock:
             nonce_row = self._store.nonces.get(nonce)
@@ -1482,7 +1490,7 @@ class CheckInService:
                     altitude_raw=float(spot.elevation_meters),
                     points_awarded=spot.points,
                     snap_bonus_points=snap_bonus,
-                    created_at=now,
+                    created_at=effective_captured_at,
                 )
                 self._store.check_ins.append(record)
 

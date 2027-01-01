@@ -401,3 +401,140 @@ test('Audit fixes: Badge and QuestDetailModal use WebP assets and App uses Geist
   assert.match(appSrc, /@expo-google-fonts\/geist\/400Regular/);
   assert.doesNotMatch(appSrc, /from '@expo-google-fonts\/geist';/);
 });
+
+// --- M7.5A Regressions: IndexedDB, idempotency, unified presigned queue, sync order, single completion handoff ---
+
+test('M7.5A: gpsStore.web uses IndexedDB with all 4 object stores and graceful fallback without native leaks', () => {
+  const webStoreSrc = readMobileFile('src/services/gpsStore.web.ts');
+
+  assert.match(webStoreSrc, /waymark_gps_web_v1/);
+  assert.match(webStoreSrc, /STORE_TRIPS\s*=\s*'local_trips'/);
+  assert.match(webStoreSrc, /STORE_POINTS\s*=\s*'pending_points'/);
+  assert.match(webStoreSrc, /STORE_CHECKPOINTS\s*=\s*'pending_checkpoints'/);
+  assert.match(webStoreSrc, /STORE_MEDIA\s*=\s*'pending_media'/);
+  assert.match(webStoreSrc, /usingMemoryFallback/);
+  assert.match(webStoreSrc, /resetIdbConnectionForTest/);
+  assert.doesNotMatch(webStoreSrc, /from\s+['"](expo-sqlite|expo-task-manager|react-native-share)['"]/);
+});
+
+test('M7.5A: offlineQueue retires 100 KB photo drop, AppContext removes snap_base64 and __DEV__ simulate_at_spot', () => {
+  const queueSrc = readMobileFile('src/services/offlineQueue.ts');
+  const ctxSrc = readMobileFile('src/context/AppContext.tsx');
+  const mediaSrc = readMobileFile('src/services/mediaUpload.ts');
+
+  assert.doesNotMatch(queueSrc, /MAX_INLINE_SNAP_CHARS/);
+  assert.match(queueSrc, /savePendingMedia/);
+  assert.match(queueSrc, /savePendingCheckpoint/);
+  assert.match(queueSrc, /mergeQuestProgressWithPending/);
+
+  assert.doesNotMatch(ctxSrc, /snap_base64_list/);
+  assert.doesNotMatch(ctxSrc, /snap_base64/);
+  assert.doesNotMatch(ctxSrc, /simulate_at_spot:\s*!.*__DEV__/);
+  assert.match(ctxSrc, /uploadMediaPresigned/);
+  assert.match(ctxSrc, /mergeQuestProgressWithPending/);
+
+  assert.match(mediaSrc, /components\['schemas'\]\['MediaFinalizeResponse'\]/);
+  assert.match(mediaSrc, /components\['schemas'\]\['MediaStatusResponse'\]/);
+  assert.match(mediaSrc, /POLL_MAX_TOTAL_MS\s*=\s*30_000/);
+  assert.match(mediaSrc, /uploadMediaBlobPresigned/);
+});
+
+test('M7.5A: tripSync sends client_trip_id and executes strict dependency-ordered sync with pending_review', () => {
+  const tripSyncSrc = readMobileFile('src/services/tripSync.ts');
+
+  assert.match(tripSyncSrc, /client_trip_id:\s*localTripId/);
+  const ensureIdx = tripSyncSrc.indexOf('await ensureRemoteTripId(localTripId, token);');
+  const batchIdx = tripSyncSrc.indexOf('await uploadPendingBatches(localTripId, remoteTripId, token);');
+  const mediaCpIdx = tripSyncSrc.indexOf('await uploadPendingMediaAndCheckpoints(localTripId, trip.owner_user_id, token);');
+  const completeIdx = tripSyncSrc.indexOf('/v1/trips/${remoteTripId}/complete');
+  assert.ok(ensureIdx > -1 && batchIdx > ensureIdx && mediaCpIdx > batchIdx && completeIdx > mediaCpIdx);
+  assert.match(tripSyncSrc, /subscribePendingReview/);
+  assert.match(tripSyncSrc, /'pending_review'/);
+  assert.match(tripSyncSrc, /captured_at:\s*cp\.captured_at_iso/);
+  assert.match(tripSyncSrc, /simulate_at_spot:\s*false/);
+});
+
+test('M7.5A: CheckInModal removes QuestCompleteModal no-op path and hands off solely to PostTripSheet', () => {
+  const modalSrc = readMobileFile('src/screens/CheckInModal.tsx');
+
+  assert.doesNotMatch(modalSrc, /QuestCompleteModal/);
+  assert.doesNotMatch(modalSrc, /questCompleteData/);
+  assert.match(modalSrc, /pendingReviewEvent/);
+  assert.match(modalSrc, /dismissPendingReview/);
+  assert.match(modalSrc, /<PostTripSheet/);
+  assert.match(modalSrc, /finishTripAndSync\(activeLocalTripId\)/);
+  assert.match(modalSrc, /Discard draft/);
+});
+
+test('M7.5A: mergeQuestProgressWithPending preserves 2/2 progress union offline without regressing', () => {
+  const queueSrc = readMobileFile('src/services/offlineQueue.ts');
+  assert.match(queueSrc, /export function mergeQuestProgressWithPending/);
+  assert.match(queueSrc, /if \(cp\.ownerUserId !== activeOwnerUserId\) continue;/);
+  assert.match(queueSrc, /if \(cp\.status === 'failed'\) continue;/);
+  assert.match(queueSrc, /cleared_spots:\s*clearedCount/);
+});
+
+test('M7.5A: OpenAPI generated schema includes client_trip_id and typed media responses', () => {
+  const genSrc = readMobileFile('src/types/api.generated.ts');
+
+  assert.match(genSrc, /client_trip_id\?:\s*string \| null;/);
+  assert.match(genSrc, /MediaFinalizeResponse:/);
+  assert.match(genSrc, /MediaStatusResponse:/);
+});
+
+test('P1 fixes: native gpsStore persists last_error_code and includes queued checkpoints in getTripsPendingSync', () => {
+  const nativeSrc = readMobileFile('src/services/gpsStore.native.ts');
+  assert.match(nativeSrc, /last_error_code TEXT,/);
+  assert.match(nativeSrc, /PRAGMA table_info\(local_trips\)/);
+  assert.match(nativeSrc, /ALTER TABLE local_trips ADD COLUMN last_error_code TEXT/);
+  assert.match(nativeSrc, /LEFT JOIN pending_checkpoints c/);
+  assert.match(nativeSrc, /c\.id IS NOT NULL/);
+  assert.doesNotMatch(nativeSrc, /_errorCode\?: string \| null/);
+});
+
+test('P1 fixes: tripSync isolates terminal 4xx checkpoints without aborting the trip', () => {
+  const tripSyncSrc = readMobileFile('src/services/tripSync.ts');
+  assert.match(
+    tripSyncSrc,
+    /if \(isPermanentClientError\(err\)\) \{[\s\S]*?status:\s*'failed'[\s\S]*?continue;/,
+  );
+});
+
+test('P1 fixes: AppContext persists remote_media_id on flush and recovers pending_review at root level', () => {
+  const ctxSrc = readMobileFile('src/context/AppContext.tsx');
+  assert.match(ctxSrc, /updatePendingMedia\(media\.id,\s*\{[\s\S]*?remote_media_id:\s*uploaded\.mediaId/);
+  assert.match(ctxSrc, /subscribePendingReview/);
+  assert.match(ctxSrc, /getTripsPendingReview\(activeUserId\)/);
+  assert.match(ctxSrc, /dismissPendingReview/);
+});
+
+test('P1 fixes: gpsStore.web has no silent IDB-to-memory split-brain fallback', () => {
+  const webStoreSrc = readMobileFile('src/services/gpsStore.web.ts');
+  assert.doesNotMatch(webStoreSrc, /function handleIdbError\(/);
+  assert.doesNotMatch(webStoreSrc, /catch\s*\{\s*handleIdbError\(\);/);
+});
+
+test('P1 fixes: tripSync isolates terminal MediaUploadError inside media upload loop', () => {
+  const tripSyncSrc = readMobileFile('src/services/tripSync.ts');
+  assert.match(tripSyncSrc, /TERMINAL_MEDIA_ERROR_CODES/);
+  assert.match(tripSyncSrc, /err instanceof MediaUploadError/);
+  assert.match(tripSyncSrc, /let checkpointMediaFailed = false;/);
+  assert.match(tripSyncSrc, /if \(checkpointMediaFailed\)\s*\{\s*continue;\s*\}/);
+});
+
+test('P1 fixes: gpsStore.native persists offline base64 media to expo-file-system URIs', () => {
+  const nativeSrc = readMobileFile('src/services/gpsStore.native.ts');
+  assert.match(nativeSrc, /import \* as FileSystem from 'expo-file-system';/);
+  assert.match(nativeSrc, /persistDataUrlToFileUri/);
+  assert.match(nativeSrc, /deleteMediaFileIfLocal/);
+  const webStoreSrc = readMobileFile('src/services/gpsStore.web.ts');
+  assert.doesNotMatch(webStoreSrc, /expo-file-system/);
+});
+
+test('P1 fixes: CheckInModal guards pendingReviewEvent once per trip and surfaces pendingReviewTrips', () => {
+  const modalSrc = readMobileFile('src/screens/CheckInModal.tsx');
+  assert.match(modalSrc, /handledReviewTripIdRef/);
+  assert.match(modalSrc, /\}, \[pendingReviewEvent\]\);/);
+  assert.match(modalSrc, /pendingReviewTrips\.length > 0/);
+  assert.match(modalSrc, /Review synced trip/);
+});

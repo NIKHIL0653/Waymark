@@ -993,7 +993,8 @@ export interface paths {
         get: operations["get_trip_detail_v1_trips__trip_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Trip */
+        delete: operations["delete_trip_v1_trips__trip_id__delete"];
         options?: never;
         head?: never;
         /** Update Trip Visibility */
@@ -1068,11 +1069,35 @@ export interface components {
             /** Request Id */
             request_id: string;
         };
+        /** ApiEnvelope[MediaFinalizeResponse] */
+        ApiEnvelope_MediaFinalizeResponse_: {
+            /** Ok */
+            ok: boolean;
+            data?: components["schemas"]["MediaFinalizeResponse"] | null;
+            /** Error */
+            error?: {
+                [key: string]: string;
+            } | null;
+            /** Request Id */
+            request_id: string;
+        };
         /** ApiEnvelope[MediaPresignResponse] */
         ApiEnvelope_MediaPresignResponse_: {
             /** Ok */
             ok: boolean;
             data?: components["schemas"]["MediaPresignResponse"] | null;
+            /** Error */
+            error?: {
+                [key: string]: string;
+            } | null;
+            /** Request Id */
+            request_id: string;
+        };
+        /** ApiEnvelope[MediaStatusResponse] */
+        ApiEnvelope_MediaStatusResponse_: {
+            /** Ok */
+            ok: boolean;
+            data?: components["schemas"]["MediaStatusResponse"] | null;
             /** Error */
             error?: {
                 [key: string]: string;
@@ -1244,6 +1269,8 @@ export interface components {
              * @default true
              */
             publish_to_pulse: boolean;
+            /** Captured At */
+            captured_at?: string | null;
         };
         /** CreatePartyRequest */
         CreatePartyRequest: {
@@ -1270,6 +1297,8 @@ export interface components {
              * @enum {string}
              */
             visibility: "private" | "followers" | "public";
+            /** Client Trip Id */
+            client_trip_id?: string | null;
         };
         /** EmailOtpSendRequest */
         EmailOtpSendRequest: {
@@ -1312,6 +1341,16 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** MediaFinalizeResponse */
+        MediaFinalizeResponse: {
+            /** Media Id */
+            media_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending_upload" | "processing" | "ready" | "failed";
+        };
         /** MediaPresignRequest */
         MediaPresignRequest: {
             /**
@@ -1336,6 +1375,24 @@ export interface components {
             required_headers?: {
                 [key: string]: string;
             };
+        };
+        /** MediaStatusResponse */
+        MediaStatusResponse: {
+            /** Media Id */
+            media_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending_upload" | "processing" | "ready" | "failed";
+            /** Variant Urls */
+            variant_urls?: {
+                [key: string]: string;
+            };
+            /** Exif Stripped At */
+            exif_stripped_at?: string | null;
+            /** Error Code */
+            error_code?: string | null;
         };
         /** MysteryNoteRequest */
         MysteryNoteRequest: {
@@ -3905,6 +3962,39 @@ export interface operations {
             };
         };
     };
+    delete_trip_v1_trips__trip_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                trip_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_trip_visibility_v1_trips__trip_id__patch: {
         parameters: {
             query?: never;
@@ -3996,7 +4086,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiEnvelope"];
+                    "application/json": components["schemas"]["ApiEnvelope_MediaFinalizeResponse_"];
                 };
             };
             /** @description Validation Error */
@@ -4029,7 +4119,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiEnvelope"];
+                    "application/json": components["schemas"]["ApiEnvelope_MediaStatusResponse_"];
                 };
             };
             /** @description Validation Error */

@@ -23,6 +23,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -263,6 +264,13 @@ class TripRow(Base):
         CheckConstraint("comment_count >= 0", name="ck_trips_comment_count_nonneg"),
         Index("idx_trips_route_geom", "route_geom", postgresql_using="gist"),
         Index("idx_trips_feed", "visibility", "status", "started_at"),
+        Index(
+            "uq_trips_user_client_trip_id",
+            "user_id",
+            "client_trip_id",
+            unique=True,
+            postgresql_where=text("client_trip_id IS NOT NULL"),
+        ),
         {"schema": "app"},
     )
 
@@ -272,6 +280,7 @@ class TripRow(Base):
     )
     title: Mapped[str] = mapped_column(String(120), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    client_trip_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     visibility: Mapped[str] = mapped_column(
         String(16), nullable=False, server_default="private", default="private"
     )
