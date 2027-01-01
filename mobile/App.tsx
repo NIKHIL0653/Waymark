@@ -62,6 +62,7 @@ import {
   initGpsStore,
   updateLocalTripStatus,
 } from '@/services/gpsStore';
+import { API_CONFIG_ERROR } from '@/services/api';
 import { configureTripSyncAuth, flushAllPendingTrips, startTripSyncLoop } from '@/services/tripSync';
 import { stopTripLocationTracking } from '@/tasks/locationTask';
 import { theme } from '@/theme/tokens';
@@ -524,6 +525,11 @@ export default function App(): React.ReactElement {
                 <StatusBar style="dark" />
                 <View style={styles.webBackdrop}>
                   <View style={[styles.frame, Platform.OS === 'web' && styles.webFrame]}>
+                    {API_CONFIG_ERROR ? (
+                      <View style={styles.syncBannerWrap}>
+                        <ErrorBanner message={API_CONFIG_ERROR} />
+                      </View>
+                    ) : null}
                     <Shell />
                   </View>
                 </View>

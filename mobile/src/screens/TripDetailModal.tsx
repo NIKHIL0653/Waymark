@@ -24,7 +24,7 @@ import { ExplorerProfileModal } from '@/screens/ExplorerProfileModal';
 import { useToast } from '@/components/ui/ToastProvider';
 import { useAuth } from '@/context/AuthContext';
 import { useRefreshFeed } from '@/hooks/queries';
-import { apiRequest } from '@/services/api';
+import { apiRequest, getApiBaseUrl } from '@/services/api';
 import { triggerLightHaptic } from '@/services/shareStudio';
 import { theme } from '@/theme/tokens';
 import type { TripDetailDto, TripFeedItemDto, TripVisibility } from '@/types/domain';
@@ -108,7 +108,7 @@ export function TripDetailModal({
     setExportingGpx(true);
     setOwnerMenuOpen(false);
     try {
-      const apiBase = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8000';
+      const apiBase = getApiBaseUrl();
       const res = await fetch(`${apiBase}/v1/trips/${encodeURIComponent(trip.id)}/gpx`, {
         method: 'GET',
         headers: {

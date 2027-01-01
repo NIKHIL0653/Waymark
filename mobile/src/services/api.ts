@@ -1,4 +1,25 @@
-const API_BASE = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8000';
+const RAW_API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').trim().replace(/\/+$/, '');
+const IS_DEV = typeof __DEV__ !== 'undefined' && __DEV__;
+
+export const API_CONFIG_ERROR: string | null =
+  !RAW_API_URL && !IS_DEV
+    ? 'Missing EXPO_PUBLIC_API_URL in release build configuration.'
+    : null;
+
+const API_BASE = RAW_API_URL || (IS_DEV ? 'http://localhost:8000' : '');
+
+export function getApiBaseUrl(): string {
+  if (!API_BASE) {
+    throw new ApiError(
+      API_CONFIG_ERROR ?? 'Missing EXPO_PUBLIC_API_URL configuration.',
+      'api_url_missing',
+      'config',
+      0,
+    );
+  }
+  return API_BASE;
+}
+
 const REQUEST_TIMEOUT_MS = 15000;
 const TRANSIENT_RETRY_DELAY_MS = 400;
 
@@ -64,13 +85,14 @@ export async function apiRequestWithStatus<T>(
     _refreshed?: boolean;
   } = {},
 ): Promise<{ data: T; status: number }> {
+  const apiBase = getApiBaseUrl();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   const method = options.method ?? 'GET';
   const requestId = `mob_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 
   try {
-    const response = await fetch(`${API_BASE}${path}`, {
+    const response = await fetch(`${apiBase}${path}`, {
       method,
       signal: controller.signal,
       headers: {
@@ -147,6 +169,7 @@ export async function apiRequest<T>(
 
 /** Raw readiness probe (unwrapped JSON, unlike /v1/* envelope routes). */
 export async function pingBackend(): Promise<boolean> {
+  if (!API_BASE) return false;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {

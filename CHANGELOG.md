@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (M8B — Mobile EAS Production Config & 2026–2027 Store Compliance)
+- Hardened `mobile/eas.json`: kept `development` (`developmentClient: true`, `distribution: "internal"`), set `preview` (`android.buildType: "apk"`, `env.EXPO_PUBLIC_DEMO_MODE: "false"`), `production` (`autoIncrement: true`, `android.buildType: "app-bundle"`, `env.EXPO_PUBLIC_DEMO_MODE: "false"`), and populated the `submit.production` skeleton (Android `internal` / `draft`, empty iOS placeholders).
+- Installed `expo-build-properties` (SDK 52 compatible) and updated `mobile/app.json`: pinned `jsEngine: "hermes"`, configured Android `compileSdkVersion: 36` / `targetSdkVersion: 36` / `buildToolsVersion: "36.0.0"`, deduplicated `android.permissions`, and removed unused `android.permission.RECORD_AUDIO` (deferred until M11 Voice Postcards). Note: true 16 KB ELF `.so` alignment (Play Store Feb 1, 2027 requirement) requires upgrading Expo SDK 52 → 54+ in a dedicated follow-up before store submission.
+- Added iOS `privacyManifests` (`NSPrivacyTracking: false` + Expo required-reason API categories), `LSApplicationQueriesSchemes: ["instagram-stories"]`, `associatedDomains: ["applinks:waymark.app"]`, and Android `intentFilters` for `/trips/`, `/quests/`, and `/join/`. Confirmed `usesAppleSignIn: true` matches `AuthScreen.tsx`.
+- Generated static brand assets (`mobile/assets/icon.png` 1024×1024, `mobile/assets/adaptive-icon.png` 1024×1024, `mobile/assets/splash.png` 1284×2778) and replaced stale `#FBFAF8` backgrounds with `#FFFFFF` (splash) and `#5848CC` (adaptive icon).
+- Updated `mobile/.env.example` with the 5 missing `EXPO_PUBLIC_*` variables (`EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, `EXPO_PUBLIC_PRIVACY_POLICY_URL`, `EXPO_PUBLIC_TERMS_URL`, `EXPO_PUBLIC_ENABLE_V1_2`).
+- Hardened `mobile/src/services/api.ts` (and `TripDetailModal.tsx` GPX export) to refuse silent `http://localhost:8000` fallback when `!__DEV__`, exporting `API_CONFIG_ERROR` and rendering an `ErrorBanner` in `mobile/App.tsx` when `EXPO_PUBLIC_API_URL` is missing in a release build.
+
 ### Changed (M8A — Backend Production Hardening & Response-Speed Tuning)
 - Replaced single-stage `pip install` in `backend/Dockerfile` with a reproducible multi-stage `uv sync --frozen --no-dev --no-install-project --extra gcp --extra observability` build (installing `sentry-sdk[fastapi]` in production), copying `app/`, `alembic/`, `alembic.ini`, and `data/quests/` (omitting archived raw SQL `migrations/`), running as non-root `appuser`, and binding `0.0.0.0:${PORT:-8000}` with `--proxy-headers --forwarded-allow-ips='*' --timeout-keep-alive 30`.
 - Added `backend/.dockerignore` excluding `.venv/`, caches, `tests/`, `migrations/`, `waymark.db`, and `.env*` (except `.env.example`).
