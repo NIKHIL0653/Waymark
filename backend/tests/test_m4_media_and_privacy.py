@@ -437,7 +437,7 @@ def test_processor_marks_ready_even_if_raw_delete_fails() -> None:
 
 def test_processor_persists_ready_status_to_sqlite(tmp_path: Path) -> None:
     db_path = tmp_path / "waymark_m4_ready.db"
-    cfg = Settings(env="development", sqlite_path=str(db_path))
+    cfg = Settings(env="development", database_url="", sqlite_path=str(db_path))
     app = create_app(cfg)
     fake_store = FakeMediaObjectStore()
     app.state.object_store = fake_store
@@ -473,7 +473,7 @@ def test_processor_persists_ready_status_to_sqlite(tmp_path: Path) -> None:
 
 def test_processor_persists_failed_status_to_sqlite(tmp_path: Path) -> None:
     db_path = tmp_path / "waymark_m4_failed.db"
-    cfg = Settings(env="development", sqlite_path=str(db_path))
+    cfg = Settings(env="development", database_url="", sqlite_path=str(db_path))
     app = create_app(cfg)
     fake_store = FakeMediaObjectStore()
     app.state.object_store = fake_store
@@ -508,7 +508,7 @@ def test_processor_persists_failed_status_to_sqlite(tmp_path: Path) -> None:
 
 def test_processor_reloads_and_keeps_raw_on_persist_failure(tmp_path: Path) -> None:
     db_path = tmp_path / "waymark_m4_persist_fail.db"
-    cfg = Settings(env="development", sqlite_path=str(db_path))
+    cfg = Settings(env="development", database_url="", sqlite_path=str(db_path))
     app = create_app(cfg)
     fake_store = FakeMediaObjectStore()
     sqlite_store = app.state.sqlite_store

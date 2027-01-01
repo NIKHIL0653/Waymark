@@ -120,6 +120,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         processed_prefix=cfg.media_processed_prefix,
         session_factory=db_session_factory,
     )
+    sqlite_persist_lock = asyncio.Lock() if sqlite_store is not None else None
     rate_limiter = InMemorySlidingWindowRateLimiter(
         max_requests=cfg.rate_limit_requests,
         window_seconds=cfg.rate_limit_window_seconds,
@@ -219,6 +220,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         store=store,
         media_service=media,
         object_store=object_store,
+        persist_lock=sqlite_persist_lock,
         persist_fn=_persist_sqlite_sync if sqlite_store is not None else None,
         reload_fn=_reload_sqlite_sync if sqlite_store is not None else None,
         trip_repo=trip_repo,
@@ -352,50 +354,56 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
 
         should_persist_sqlite = (
-            request.method in {"POST", "DELETE", "PUT", "PATCH"} and sqlite_store is not None
+            request.method in {"POST", "DELETE", "PUT", "PATCH"}
+            and sqlite_store is not None
+            and sqlite_persist_lock is not None
         )
-        response = await call_next(request)
-        if should_persist_sqlite and response.status_code < 400 and sqlite_store is not None:
-            try:
-                await asyncio.to_thread(sqlite_store.save_from, store)
-            except Exception as exc:  # noqa: BLE001 - reload last durable local SQLite state
-                try:
-                    await asyncio.to_thread(sqlite_store.load_into, store)
-                except Exception as reload_exc:  # noqa: BLE001 - still return 503
-                    logger.critical(
-                        "persistence_reload_failed",
-                        request_id=req_id,
-                        method=request.method,
-                        path=request.url.path,
-                        status_code=503,
-                        error_code="db_reload_failed",
-                        save_error=str(exc),
-                        reload_error=str(reload_exc),
-                    )
-                latency_ms = round((time.perf_counter() - start) * 1000, 2)
-                logger.error(
-                    "persistence_save_failed",
-                    request_id=req_id,
-                    method=request.method,
-                    path=request.url.path,
-                    status_code=503,
-                    latency_ms=latency_ms,
-                    error_code="db_save_failed",
-                    detail=str(exc),
-                )
-                return JSONResponse(
-                    status_code=503,
-                    content={
-                        "ok": False,
-                        "data": None,
-                        "error": {
-                            "code": "db_save_failed",
-                            "message": "Could not persist changes. Please retry.",
-                        },
-                        "request_id": req_id,
-                    },
-                    headers=_security_headers(req_id),
-                )
+        if should_persist_sqlite and sqlite_store is not None and sqlite_persist_lock is not None:
+            async with sqlite_persist_lock:
+                response = await call_next(request)
+                if response.status_code < 400:
+                    try:
+                        await asyncio.to_thread(sqlite_store.save_from, store)
+                    except Exception as exc:  # noqa: BLE001 - reload last durable local SQLite state
+                        try:
+                            await asyncio.to_thread(sqlite_store.load_into, store)
+                        except Exception as reload_exc:  # noqa: BLE001 - still return 503
+                            logger.critical(
+                                "persistence_reload_failed",
+                                request_id=req_id,
+                                method=request.method,
+                                path=request.url.path,
+                                status_code=503,
+                                error_code="db_reload_failed",
+                                save_error=str(exc),
+                                reload_error=str(reload_exc),
+                            )
+                        latency_ms = round((time.perf_counter() - start) * 1000, 2)
+                        logger.error(
+                            "persistence_save_failed",
+                            request_id=req_id,
+                            method=request.method,
+                            path=request.url.path,
+                            status_code=503,
+                            latency_ms=latency_ms,
+                            error_code="db_save_failed",
+                            detail=str(exc),
+                        )
+                        return JSONResponse(
+                            status_code=503,
+                            content={
+                                "ok": False,
+                                "data": None,
+                                "error": {
+                                    "code": "db_save_failed",
+                                    "message": "Could not persist changes. Please retry.",
+                                },
+                                "request_id": req_id,
+                            },
+                            headers=_security_headers(req_id),
+                        )
+        else:
+            response = await call_next(request)
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
         for header_name, header_val in _security_headers(req_id).items():
             response.headers[header_name] = header_val

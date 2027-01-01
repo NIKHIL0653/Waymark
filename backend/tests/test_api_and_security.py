@@ -676,6 +676,7 @@ def test_store_rollback_on_save_failure_returns_503(tmp_path: Path) -> None:
         fail_app = create_app(
             Settings(
                 env="development",
+                database_url="",
                 sqlite_path=str(db_file),
                 app_secret_key="test-secret-key-for-waymark-unit-tests-1234",
                 log_hash_secret="test-log-hash-secret-for-waymark-1234",
@@ -708,6 +709,7 @@ def test_failed_request_does_not_clobber_committed_request_state(tmp_path: Path)
     app = create_app(
         Settings(
             env="development",
+            database_url="",
             sqlite_path=str(db_file),
             app_secret_key="test-secret-key-for-waymark-unit-tests-1234",
             log_hash_secret="test-log-hash-secret-for-waymark-1234",
@@ -760,6 +762,7 @@ def test_unrelated_inflight_nonce_survives_503_rollback(tmp_path: Path) -> None:
     app = create_app(
         Settings(
             env="development",
+            database_url="",
             sqlite_path=str(db_file),
             app_secret_key="test-secret-key-for-waymark-unit-tests-1234",
             log_hash_secret="test-log-hash-secret-for-waymark-1234",
@@ -829,6 +832,7 @@ def test_concurrent_mutating_requests_serialized_under_persist_lock(tmp_path: Pa
     app = create_app(
         Settings(
             env="development",
+            database_url="",
             sqlite_path=str(db_file),
             app_secret_key="test-secret-key-for-waymark-unit-tests-1234",
             log_hash_secret="test-log-hash-secret-for-waymark-1234",
