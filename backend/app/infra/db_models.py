@@ -262,6 +262,10 @@ class TripRow(Base):
         CheckConstraint("elevation_gain_m >= 0", name="ck_trips_elevation_gain_nonneg"),
         CheckConstraint("like_count >= 0", name="ck_trips_like_count_nonneg"),
         CheckConstraint("comment_count >= 0", name="ck_trips_comment_count_nonneg"),
+        CheckConstraint(
+            "map_snapshot_status IN ('pending', 'generating', 'ready', 'failed')",
+            name="ck_trips_map_snapshot_status",
+        ),
         Index("idx_trips_route_geom", "route_geom", postgresql_using="gist"),
         Index("idx_trips_feed", "visibility", "status", "started_at"),
         Index("idx_trips_stories", "share_to_stories", "visibility", "status", "started_at"),
@@ -297,6 +301,10 @@ class TripRow(Base):
     )
     feed_polyline: Mapped[str | None] = mapped_column(Text, nullable=True)
     detail_polyline: Mapped[str | None] = mapped_column(Text, nullable=True)
+    map_snapshot_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    map_snapshot_status: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="pending", default="pending"
+    )
     distance_m: Mapped[float] = mapped_column(Float, nullable=False, server_default="0", default=0.0)
     elevation_gain_m: Mapped[float] = mapped_column(Float, nullable=False, server_default="0", default=0.0)
     started_at: Mapped[datetime] = mapped_column(

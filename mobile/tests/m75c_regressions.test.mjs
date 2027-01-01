@@ -136,7 +136,7 @@ test('Badge suppresses BadgeIcon overlay when custom raster artwork is rendered'
   assert.doesNotMatch(source, /\{!assetKey \? \(/);
 });
 
-test('RouteMapPreview renders server-side mapSnapshotUrl and falls back cleanly without client MapTiler static URLs', () => {
+test('RouteMapPreview renders two-layer stack (RoutePolyline underneath + overlaid Image) without client MapTiler static URLs', () => {
   const mapCfg = readSrc('config/mapConfig.ts');
   assert.match(mapCfg, /export function buildStaticMapUrl\(/);
   assert.match(mapCfg, /FREE_LIGHT_FALLBACK_STYLE/);
@@ -144,7 +144,12 @@ test('RouteMapPreview renders server-side mapSnapshotUrl and falls back cleanly 
 
   const preview = readSrc('components/ui/RouteMapPreview.tsx');
   assert.match(preview, /mapSnapshotUrl/);
-  assert.match(preview, /onError=\{\(\) => setSnapshotFailed\(true\)\}/);
+  assert.match(preview, /<RoutePolyline/);
+  assert.match(preview, /<Image/);
+  assert.match(preview, /onLoad=\{\(\) => setSnapshotLoaded\(true\)\}/);
+  assert.match(preview, /onError=\{\(\) => \{/);
+  assert.match(preview, /setSnapshotFailed\(true\)/);
+  assert.match(preview, /StyleSheet\.absoluteFillObject/);
   assert.match(preview, /theme\.colors\.surfaceMuted/);
   assert.doesNotMatch(preview, /buildStaticMapUrl/);
   assert.doesNotMatch(preview, /import[^\n]*LiveMapView/);

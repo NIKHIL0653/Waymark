@@ -263,6 +263,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         object_store=object_store,
         maptiler_api_key=cfg.maptiler_api_key,
     )
+    app.state.profile_service._map_snapshot_url_resolver = (
+        lambda trip: app.state.trip_service.resolve_map_snapshot_url(trip)
+    )
     app.state.check_in_service = CheckInService(
         store,
         cfg,

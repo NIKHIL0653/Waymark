@@ -518,13 +518,13 @@ def test_onboarding_persists_coarse_home_location_and_filters_quests_by_proximit
     assert q_far.json()["data"] == []
 
 
-def test_public_pulse_trims_route_privacy_buffer() -> None:
+def test_public_pulse_preserves_full_route() -> None:
     from datetime import datetime
 
     from app.domain.models import PulsePost
     from app.domain.privacy import PrivacySanitizer
 
-    # Short route (total < 400m) must be stripped completely.
+    # Short route (total < 400m) retains exact recorded coordinates (no trimming).
     short_pts = [[22.5270, 88.3880], [22.5275, 88.3885]]
     short_post = PulsePost(
         id="p-short",
@@ -553,6 +553,53 @@ def test_public_pulse_trims_route_privacy_buffer() -> None:
     long_post = short_post.model_copy(update={"route_points": long_points})
     sanitized = PrivacySanitizer.sanitize_pulse_post(long_post)["route_points"]
     assert sanitized == long_points
+
+
+def test_profile_endpoint_returns_map_snapshot_url_parity() -> None:
+    from datetime import datetime
+    from unittest.mock import patch
+
+    from app.domain.models import Trip
+    from app.domain.trip_service import encode_polyline
+
+    app = create_app()
+    client = TestClient(app)
+    token = _signup_and_onboard(client, "map_parity@example.com", "map_profile_parity")
+    headers = {"Authorization": f"Bearer {token}"}
+    user_id = app.state.store.handle_to_user_id["map_profile_parity"]
+
+    now = datetime.now(UTC)
+    enc = encode_polyline([(37.77, -122.42), (37.78, -122.41)])
+    trip = Trip(
+        id="trip-profile-snap-1",
+        user_id=user_id,
+        title="Profile Snapshot Loop",
+        visibility="public",
+        status="published",
+        feed_polyline=enc,
+        detail_polyline=enc,
+        map_snapshot_key="processed/maps/trip-profile-snap-1.webp",
+        map_snapshot_status="ready",
+        distance_m=1500.0,
+        elevation_gain_m=20.0,
+        started_at=now,
+        ended_at=now,
+    )
+    app.state.store.trips[trip.id] = trip
+
+    expected_url = "https://storage.example/processed/maps/trip-profile-snap-1.webp?sig=1"
+    with patch.object(
+        app.state.trip_service, "resolve_map_snapshot_url", return_value=expected_url
+    ):
+        feed_res = client.get("/v1/trips/feed?scope=discover", headers=headers)
+        profile_res = client.get(f"/v1/users/{user_id}/profile", headers=headers)
+
+    assert feed_res.status_code == 200
+    assert profile_res.status_code == 200
+    feed_items = feed_res.json()["data"]["items"]
+    profile_trips = profile_res.json()["data"]["trips"]
+    assert any(t["id"] == trip.id and t["map_snapshot_url"] == expected_url for t in feed_items)
+    assert any(t["id"] == trip.id and t["map_snapshot_url"] == expected_url for t in profile_trips)
 
 
 def test_exact_route_preserved_on_out_and_back_loop() -> None:
