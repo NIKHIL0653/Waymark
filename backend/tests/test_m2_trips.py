@@ -78,6 +78,48 @@ def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+def test_free_walk_trip_completes_with_zero_quest_checkpoints() -> None:
+    """Day-1 Free Walk mode completes a trip anywhere with 0 quest checkpoints."""
+    client = TestClient(_make_app())
+    token, _user_id = _signup_and_onboard(client, "freewalk@example.com", "freewalk_user")
+
+    create_res = client.post(
+        "/v1/trips",
+        headers=_auth(token),
+        json={"title": "Free Walk / Hike"},
+    )
+    assert create_res.status_code == 200
+    trip_id: str = create_res.json()["data"]["id"]
+
+    t0 = datetime.now(UTC) - timedelta(minutes=10)
+    points = [
+        {
+            "seq": i,
+            "lat": 37.7749 + i * 0.001,
+            "lng": -122.4194 + i * 0.001,
+            "recorded_at": (t0 + timedelta(seconds=i * 30)).isoformat(),
+            "accuracy_m": 6.0,
+        }
+        for i in range(6)
+    ]
+    batch_res = client.post(
+        f"/v1/trips/{trip_id}/points/batch",
+        headers=_auth(token),
+        json={"client_batch_id": "freewalk-batch-1", "points": points},
+    )
+    assert batch_res.status_code == 200
+
+    complete_res = client.post(f"/v1/trips/{trip_id}/complete", headers=_auth(token))
+    assert complete_res.status_code == 200
+    payload = complete_res.json()["data"]
+    assert payload["trip"]["id"] == trip_id
+    assert payload["trip"]["title"] == "Free Walk / Hike"
+    assert payload["trip"]["status"] == "published"
+    assert payload["trip"]["distance_m"] > 0
+    assert payload["newly_completed_quest_ids"] == []
+    assert payload["newly_awarded_badges"] == []
+
+
 def _ts(offset_seconds: int) -> str:
     return (datetime(2026, 12, 29, 8, 0, 0, tzinfo=UTC) + timedelta(seconds=offset_seconds)).isoformat()
 
@@ -216,12 +258,11 @@ def test_polyline_simplification_length_and_elevation_threshold() -> None:
     assert "duration_seconds" in trip
     assert trip["duration_seconds"] is None or trip["duration_seconds"] % 60 == 0
 
-    # List feed (non-owner) returns a privacy-trimmed polyline; owner detail stays exact.
+    # List feed (non-owner) returns the exact full recorded polyline (no route trimming).
     feed = client.get("/v1/trips/feed?scope=discover")
     assert feed.status_code == 200
     feed_item = next(item for item in feed.json()["data"]["items"] if item["id"] == trip_id)
-    assert feed_item["feed_polyline"]
-    assert feed_item["feed_polyline"] != trip["detail_polyline"]
+    assert feed_item["feed_polyline"] == trip["detail_polyline"]
 
 
 def test_complete_triggers_quest_badge_idempotently() -> None:

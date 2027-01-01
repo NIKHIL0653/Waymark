@@ -176,9 +176,7 @@ jobs:
             --memory=512Mi
             --allow-unauthenticated
             --env-vars-file=./cloudrun-env.yaml
-            --update-secrets=DATABASE_URL=waymark-database-url:latest,APP_SECRET_KEY=waymark-app-secret:latest,LOG_HASH_SECRET=waymark-log-hash-secret:latest,SUPABASE_SERVICE_ROLE_KEY=waymark-supabase-service-role-key:latest
-      # Optional static map snapshots: once Secret Manager secret `waymark-maptiler-api-key`
-      # is created, append `,MAPTILER_API_KEY=waymark-maptiler-api-key:latest` to --update-secrets.
+            --update-secrets=DATABASE_URL=waymark-database-url:latest,APP_SECRET_KEY=waymark-app-secret:latest,LOG_HASH_SECRET=waymark-log-hash-secret:latest,SUPABASE_SERVICE_ROLE_KEY=waymark-supabase-service-role-key:latest,MAPTILER_API_KEY=waymark-maptiler-api-key:latest
       - name: Remove temporary env vars file and staged data
         if: always() && steps.check_gcp.outputs.mode != 'none'
         run: rm -rf ./cloudrun-env.yaml ./backend/data
@@ -221,7 +219,7 @@ jobs:
           EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
           EXPO_PUBLIC_MAPTILER_KEY: ${{ secrets.EXPO_PUBLIC_MAPTILER_KEY }}
-          EXPO_PUBLIC_MAP_STYLE_URL: ${{ vars.EXPO_PUBLIC_MAP_STYLE_URL }}
+          EXPO_PUBLIC_MAP_STYLE_URL: ${{ secrets.EXPO_PUBLIC_MAP_STYLE_URL }}
         run: |
           node -e "const fs=require('fs');const p='app.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.expo.experiments={...(c.expo.experiments||{}),baseUrl:'/Waymark'};fs.writeFileSync(p,JSON.stringify(c,null,2));"
           npx expo export --platform web --output-dir dist

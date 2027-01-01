@@ -14,6 +14,7 @@ import {
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Crypto from 'expo-crypto';
 import * as Location from 'expo-location';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -239,11 +240,13 @@ export function CheckInModal({
     dismissPendingReview,
   } = useApp();
   const { showToast } = useToast();
+  const insets = useSafeAreaInsets();
   const reduced = useReduceMotion();
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView | null>(null);
 
   const [step, setStep] = useState<'record' | 'camera' | 'details'>('record');
+  const [isFreeWalk, setIsFreeWalk] = useState<boolean>(!initialQuestId);
   const [questId, setQuestId] = useState<string>(initialQuestId ?? quests[0]?.id ?? '');
   const [spotId, setSpotId] = useState<string>(initialSpotId ?? quests[0]?.spots[0]?.id ?? '');
   const [caption, setCaption] = useState('');
@@ -402,8 +405,21 @@ export function CheckInModal({
     }
   }, [initialQuestId, initialSpotId, recording, visible]);
 
-  const activeQuest = quests.find((q) => q.id === questId) ?? quests[0];
-  const activeSpot = activeQuest?.spots.find((s) => s.id === spotId) ?? activeQuest?.spots[0];
+  useEffect(() => {
+    if (!visible) return;
+    if (initialQuestId) {
+      setIsFreeWalk(false);
+      setQuestId(initialQuestId);
+    } else if (!recording) {
+      setIsFreeWalk(true);
+    }
+    if (initialSpotId) setSpotId(initialSpotId);
+  }, [initialQuestId, initialSpotId, recording, visible]);
+
+  const activeQuest = isFreeWalk ? null : (quests.find((q) => q.id === questId) ?? quests[0] ?? null);
+  const activeSpot = isFreeWalk
+    ? null
+    : (activeQuest?.spots.find((s) => s.id === spotId) ?? activeQuest?.spots[0] ?? null);
 
   useEffect(() => {
     if (!pendingReviewEvent) {
@@ -655,7 +671,7 @@ export function CheckInModal({
         await createLocalTrip({
           localId: tripId,
           ownerUserId: profile.id,
-          title: activeQuest?.title ?? 'Waymark Trip',
+          title: isFreeWalk ? 'Free Walk / Hike' : (activeQuest?.title ?? 'Waymark Trip'),
         });
         onSetActiveLocalTripId?.(tripId);
       }
@@ -869,6 +885,9 @@ export function CheckInModal({
     }
   };
 
+  const topSafeOverlay = Math.max(14, insets.top + 8);
+  const bottomSafeSheet = Math.max(20, insets.bottom + 14);
+
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={handleRequestClose}>
       <View style={styles.root}>
@@ -883,7 +902,7 @@ export function CheckInModal({
         {step === 'record' ? (
           <>
             {/* Top Floating Bar: Minimize (keep recording), Status Pill, Close (Exit Quest?) */}
-            <View style={styles.topOverlay}>
+            <View style={[styles.topOverlay, { top: topSafeOverlay }]}>
               <View style={styles.topLeftGroup}>
                 <Pressable
                   onPress={onClose}
@@ -927,13 +946,19 @@ export function CheckInModal({
             </View>
 
             {/* Bottom Sheet */}
-            <View style={styles.bottomSheet}>
+            <View style={[styles.bottomSheet, { paddingBottom: bottomSafeSheet }]}>
               <View style={styles.grabber} />
 
               <View style={styles.sheetHeader}>
                 <View style={styles.sheetHeaderRow}>
                   <Text style={styles.eyebrow}>
-                    {recording ? 'ACTIVE SESSION' : 'SELECT QUEST & CHECKPOINT'}
+                    {recording
+                      ? isFreeWalk
+                        ? 'ACTIVE FREE WALK'
+                        : 'ACTIVE SESSION'
+                      : isFreeWalk
+                        ? 'FREE WALK ANYWHERE'
+                        : 'SELECT QUEST & CHECKPOINT'}
                   </Text>
                   {!recording ? (
                     <Pressable
@@ -941,25 +966,32 @@ export function CheckInModal({
                       hitSlop={6}
                     >
                       <Text style={styles.changeQuestLink}>
-                        {questPickerOpen ? 'Done' : 'Change quest'}
+                        {questPickerOpen ? 'Done' : isFreeWalk ? 'Pick quest' : 'Change quest'}
                       </Text>
                     </Pressable>
                   ) : null}
                 </View>
                 <Text style={styles.sheetTitle}>
-                  {activeSpot?.name ?? 'Select checkpoint'}
+                  {isFreeWalk ? 'Free Walk / Hike' : (activeSpot?.name ?? 'Select checkpoint')}
                 </Text>
                 <Text style={styles.questSubtitle} numberOfLines={1}>
-                  {activeQuest?.title ?? 'No quest selected'} ·{' '}
-                  {distanceToSpotMeters !== null
-                    ? isInRange
-                      ? `${distanceToSpotMeters} m away · In range`
-                      : `${distanceToSpotMeters} m away · Move within ${activeSpot?.radius_meters ?? 100} m`
-                    : gpsStatus === 'searching'
-                      ? 'Finding your GPS...'
-                      : gpsStatus === 'unavailable'
-                        ? 'Allow GPS to track your position'
-                        : 'Ready'}
+                  {isFreeWalk
+                    ? gpsStatus === 'locked'
+                      ? 'GPS ready · Record any route, no quest needed'
+                      : gpsStatus === 'searching'
+                        ? 'Finding your GPS...'
+                        : 'Record any walk or hike anywhere'
+                    : `${activeQuest?.title ?? 'No quest selected'} · ${
+                        distanceToSpotMeters !== null
+                          ? isInRange
+                            ? `${distanceToSpotMeters} m away · In range`
+                            : `${distanceToSpotMeters} m away · Move within ${activeSpot?.radius_meters ?? 100} m`
+                          : gpsStatus === 'searching'
+                            ? 'Finding your GPS...'
+                            : gpsStatus === 'unavailable'
+                              ? 'Allow GPS to track your position'
+                              : 'Ready'
+                      }`}
                 </Text>
               </View>
 
@@ -973,12 +1005,42 @@ export function CheckInModal({
                         nestedScrollEnabled
                         showsVerticalScrollIndicator
                       >
+                        <Pressable
+                          onPress={() => {
+                            setIsFreeWalk(true);
+                            setQuestPickerOpen(false);
+                          }}
+                          style={({ pressed }) => [
+                            styles.questPopupItem,
+                            isFreeWalk && styles.questPopupItemActive,
+                            pressed && { opacity: 0.8 },
+                          ]}
+                        >
+                          <View style={{ flex: 1 }}>
+                            <Text
+                              style={[
+                                styles.questPopupTitle,
+                                isFreeWalk && styles.questPopupTitleActive,
+                              ]}
+                              numberOfLines={1}
+                            >
+                              Free Walk / Hike
+                            </Text>
+                            <Text style={styles.questPopupMeta}>
+                              Record anywhere · No checkpoints required
+                            </Text>
+                          </View>
+                          {isFreeWalk ? (
+                            <Check size={16} color={theme.colors.purple500} strokeWidth={2.4} />
+                          ) : null}
+                        </Pressable>
                         {quests.map((q) => {
-                          const active = q.id === activeQuest?.id;
+                          const active = !isFreeWalk && q.id === activeQuest?.id;
                           return (
                             <Pressable
                               key={q.id}
                               onPress={() => {
+                                setIsFreeWalk(false);
                                 setQuestId(q.id);
                                 const nextSpot = q.spots.find((s) => !s.cleared) ?? q.spots[0];
                                 if (nextSpot) setSpotId(nextSpot.id);
@@ -1234,7 +1296,7 @@ export function CheckInModal({
                 </Text>
               </View>
             )}
-            <View style={styles.topOverlay}>
+            <View style={[styles.topOverlay, { top: topSafeOverlay }]}>
               <Pressable onPress={() => setStep('record')} style={styles.topCircleBtn}>
                 <ArrowLeft size={18} color={theme.colors.ink900} strokeWidth={1.9} />
               </Pressable>
@@ -1244,20 +1306,26 @@ export function CheckInModal({
 
         {step === 'details' ? (
           <View style={styles.detailsRoot}>
-            <View style={styles.detailsHeader}>
+            <View style={[styles.detailsHeader, { paddingTop: Math.max(14, insets.top + 8) }]}>
               <Pressable onPress={() => setStep('record')} style={styles.topCircleBtn}>
                 <ArrowLeft size={18} color={theme.colors.ink900} strokeWidth={1.9} />
               </Pressable>
-              <Text style={styles.detailsTitle}>Log checkpoint</Text>
+              <Text style={styles.detailsTitle}>
+                {isFreeWalk ? 'Save free walk' : 'Log checkpoint'}
+              </Text>
               <Pressable onPress={handleRequestClose} style={styles.topCircleBtn}>
                 <X size={18} color={theme.colors.ink900} strokeWidth={1.9} />
               </Pressable>
             </View>
 
-            <ScrollView contentContainerStyle={styles.detailsScroll}>
+            <ScrollView contentContainerStyle={[styles.detailsScroll, { paddingBottom: bottomSafeSheet }]}>
               <View style={styles.summaryCard}>
-                <Text style={styles.eyebrow}>{activeQuest?.title ?? 'QUEST'}</Text>
-                <Text style={styles.sheetTitle}>{activeSpot?.name ?? 'Checkpoint'}</Text>
+                <Text style={styles.eyebrow}>
+                  {isFreeWalk ? 'FREE WALK / HIKE' : (activeQuest?.title ?? 'QUEST')}
+                </Text>
+                <Text style={styles.sheetTitle}>
+                  {isFreeWalk ? 'Recorded route' : (activeSpot?.name ?? 'Checkpoint')}
+                </Text>
                 <View style={styles.verifyRow}>
                   {isInRange ? (
                     <Check size={14} color={theme.colors.success} strokeWidth={2.4} />
@@ -1339,14 +1407,16 @@ export function CheckInModal({
 
               <Button
                 label={
-                  uploadState === 'uploading'
-                    ? 'Uploading photo...'
-                    : uploadState === 'processing'
-                      ? 'Processing photo...'
-                      : 'Save checkpoint'
+                  isFreeWalk
+                    ? 'Finish & sync walk'
+                    : uploadState === 'uploading'
+                      ? 'Uploading photo...'
+                      : uploadState === 'processing'
+                        ? 'Processing photo...'
+                        : 'Save checkpoint'
                 }
-                loading={saving}
-                onPress={() => void handleSave()}
+                loading={isFreeWalk ? finishingTrip : saving}
+                onPress={() => void (isFreeWalk ? handleFinishTrip() : handleSave())}
               />
             </ScrollView>
           </View>

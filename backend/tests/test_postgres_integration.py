@@ -55,7 +55,7 @@ def test_alembic_m1_migration_roundtrip() -> None:
     from app.infra.database import create_db_engine, create_session_factory
 
     backend_dir = Path(__file__).resolve().parents[1]
-    migrations_dir = backend_dir / "migrations"
+    migrations_dir = backend_dir / "migrations" / "archive"
     packs_dir = backend_dir.parent / "data" / "quests"
     sql_files = [
         "001_init_schema.sql",
@@ -65,8 +65,22 @@ def test_alembic_m1_migration_roundtrip() -> None:
     ]
 
     with psycopg.connect(DATABASE_URL, autocommit=True) as conn, conn.cursor() as cur:
-        for name in sql_files:
-            cur.execute((migrations_dir / name).read_text(encoding="utf-8"))
+        cur.execute(
+            """
+            SELECT EXISTS (
+                SELECT 1
+                FROM information_schema.columns
+                WHERE table_schema = 'app'
+                  AND table_name = 'badges'
+                  AND column_name = 'slug'
+            )
+            """
+        )
+        row = cur.fetchone()
+        has_alembic_m1_schema = bool(row and row[0])
+        if not has_alembic_m1_schema:
+            for name in sql_files:
+                cur.execute((migrations_dir / name).read_text(encoding="utf-8"))
 
     alembic_cfg = Config(str(backend_dir / "alembic.ini"))
     alembic_cfg.set_main_option("script_location", str(backend_dir / "alembic"))
@@ -81,22 +95,23 @@ def test_alembic_m1_migration_roundtrip() -> None:
         cur.execute("SELECT has_table_privilege('app_user', 'app.quest_waypoints', 'SELECT')")
         assert cur.fetchone() == (True,)
 
-        # P1 backfill checks for legacy 002_seed_catalog.sql rows
-        cur.execute(
-            "SELECT min_waypoints_required, xp_reward FROM app.quests WHERE id = 'q_himachal_ridge'"
-        )
-        assert cur.fetchone() == (3, 150)
-        cur.execute(
-            "SELECT id, tier FROM app.badges "
-            "WHERE id IN ('bdg_golden_cafe', 'bdg_pine_pass', 'bdg_triund', 'bdg_solstice')"
-        )
-        tier_map = dict(cur.fetchall())
-        assert tier_map == {
-            "bdg_golden_cafe": "bronze",
-            "bdg_pine_pass": "silver",
-            "bdg_triund": "gold",
-            "bdg_solstice": "obsidian",
-        }
+        if not has_alembic_m1_schema:
+            # P1 backfill checks for legacy 002_seed_catalog.sql rows
+            cur.execute(
+                "SELECT min_waypoints_required, xp_reward FROM app.quests WHERE id = 'q_himachal_ridge'"
+            )
+            assert cur.fetchone() == (3, 150)
+            cur.execute(
+                "SELECT id, tier FROM app.badges "
+                "WHERE id IN ('bdg_golden_cafe', 'bdg_pine_pass', 'bdg_triund', 'bdg_solstice')"
+            )
+            tier_map = dict(cur.fetchall())
+            assert tier_map == {
+                "bdg_golden_cafe": "bronze",
+                "bdg_pine_pass": "silver",
+                "bdg_triund": "gold",
+                "bdg_solstice": "obsidian",
+            }
 
     # P0 seeder idempotency check (must run cleanly twice with VARCHAR(64) IDs and 001 NOT NULL cols)
     packs = load_quest_packs(packs_dir)
@@ -575,3 +590,55 @@ def test_m7_push_token_rls_handoff_and_notification_insert_policy() -> None:
         row = cur.fetchone()
         assert row is not None and str(row[0]) == user_b
         cur.execute("DELETE FROM app.users_profile WHERE id IN (%s, %s)", (user_a, user_b))
+
+
+def test_fresh_db_alembic_upgrade_head_is_idempotent() -> None:
+    """Running alembic upgrade head twice against a fresh PostGIS DB must succeed cleanly."""
+    import uuid
+    from pathlib import Path
+    from urllib.parse import urlparse, urlunparse
+
+    import psycopg
+    from alembic.config import Config
+
+    from alembic import command
+
+    backend_dir = Path(__file__).resolve().parents[1]
+    temp_db = f"waymark_fresh_{uuid.uuid4().hex[:10]}"
+    parsed = urlparse(DATABASE_URL)
+    admin_url = urlunparse(parsed._replace(path="/postgres"))
+    fresh_url = urlunparse(parsed._replace(path=f"/{temp_db}"))
+
+    with psycopg.connect(admin_url, autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(f'CREATE DATABASE "{temp_db}"')
+
+    try:
+        alembic_cfg = Config(str(backend_dir / "alembic.ini"))
+        alembic_cfg.set_main_option("script_location", str(backend_dir / "alembic"))
+        alembic_cfg.set_main_option("sqlalchemy.url", fresh_url)
+
+        # First upgrade must bootstrap archived baseline SQL and run all revisions to head.
+        command.upgrade(alembic_cfg, "head")
+        # Second upgrade must be a clean no-op.
+        command.upgrade(alembic_cfg, "head")
+
+        with psycopg.connect(fresh_url) as conn, conn.cursor() as cur:
+            cur.execute("SELECT to_regclass('app.users_profile')")
+            assert cur.fetchone() == ("app.users_profile",)
+            cur.execute("SELECT to_regclass('app.trips')")
+            assert cur.fetchone() == ("app.trips",)
+            cur.execute("SELECT to_regclass('app.trip_media_assets')")
+            assert cur.fetchone() == ("app.trip_media_assets",)
+            cur.execute("SELECT to_regclass('app.device_push_tokens')")
+            assert cur.fetchone() == ("app.device_push_tokens",)
+    finally:
+        with psycopg.connect(admin_url, autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT pg_terminate_backend(pid)
+                FROM pg_stat_activity
+                WHERE datname = %s AND pid <> pg_backend_pid()
+                """,
+                (temp_db,),
+            )
+            cur.execute(f'DROP DATABASE IF EXISTS "{temp_db}"')

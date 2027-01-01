@@ -27,10 +27,15 @@ interface RelicItem {
   stamps: Array<{ explorer_handle: string; macro_region: string; note: string; stamped_at_bucket: string }>;
 }
 
+// Hidden behind v1.2 feature flag until M11 hardening.
+const ENABLE_V1_2_FEATURES = false;
+
 export function PartiesScreen(): React.ReactElement {
   const insets = useSafeAreaInsets();
   const { parties, quests, profile, token, demoMode, createParty, refreshFeed } = useApp();
   const { showToast } = useToast();
+  const coopQuests = quests.filter((q) => (q as { allow_coop?: boolean }).allow_coop !== false);
+  const [selectedQuestId, setSelectedQuestId] = useState<string>('');
   const [tab, setTab] = useState<'squads' | 'leagues' | 'relics'>('squads');
   const [title, setTitle] = useState('');
   const [inviteCode, setInviteCode] = useState('');
@@ -71,14 +76,18 @@ export function PartiesScreen(): React.ReactElement {
   };
 
   useEffect(() => {
+    if (!ENABLE_V1_2_FEATURES) return;
     loadLeagues();
     loadRelics();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demoMode, token]);
 
+  const activeCoopQuestId =
+    coopQuests.find((q) => q.id === selectedQuestId)?.id ?? coopQuests[0]?.id ?? '';
+
   const handleCreate = async () => {
-    if (title.trim().length < 2 || !quests[0]) return;
-    await createParty(title, quests[0].id, mode);
+    if (title.trim().length < 2 || !activeCoopQuestId) return;
+    await createParty(title, activeCoopQuestId, mode);
     setTitle('');
   };
 
@@ -138,17 +147,19 @@ export function PartiesScreen(): React.ReactElement {
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         {/* Sliding white pill segmented control */}
-        <View style={styles.segWrap}>
-          <SegmentedControl
-            options={[
-              ['squads', 'Squads'],
-              ['leagues', 'Leagues'],
-              ['relics', 'Relics'],
-            ] as const}
-            value={tab}
-            onChange={setTab}
-          />
-        </View>
+        {ENABLE_V1_2_FEATURES ? (
+          <View style={styles.segWrap}>
+            <SegmentedControl
+              options={[
+                ['squads', 'Squads'],
+                ['leagues', 'Leagues'],
+                ['relics', 'Relics'],
+              ] as const}
+              value={tab}
+              onChange={setTab}
+            />
+          </View>
+        ) : null}
 
         <View style={styles.contentStack}>
           {tab === 'squads' ? (
@@ -162,6 +173,31 @@ export function PartiesScreen(): React.ReactElement {
                     value={title}
                     onChangeText={setTitle}
                   />
+                  {coopQuests.length > 0 ? (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.modeRow}
+                    >
+                      {coopQuests.map((q) => {
+                        const active = q.id === activeCoopQuestId;
+                        return (
+                          <Pressable
+                            key={q.id}
+                            onPress={() => setSelectedQuestId(q.id)}
+                            style={[styles.modeBtn, active && styles.modeBtnActive]}
+                          >
+                            <Text
+                              style={[styles.modeText, active && styles.modeTextActive]}
+                              numberOfLines={1}
+                            >
+                              {q.title}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                  ) : null}
                   <View style={styles.modeRow}>
                     {([
                       ['async_relay', 'Async relay'],
@@ -184,7 +220,7 @@ export function PartiesScreen(): React.ReactElement {
                   <Button
                     label="Create squad"
                     onPress={() => void handleCreate()}
-                    disabled={title.trim().length < 2}
+                    disabled={title.trim().length < 2 || !activeCoopQuestId}
                   />
                 </View>
               </StaggerItem>

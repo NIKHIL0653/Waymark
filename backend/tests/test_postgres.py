@@ -83,7 +83,7 @@ def test_postgres_store_parameterized_queries(monkeypatch) -> None:  # type: ign
     assert row["email"] == "gaurav@example.com"
     assert executed[-1][1] == ("gaurav@example.com",)
 
-    schema_path = Path(__file__).resolve().parents[1] / "migrations" / "001_init_schema.sql"
+    schema_path = Path(__file__).resolve().parents[1] / "migrations" / "archive" / "001_init_schema.sql"
     store.apply_schema(schema_path)
     assert "CREATE TABLE IF NOT EXISTS app.mystery_state" in executed[-1][0]
     store.close()

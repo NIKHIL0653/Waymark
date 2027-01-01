@@ -57,9 +57,6 @@ def sanitize_route_points(route_points: list[list[float]]) -> list[list[float]]:
     return pts
 
 
-PUBLIC_PRIVACY_BUFFER_METERS = 200.0
-
-
 def get_symmetric_blocked_ids(store: Any, user_id: str | None) -> set[str]:
     """Return all user IDs blocked by user_id OR that have blocked user_id.
 
@@ -132,91 +129,6 @@ def _encode_encoded_polyline(coords: list[list[float]], precision: int = 5) -> s
         last_lat = ilat
         last_lng = ilng
     return "".join(parts)
-
-
-def trim_route_privacy_buffer(
-    route_points: list[list[float]],
-    buffer_meters: float = PUBLIC_PRIVACY_BUFFER_METERS,
-) -> list[list[float]]:
-    """Trim route points within a capped radial buffer of start and end endpoints.
-
-    When buffer_meters <= 0 (e.g. owner view), returns validated points verbatim.
-    Caps the trim distance per end to min(buffer_meters, total_distance_m * 0.15)
-    so short public walks do not collapse to a straight line, and retains at least
-    4 interior points whenever the original route has 4 or more points.
-    """
-    pts = sanitize_route_points(route_points)
-    if not pts or buffer_meters <= 0.0:
-        return pts
-
-    total_distance_m = sum(
-        haversine_meters(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1])
-        for i in range(len(pts) - 1)
-    )
-    effective_buffer = min(buffer_meters, total_distance_m * 0.15)
-
-    start_lat, start_lng = pts[0]
-    end_lat, end_lng = pts[-1]
-
-    first_idx = 0
-    while (
-        first_idx < len(pts)
-        and haversine_meters(start_lat, start_lng, pts[first_idx][0], pts[first_idx][1])
-        < effective_buffer
-    ):
-        first_idx += 1
-
-    last_idx = len(pts) - 1
-    while (
-        last_idx >= first_idx
-        and haversine_meters(end_lat, end_lng, pts[last_idx][0], pts[last_idx][1])
-        < effective_buffer
-    ):
-        last_idx -= 1
-
-    trimmed = pts[first_idx : last_idx + 1]
-    if len(trimmed) >= 4 or (effective_buffer >= buffer_meters and len(trimmed) >= 2):
-        return trimmed
-
-    if len(pts) >= 4:
-        if len(pts) >= 6:
-            interior = pts[1:-1]
-            mid_start = (len(interior) - 4) // 2
-            return interior[mid_start : mid_start + 4]
-        mid_start = (len(pts) - 4) // 2
-        return pts[mid_start : mid_start + 4]
-
-    if len(trimmed) >= 2:
-        return trimmed
-
-    # Short walk fallback (<4 points): coarsen interior/midpoint so home endpoints are never leaked.
-    # Never emit a degenerate single-point line segment.
-    if len(pts) < 3:
-        return []
-    mid = len(pts) // 2
-    coarse_lat = round(pts[mid][0], 3)
-    coarse_lng = round(pts[mid][1], 3)
-    if mid + 1 < len(pts) - 1:
-        next_pt = [round(pts[mid + 1][0], 3), round(pts[mid + 1][1], 3)]
-        if next_pt != [coarse_lat, coarse_lng]:
-            return [[coarse_lat, coarse_lng], next_pt]
-    return []
-
-
-def trim_polyline_privacy_buffer(
-    encoded: str | None,
-    buffer_meters: float = PUBLIC_PRIVACY_BUFFER_METERS,
-) -> str | None:
-    """Apply radial start/end privacy trimming to an encoded polyline string."""
-    if not encoded or buffer_meters <= 0.0:
-        return encoded
-    pts = _decode_encoded_polyline(encoded)
-    if len(pts) < 2:
-        return None
-    trimmed = trim_route_privacy_buffer(pts, buffer_meters=buffer_meters)
-    if len(trimmed) < 2:
-        return None
-    return _encode_encoded_polyline(trimmed)
 
 
 def bucket_relative_time(ts: datetime, *, now: datetime | None = None) -> str:
@@ -318,15 +230,9 @@ class PrivacySanitizer:
         earned_badges: list[dict[str, Any]] | None = None,
         map_snapshot_url: str | None = None,
     ) -> dict[str, Any]:
-        """Feed payload: full route for owner, 200m radial start/end trim for non-owners."""
-        canonical_polyline = trip.detail_polyline or trip.feed_polyline
-        exposed_polyline = (
-            canonical_polyline
-            if is_owner
-            else trim_polyline_privacy_buffer(
-                canonical_polyline, buffer_meters=PUBLIC_PRIVACY_BUFFER_METERS
-            )
-        )
+        """Feed payload: exact full recorded path for all viewers (no route trimming)."""
+        del is_owner
+        exposed_polyline = trip.detail_polyline or trip.feed_polyline
         payload: dict[str, Any] = {
             "id": trip.id,
             "author_id": trip.user_id,
@@ -364,20 +270,14 @@ class PrivacySanitizer:
         earned_badges: list[dict[str, Any]] | None = None,
         map_snapshot_url: str | None = None,
     ) -> dict[str, Any]:
-        """Detail payload: exact route for owner, 200m radial start/end trim for non-owners."""
+        """Detail payload: exact full recorded path for all viewers (no route trimming)."""
+        del is_owner
         duration_seconds: int | None = None
         if trip.ended_at is not None and trip.started_at is not None:
             raw_seconds = (trip.ended_at - trip.started_at).total_seconds()
             if raw_seconds >= 0:
                 duration_seconds = int(round(raw_seconds / 60.0) * 60)
-        canonical_polyline = trip.detail_polyline or trip.feed_polyline
-        exposed_polyline = (
-            canonical_polyline
-            if is_owner
-            else trim_polyline_privacy_buffer(
-                canonical_polyline, buffer_meters=PUBLIC_PRIVACY_BUFFER_METERS
-            )
-        )
+        exposed_polyline = trip.detail_polyline or trip.feed_polyline
         payload: dict[str, Any] = {
             "id": trip.id,
             "author_id": trip.user_id,

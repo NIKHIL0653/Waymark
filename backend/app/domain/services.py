@@ -650,6 +650,7 @@ class ProfileService:
         supabase_admin: Any | None = None,
         trip_repo: Any | None = None,
         session_factory: Any | None = None,
+        map_snapshot_url_resolver: Any | None = None,
     ) -> None:
         self._store = store
         self._settings = settings
@@ -658,6 +659,7 @@ class ProfileService:
         self._supabase_admin = supabase_admin
         self._trip_repo = trip_repo
         self._session_factory = session_factory
+        self._map_snapshot_url_resolver = map_snapshot_url_resolver
 
     def _load_db_badges(
         self, user_id: str, *, actor_id: str | None = None
@@ -1115,6 +1117,11 @@ class ProfileService:
                 is_owner=is_self,
                 media_assets=media_by_trip.get(t.id, []),
                 earned_badges=badges_by_trip.get(t.id, []),
+                map_snapshot_url=(
+                    self._map_snapshot_url_resolver(t)
+                    if self._map_snapshot_url_resolver is not None
+                    else None
+                ),
             )
             for t in visible_trips
         ]

@@ -15,6 +15,7 @@ BadgeTier = Literal["bronze", "silver", "gold", "obsidian"]
 AccessType = Literal["Public Outdoor", "Public Indoor", "Ticketed Public"]
 TripVisibility = Literal["private", "followers", "public"]
 TripStatus = Literal["recording", "processing", "published"]
+MapSnapshotStatus = Literal["pending", "generating", "ready", "failed"]
 MediaStatus = Literal["pending_upload", "processing", "ready", "failed"]
 
 
@@ -385,6 +386,8 @@ class Trip(BaseModel):
     status: TripStatus = "recording"
     feed_polyline: str | None = None
     detail_polyline: str | None = None
+    map_snapshot_key: str | None = None
+    map_snapshot_status: MapSnapshotStatus = "pending"
     distance_m: float = 0.0
     elevation_gain_m: float = 0.0
     started_at: datetime

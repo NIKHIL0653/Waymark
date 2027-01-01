@@ -22,25 +22,28 @@ export interface RouteMapPreviewProps {
 }
 
 /**
- * Lightweight route preview for scrolling feed and profile activity lists.
- * Renders a server-generated static map snapshot (<Image>) when available,
- * and falls back immediately to a clean vector RoutePolyline on surfaceMuted
- * — zero WebGL MapLibre instances and zero client-side MapTiler static URLs.
+ * Strava-style two-layer route preview for scrolling feed and profile activity lists:
+ * - Layer 1 (always mounted underneath immediately): neutral background + vector RoutePolyline.
+ * - Layer 2 (overlaid when mapSnapshotUrl is present and has not errored): opaque Image
+ *   that reveals cleanly on onLoad to completely cover Layer 1 with zero double/misaligned line.
+ * Zero WebGL MapLibre instances and zero client-side MapTiler static URLs.
  */
 export function RouteMapPreview({
   encodedPolyline,
   points,
   mapSnapshotUrl = null,
-  height = 230,
+  height = 240,
   strokeColor = theme.colors.accent,
   strokeWidth = 3.5,
   showBorder = true,
   animated = false,
   accessibilityLabel = 'Route map preview',
 }: RouteMapPreviewProps): React.ReactElement | null {
+  const [snapshotLoaded, setSnapshotLoaded] = useState(false);
   const [snapshotFailed, setSnapshotFailed] = useState(false);
 
   useEffect(() => {
+    setSnapshotLoaded(false);
     setSnapshotFailed(false);
   }, [mapSnapshotUrl]);
 
@@ -76,15 +79,7 @@ export function RouteMapPreview({
       accessibilityRole="image"
       accessibilityLabel={accessibilityLabel}
     >
-      {usableSnapshotUrl ? (
-        <Image
-          source={{ uri: usableSnapshotUrl }}
-          style={StyleSheet.absoluteFill}
-          resizeMode="cover"
-          onError={() => setSnapshotFailed(true)}
-          accessibilityIgnoresInvertColors
-        />
-      ) : (
+      {coords.length >= 2 ? (
         <RoutePolyline
           encodedPolyline={encodedPolyline}
           points={coords}
@@ -96,7 +91,21 @@ export function RouteMapPreview({
           animated={animated}
           accessibilityLabel={accessibilityLabel}
         />
-      )}
+      ) : null}
+
+      {usableSnapshotUrl ? (
+        <Image
+          source={{ uri: usableSnapshotUrl }}
+          style={[styles.snapshotOverlay, { opacity: snapshotLoaded ? 1 : 0 }]}
+          resizeMode="cover"
+          onLoad={() => setSnapshotLoaded(true)}
+          onError={() => {
+            setSnapshotLoaded(false);
+            setSnapshotFailed(true);
+          }}
+          accessibilityIgnoresInvertColors
+        />
+      ) : null}
     </View>
   );
 }
@@ -113,5 +122,11 @@ const styles = StyleSheet.create({
   noBorder: {
     borderTopWidth: 0,
     borderBottomWidth: 0,
+  },
+  snapshotOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    width: '100%',
+    height: '100%',
+    backgroundColor: theme.colors.surfaceMuted,
   },
 });
