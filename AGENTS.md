@@ -49,9 +49,10 @@ Enforceable rules for all coding agents working in this repository. Aligned with
 - When authorized, make strictly **1 search call per prompt** using a specific query, and immediately save visual takeaways to `docs/design-refs/<screen>.md` so future sessions reuse it.
 
 ## 7. Mandatory Workflow & 9-Gate Verification
-- **Isolated slice branch:** Never work directly on `main` or on a dirty working tree. Run each milestone on its own short-lived branch (`feat/<milestone>`).
+- **Single-branch workflow (`main` only):** Never create separate or feature branches (no `feat/<milestone>`, no PR workflow). Make all changes directly on `main`, and stage, commit, and push directly to `origin/main` once verified (and confirmed by the user). Keep only the single `main` branch locally and remotely.
 - **Plan gate:** For non-trivial tasks, output a **numbered plan listing exact files to touch** (ideally 15 or fewer files) and wait for `"proceed"` before editing.
-- **9-Gate local verification (must exit `0` before committing):**
+- **Verification via GitHub Actions CI (no mandatory local verification):** Do **not** run the full local verification suite or `scripts/verify_local.ps1` unless the user explicitly asks. GitHub Actions CI runs on push to `main` and is the authoritative gate.
+- Reference checks (run locally only on explicit request):
   1. Lockfile sync: `cd backend && uv lock --check`
   2. Backend lint: `uv run ruff check .`
   3. Backend strict types: `uv run --extra dev mypy app`
@@ -64,7 +65,7 @@ Enforceable rules for all coding agents working in this repository. Aligned with
 - Update `CHANGELOG.md` under `[Unreleased]` for user-facing changes, and do **not** stage, commit, or push until the user confirms.
 
 ## 8. Anti-Loop Rules & Locked Live Infra Contract
-1. **Verify locally with one command:** run `powershell -ExecutionPolicy Bypass -File scripts/verify_local.ps1` (covers gates 2–4 and 6–9; run gates 1 and 5 alongside it).
+1. **Optional local verification:** when local triage is explicitly requested, run `powershell -ExecutionPolicy Bypass -File scripts/verify_local.ps1` (covers gates 2–4 and 6–9; run gates 1 and 5 alongside it).
 2. **Use read-only prod diagnostics first:** run `powershell -ExecutionPolicy Bypass -File scripts/check_prod.ps1` when triaging live Cloud Run incidents (never prints secret values).
 3. **Never loop on terminal 4xx:** client retry loops must halt on non-retryable `400`, `404`, `422`, and `insufficient_trip_points`.
 4. **Route parity:** No route trimming is performed for any viewer. `feed_polyline` and `detail_polyline` always carry the exact full recorded path; users control their own start and end points. One static map snapshot is generated per trip at `processed/maps/{trip_id}.webp`. SQL feed polyline simplification (`ST_SimplifyPreserveTopology`) is deferred to `M12B`.
