@@ -1846,6 +1846,11 @@ export interface components {
              */
             activity_count: number;
             /**
+             * Total Activities
+             * @default 0
+             */
+            total_activities: number;
+            /**
              * Total Distance M
              * @default 0
              */
@@ -1865,8 +1870,25 @@ export interface components {
              * @default false
              */
             is_self: boolean;
+            /**
+             * Is Own Profile
+             * @default false
+             */
+            is_own_profile: boolean;
+            /** Progress */
+            progress?: {
+                [key: string]: unknown;
+            };
             /** Badges */
             badges?: {
+                [key: string]: unknown;
+            }[];
+            /** Trophy Case */
+            trophy_case?: {
+                [key: string]: unknown;
+            }[];
+            /** Ongoing Quests */
+            ongoing_quests?: {
                 [key: string]: unknown;
             }[];
             /** Trips */

@@ -1,0 +1,593 @@
+[
+  {
+    "id": "kolkata-victoria-dawn-walk",
+    "slug": "kolkata-victoria-dawn-walk",
+    "title": "Victoria Memorial Dawn Walk",
+    "description": "Early-morning loop around the marble monument gardens and south promenade.",
+    "region": "Kolkata, IN",
+    "track": "city_micro",
+    "difficulty": "easy",
+    "xp_reward": 50,
+    "allow_coop": true,
+    "is_ordered": false,
+    "badge_id": "bdg-victoria-dawn",
+    "checkpoints": [
+      {
+        "slug": "wp-victoria-north-gate",
+        "name": "Victoria Memorial North Gate",
+        "lat": 22.5458,
+        "lng": 88.3426,
+        "radius_meters": 120,
+        "order_index": 0,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-victoria-east-garden",
+        "name": "East Lawn Promenade",
+        "lat": 22.5442,
+        "lng": 88.3441,
+        "radius_meters": 100,
+        "order_index": 1,
+        "requires_photo": false
+      }
+    ]
+  },
+  {
+    "id": "kolkata-college-street-bookwalk",
+    "slug": "kolkata-college-street-bookwalk",
+    "title": "College Street Bookwalk",
+    "description": "Cultural stroll linking the historic book stalls, Presidency grounds, and coffee house corner.",
+    "region": "Kolkata, IN",
+    "track": "city_micro",
+    "difficulty": "easy",
+    "xp_reward": 50,
+    "allow_coop": true,
+    "is_ordered": false,
+    "badge_id": "bdg-bookwalk-strider",
+    "checkpoints": [
+      {
+        "slug": "wp-college-square",
+        "name": "College Square Gate",
+        "lat": 22.5754,
+        "lng": 88.3638,
+        "radius_meters": 110,
+        "order_index": 0,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-indian-coffee-house-corner",
+        "name": "Bankim Chatterjee Corner",
+        "lat": 22.5764,
+        "lng": 88.3631,
+        "radius_meters": 90,
+        "order_index": 1,
+        "requires_photo": false
+      }
+    ]
+  },
+  {
+    "id": "kolkata-eco-park-lakeside",
+    "slug": "kolkata-eco-park-lakeside",
+    "title": "Eco Park Lakeside Loop",
+    "description": "Flat 5 km paved circuit around New Town's flagship lakefront park.",
+    "region": "Kolkata, IN",
+    "track": "city_micro",
+    "difficulty": "easy",
+    "xp_reward": 50,
+    "allow_coop": true,
+    "is_ordered": true,
+    "badge_id": "bdg-ecopark-loop",
+    "checkpoints": [
+      {
+        "slug": "wp-ecopark-gate2",
+        "name": "Eco Park Gate 2",
+        "lat": 22.6016,
+        "lng": 88.4666,
+        "radius_meters": 150,
+        "order_index": 0,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-ecopark-lake-pier",
+        "name": "Central Lake Pier",
+        "lat": 22.6052,
+        "lng": 88.4685,
+        "radius_meters": 140,
+        "order_index": 1,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-ecopark-north-promenade",
+        "name": "North Garden Pavilion",
+        "lat": 22.6085,
+        "lng": 88.4718,
+        "radius_meters": 150,
+        "order_index": 2,
+        "requires_photo": false
+      }
+    ]
+  },
+  {
+    "id": "kolkata-park-street-twilight",
+    "slug": "kolkata-park-street-twilight",
+    "title": "Park Street Twilight Run",
+    "description": "Brisk evening heritage walk past classic arcades and historic gardens.",
+    "region": "Kolkata, IN",
+    "track": "city_micro",
+    "difficulty": "easy",
+    "xp_reward": 50,
+    "allow_coop": true,
+    "is_ordered": false,
+    "badge_id": "bdg-park-street-twilight",
+    "checkpoints": [
+      {
+        "slug": "wp-park-street-allen-park",
+        "name": "Allen Park Lawn",
+        "lat": 22.5535,
+        "lng": 88.3522,
+        "radius_meters": 100,
+        "order_index": 0,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-park-street-mullick-bazar",
+        "name": "Park Street South Crossing",
+        "lat": 22.5491,
+        "lng": 88.3596,
+        "radius_meters": 120,
+        "order_index": 1,
+        "requires_photo": false
+      }
+    ]
+  },
+  {
+    "id": "kolkata-howrah-riverfront-axis",
+    "slug": "kolkata-howrah-riverfront-axis",
+    "title": "Howrah Riverfront Axis",
+    "description": "Riverbank endurance walk connecting Millennium Park and the historic ghats.",
+    "region": "Kolkata, IN",
+    "track": "expedition",
+    "difficulty": "moderate",
+    "xp_reward": 150,
+    "allow_coop": true,
+    "is_ordered": true,
+    "badge_id": "bdg-hooghly-axis",
+    "checkpoints": [
+      {
+        "slug": "wp-millennium-park",
+        "name": "Millennium Park Entrance",
+        "lat": 22.5707,
+        "lng": 88.3441,
+        "radius_meters": 130,
+        "order_index": 0,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-babughat-promenade",
+        "name": "Babughat Riverside",
+        "lat": 22.5673,
+        "lng": 88.3411,
+        "radius_meters": 140,
+        "order_index": 1,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-howrah-flower-market",
+        "name": "Mullick Ghat Approach",
+        "lat": 22.5831,
+        "lng": 88.3496,
+        "radius_meters": 150,
+        "order_index": 2,
+        "requires_photo": true
+      }
+    ]
+  },
+  {
+    "id": "kolkata-botanical-garden-loop",
+    "slug": "kolkata-botanical-garden-loop",
+    "title": "Botanical Garden Banyan Loop",
+    "description": "Shaded circuit across Howrah's century-old botanical grounds and Great Banyan grove.",
+    "region": "Howrah, IN",
+    "track": "expedition",
+    "difficulty": "moderate",
+    "xp_reward": 150,
+    "allow_coop": true,
+    "is_ordered": false,
+    "badge_id": "bdg-banyan-canopy",
+    "checkpoints": [
+      {
+        "slug": "wp-botanical-main-gate",
+        "name": "AJC Bose Garden Gate",
+        "lat": 22.5594,
+        "lng": 88.2906,
+        "radius_meters": 150,
+        "order_index": 0,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-great-banyan-tree",
+        "name": "Great Banyan Grove",
+        "lat": 22.5608,
+        "lng": 88.2869,
+        "radius_meters": 130,
+        "order_index": 1,
+        "requires_photo": false
+      }
+    ]
+  },
+  {
+    "id": "kolkata-salt-lake-central-park",
+    "slug": "kolkata-salt-lake-central-park",
+    "title": "Salt Lake Central Park Tempo",
+    "description": "Steady morning walk or jog through Bidhannagar's Central Park ring.",
+    "region": "Kolkata, IN",
+    "track": "city_micro",
+    "difficulty": "easy",
+    "xp_reward": 50,
+    "allow_coop": true,
+    "is_ordered": false,
+    "badge_id": "bdg-banabitan-tempo",
+    "checkpoints": [
+      {
+        "slug": "wp-central-park-entry",
+        "name": "Banabitan Main Gate",
+        "lat": 22.5892,
+        "lng": 88.4148,
+        "radius_meters": 120,
+        "order_index": 0,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-central-park-lake",
+        "name": "Central Park Lake Bend",
+        "lat": 22.5906,
+        "lng": 88.4182,
+        "radius_meters": 120,
+        "order_index": 1,
+        "requires_photo": false
+      }
+    ]
+  },
+  {
+    "id": "kolkata-science-city-east-axis",
+    "slug": "kolkata-science-city-east-axis",
+    "title": "East Kolkata Wetlands Rim",
+    "description": "Early-morning ride or walk along the public road edge flanking the Ramsar wetlands.",
+    "region": "Kolkata, IN",
+    "track": "expedition",
+    "difficulty": "moderate",
+    "xp_reward": 150,
+    "allow_coop": true,
+    "is_ordered": false,
+    "badge_id": "bdg-wetlands-rim",
+    "checkpoints": [
+      {
+        "slug": "wp-science-city-plaza",
+        "name": "Science City Outer Plaza",
+        "lat": 22.5396,
+        "lng": 88.3958,
+        "radius_meters": 140,
+        "order_index": 0,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-wetlands-visitor-edge",
+        "name": "Wetlands East Overlook",
+        "lat": 22.5432,
+        "lng": 88.4192,
+        "radius_meters": 160,
+        "order_index": 1,
+        "requires_photo": false
+      }
+    ]
+  },
+  {
+    "id": "santiniketan-heritage-ramble",
+    "slug": "santiniketan-heritage-ramble",
+    "title": "Santiniketan Heritage Ramble",
+    "description": "Peaceful cultural walk across Bolpur's tree-lined paths and craft market.",
+    "region": "West Bengal, IN",
+    "track": "expedition",
+    "difficulty": "moderate",
+    "xp_reward": 150,
+    "allow_coop": true,
+    "is_ordered": false,
+    "badge_id": "bdg-khoai-ramble",
+    "checkpoints": [
+      {
+        "slug": "wp-santiniketan-khoai",
+        "name": "Khoai Haat Trailhead",
+        "lat": 23.6889,
+        "lng": 87.6768,
+        "radius_meters": 160,
+        "order_index": 0,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-santiniketan-ballavpur",
+        "name": "Ballavpur Forest Edge",
+        "lat": 23.6836,
+        "lng": 87.6695,
+        "radius_meters": 160,
+        "order_index": 1,
+        "requires_photo": false
+      }
+    ]
+  },
+  {
+    "id": "darjeeling-mall-observatory-loop",
+    "slug": "darjeeling-mall-observatory-loop",
+    "title": "Darjeeling Observatory Loop",
+    "description": "Ordered high-altitude walk linking Chowrasta Mall with Observatory Hill viewpoints.",
+    "region": "Darjeeling, IN",
+    "track": "expedition",
+    "difficulty": "hard",
+    "xp_reward": 300,
+    "allow_coop": true,
+    "is_ordered": true,
+    "badge_id": "bdg-darjeeling-ridge",
+    "checkpoints": [
+      {
+        "slug": "wp-darjeeling-chowrasta",
+        "name": "Chowrasta Mall Square",
+        "lat": 27.0419,
+        "lng": 88.2683,
+        "radius_meters": 120,
+        "order_index": 0,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-darjeeling-observatory",
+        "name": "Observatory Hill Ridge",
+        "lat": 27.0466,
+        "lng": 88.2698,
+        "radius_meters": 130,
+        "order_index": 1,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-darjeeling-bhanubhakta-road",
+        "name": "East Mall Panorama",
+        "lat": 27.0434,
+        "lng": 88.2712,
+        "radius_meters": 130,
+        "order_index": 2,
+        "requires_photo": true
+      }
+    ]
+  },
+  {
+    "id": "kolkata-dakshin-waterfront-tempo",
+    "slug": "kolkata-dakshin-waterfront-tempo",
+    "title": "Dakshineswar Ghat Dawn",
+    "description": "Sunrise riverside walk linking the public ghat promenade and bridge overlook.",
+    "region": "Kolkata, IN",
+    "track": "city_micro",
+    "difficulty": "easy",
+    "xp_reward": 50,
+    "allow_coop": true,
+    "is_ordered": false,
+    "badge_id": "bdg-dakshineswar-dawn",
+    "checkpoints": [
+      {
+        "slug": "wp-dakshineswar-skywalk",
+        "name": "Dakshineswar Skywalk Entry",
+        "lat": 22.6552,
+        "lng": 88.3578,
+        "radius_meters": 130,
+        "order_index": 0,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-vivekananda-setu-view",
+        "name": "Vivekananda Setu Bank",
+        "lat": 22.6524,
+        "lng": 88.3563,
+        "radius_meters": 130,
+        "order_index": 1,
+        "requires_photo": false
+      }
+    ]
+  },
+  {
+    "id": "sandakphu-ridge-challenge",
+    "slug": "sandakphu-ridge-challenge",
+    "title": "Sandakphu Ridge Challenge",
+    "description": "Flagship high-altitude endurance trek from Manebhanjan toward Tumling ridge.",
+    "region": "Darjeeling, IN",
+    "track": "expedition",
+    "difficulty": "extreme",
+    "xp_reward": 600,
+    "allow_coop": true,
+    "is_ordered": true,
+    "badge_id": "bdg-sandakphu-obsidian",
+    "checkpoints": [
+      {
+        "slug": "wp-manebhanjan-gate",
+        "name": "Manebhanjan Trailhead",
+        "lat": 26.9885,
+        "lng": 88.1202,
+        "radius_meters": 160,
+        "order_index": 0,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-chitre-ridge",
+        "name": "Chitre Ridge Overlook",
+        "lat": 27.0012,
+        "lng": 88.1066,
+        "radius_meters": 160,
+        "order_index": 1,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-tumling-viewpoint",
+        "name": "Tumling Summit Ridge",
+        "lat": 27.0326,
+        "lng": 88.0715,
+        "radius_meters": 200,
+        "order_index": 2,
+        "requires_photo": true
+      }
+    ]
+  },
+  {
+    "id": "lisbon-golden-hour-loop",
+    "slug": "lisbon-golden-hour-loop",
+    "title": "Lisbon Golden Hour Loop",
+    "description": "Unordered city loop linking an old-quarter coffee roaster, sunset terrace, and riverfront arch.",
+    "region": "Lisbon, PT",
+    "track": "city_micro",
+    "difficulty": "easy",
+    "xp_reward": 50,
+    "allow_coop": true,
+    "is_ordered": false,
+    "badge_id": "bdg-lisbon-loop",
+    "checkpoints": [
+      {
+        "slug": "wp-lisbon-roaster",
+        "name": "Alfama Corner Roaster",
+        "lat": 38.7117,
+        "lng": -9.1393,
+        "radius_meters": 100,
+        "order_index": 0,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-lisbon-miradouro",
+        "name": "Miradouro Sunset Terrace",
+        "lat": 38.7155,
+        "lng": -9.1304,
+        "radius_meters": 100,
+        "order_index": 1,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-lisbon-praca",
+        "name": "Tagus Riverfront Arch",
+        "lat": 38.7078,
+        "lng": -9.1366,
+        "radius_meters": 120,
+        "order_index": 2,
+        "requires_photo": false
+      }
+    ]
+  },
+  {
+    "id": "triund-ridge-ascent",
+    "slug": "triund-ridge-ascent",
+    "title": "Triund Ridge Ascent",
+    "description": "Ordered alpine ascent from Gallu Devi trailhead through Magic View ridge to Triund summit meadow.",
+    "region": "Himachal Pradesh, IN",
+    "track": "expedition",
+    "difficulty": "moderate",
+    "xp_reward": 150,
+    "allow_coop": true,
+    "is_ordered": true,
+    "badge_id": "bdg-triund-summit",
+    "checkpoints": [
+      {
+        "slug": "wp-gallu-trailhead",
+        "name": "Gallu Devi Trailhead Gate",
+        "lat": 32.2533,
+        "lng": 76.3326,
+        "radius_meters": 120,
+        "order_index": 0,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-magic-view-rest",
+        "name": "Magic View Ridge Rest",
+        "lat": 32.2571,
+        "lng": 76.3422,
+        "radius_meters": 120,
+        "order_index": 1,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-triund-summit",
+        "name": "Triund Summit Overlook",
+        "lat": 32.2602,
+        "lng": 76.3511,
+        "radius_meters": 150,
+        "order_index": 2,
+        "requires_photo": true
+      }
+    ]
+  },
+  {
+    "id": "kolkata-heritage-circuit",
+    "slug": "kolkata-heritage-circuit",
+    "title": "Kolkata Heritage Circuit",
+    "description": "Challenging endurance walk connecting South Kolkata parks and historic waterfront landmarks.",
+    "region": "Kolkata, IN",
+    "track": "expedition",
+    "difficulty": "hard",
+    "xp_reward": 300,
+    "allow_coop": true,
+    "is_ordered": false,
+    "badge_id": "bdg-kolkata-heritage",
+    "checkpoints": [
+      {
+        "slug": "wp-rabindra-sarobar",
+        "name": "Rabindra Sarobar Promenade",
+        "lat": 22.5126,
+        "lng": 88.3612,
+        "radius_meters": 150,
+        "order_index": 0,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-maidan-promenade",
+        "name": "Maidan South Gate",
+        "lat": 22.5448,
+        "lng": 88.3426,
+        "radius_meters": 150,
+        "order_index": 1,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-prinsep-ghat",
+        "name": "Prinsep Ghat Pavilion",
+        "lat": 22.5567,
+        "lng": 88.3324,
+        "radius_meters": 150,
+        "order_index": 2,
+        "requires_photo": true
+      }
+    ]
+  },
+  {
+    "id": "neighbourhood-trip",
+    "slug": "neighbourhood-trip",
+    "title": "Neighbourhood Trip",
+    "description": "Quick local test loop linking Sminka Family Salon and Ganesh Stores in Picnic Garden.",
+    "region": "Picnic Garden, Kolkata, IN",
+    "track": "city_micro",
+    "difficulty": "easy",
+    "xp_reward": 50,
+    "allow_coop": true,
+    "is_ordered": false,
+    "badge_id": "bdg-neighbourhood-trip",
+    "checkpoints": [
+      {
+        "slug": "wp-sminka-salon",
+        "name": "Sminka Family Salon",
+        "lat": 22.527562,
+        "lng": 88.388562,
+        "radius_meters": 18,
+        "order_index": 0,
+        "requires_photo": false
+      },
+      {
+        "slug": "wp-ganesh-stores",
+        "name": "Ganesh Stores",
+        "lat": 22.52771,
+        "lng": 88.3884,
+        "radius_meters": 18,
+        "order_index": 1,
+        "requires_photo": false
+      }
+    ]
+  }
+]

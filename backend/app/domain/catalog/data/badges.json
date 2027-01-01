@@ -1,0 +1,332 @@
+[
+  {
+    "id": "bdg_triund",
+    "slug": "bdg_triund",
+    "name": "Triund Ridge",
+    "description": "2,850m Summit Stamp",
+    "tier": "gold",
+    "emblem_key": "mountain",
+    "asset_key": null,
+    "design_metadata_json": {}
+  },
+  {
+    "id": "bdg_pine_pass",
+    "slug": "bdg_pine_pass",
+    "name": "Pine Switchbacks",
+    "description": "Alpine Forest Checkpoint",
+    "tier": "silver",
+    "emblem_key": "trees",
+    "asset_key": null,
+    "design_metadata_json": {}
+  },
+  {
+    "id": "bdg_golden_cafe",
+    "slug": "bdg_golden_cafe",
+    "name": "First Roast",
+    "description": "City Micro-Quest Pin",
+    "tier": "bronze",
+    "emblem_key": "coffee",
+    "asset_key": null,
+    "design_metadata_json": {}
+  },
+  {
+    "id": "bdg_sunset_pier",
+    "slug": "bdg_sunset_pier",
+    "name": "Golden Overlook",
+    "description": "Coastal Sunset Stamp",
+    "tier": "silver",
+    "emblem_key": "sunset",
+    "asset_key": null,
+    "design_metadata_json": {}
+  },
+  {
+    "id": "bdg_solstice",
+    "slug": "bdg_solstice",
+    "name": "Solstice Dawn",
+    "description": "Limited Seasonal Drop",
+    "tier": "obsidian",
+    "emblem_key": "sun",
+    "asset_key": null,
+    "design_metadata_json": {}
+  },
+  {
+    "id": "bdg_anywhere_spark",
+    "slug": "bdg_anywhere_spark",
+    "name": "First Footstep",
+    "description": "Global Day-1 Pin",
+    "tier": "bronze",
+    "emblem_key": "compass",
+    "asset_key": null,
+    "design_metadata_json": {}
+  },
+  {
+    "id": "bdg_squad_clear",
+    "slug": "bdg_squad_clear",
+    "name": "Party Trailblazer",
+    "description": "Co-op Async Relay Clear",
+    "tier": "silver",
+    "emblem_key": "users",
+    "asset_key": null,
+    "design_metadata_json": {}
+  },
+  {
+    "id": "bdg-victoria-dawn",
+    "slug": "bdg-victoria-dawn",
+    "name": "Dawn Promenade",
+    "description": "Completed the Victoria Memorial morning loop.",
+    "tier": "bronze",
+    "emblem_key": "sunrise",
+    "asset_key": null,
+    "design_metadata_json": {
+      "accent_color": "#5848CC",
+      "track": "city_micro"
+    }
+  },
+  {
+    "id": "bdg-bookwalk-strider",
+    "slug": "bdg-bookwalk-strider",
+    "name": "Boi Para Strider",
+    "description": "Walked the historic College Street book district.",
+    "tier": "bronze",
+    "emblem_key": "footprint",
+    "asset_key": null,
+    "design_metadata_json": {
+      "accent_color": "#5848CC",
+      "track": "city_micro"
+    }
+  },
+  {
+    "id": "bdg-ecopark-loop",
+    "slug": "bdg-ecopark-loop",
+    "name": "Lakeside Pacer",
+    "description": "Completed the Eco Park lakeside circuit.",
+    "tier": "bronze",
+    "emblem_key": "sunrise",
+    "asset_key": null,
+    "design_metadata_json": {
+      "accent_color": "#5848CC",
+      "track": "city_micro"
+    }
+  },
+  {
+    "id": "bdg-park-street-twilight",
+    "slug": "bdg-park-street-twilight",
+    "name": "Twilight Boulevard",
+    "description": "Finished the Park Street twilight route.",
+    "tier": "bronze",
+    "emblem_key": "footprint",
+    "asset_key": null,
+    "design_metadata_json": {
+      "accent_color": "#5848CC",
+      "track": "city_micro"
+    }
+  },
+  {
+    "id": "bdg-hooghly-axis",
+    "slug": "bdg-hooghly-axis",
+    "name": "Hooghly Axis",
+    "description": "Traversed the historic Howrah riverfront axis.",
+    "tier": "silver",
+    "emblem_key": "sunrise",
+    "asset_key": null,
+    "design_metadata_json": {
+      "accent_color": "#5848CC",
+      "track": "expedition"
+    }
+  },
+  {
+    "id": "bdg-banyan-canopy",
+    "slug": "bdg-banyan-canopy",
+    "name": "Banyan Canopy",
+    "description": "Explored the Great Banyan botanical loop.",
+    "tier": "silver",
+    "emblem_key": "trailhead",
+    "asset_key": null,
+    "design_metadata_json": {
+      "accent_color": "#5848CC",
+      "track": "expedition"
+    }
+  },
+  {
+    "id": "bdg-banabitan-tempo",
+    "slug": "bdg-banabitan-tempo",
+    "name": "Banabitan Tempo",
+    "description": "Logged the Salt Lake Central Park loop.",
+    "tier": "bronze",
+    "emblem_key": "footprint",
+    "asset_key": null,
+    "design_metadata_json": {
+      "accent_color": "#5848CC",
+      "track": "city_micro"
+    }
+  },
+  {
+    "id": "bdg-wetlands-rim",
+    "slug": "bdg-wetlands-rim",
+    "name": "Wetlands Watcher",
+    "description": "Reached the East Kolkata Wetlands rim.",
+    "tier": "silver",
+    "emblem_key": "switchbacks",
+    "asset_key": null,
+    "design_metadata_json": {
+      "accent_color": "#5848CC",
+      "track": "expedition"
+    }
+  },
+  {
+    "id": "bdg-khoai-ramble",
+    "slug": "bdg-khoai-ramble",
+    "name": "Khoai Wanderer",
+    "description": "Completed the Santiniketan red-earth ramble.",
+    "tier": "silver",
+    "emblem_key": "trailhead",
+    "asset_key": null,
+    "design_metadata_json": {
+      "accent_color": "#5848CC",
+      "track": "expedition"
+    }
+  },
+  {
+    "id": "bdg-darjeeling-ridge",
+    "slug": "bdg-darjeeling-ridge",
+    "name": "Himalayan Mist",
+    "description": "Cleared the Darjeeling Observatory ridge loop.",
+    "tier": "gold",
+    "emblem_key": "summit",
+    "asset_key": null,
+    "design_metadata_json": {
+      "accent_color": "#5848CC",
+      "track": "expedition"
+    }
+  },
+  {
+    "id": "bdg-dakshineswar-dawn",
+    "slug": "bdg-dakshineswar-dawn",
+    "name": "North Bank Dawn",
+    "description": "Walked the Dakshineswar sunrise waterfront.",
+    "tier": "bronze",
+    "emblem_key": "sunrise",
+    "asset_key": null,
+    "design_metadata_json": {
+      "accent_color": "#5848CC",
+      "track": "city_micro"
+    }
+  },
+  {
+    "id": "bdg-sandakphu-obsidian",
+    "slug": "bdg-sandakphu-obsidian",
+    "name": "Singalila Crest",
+    "description": "Completed the Sandakphu ridge endurance challenge.",
+    "tier": "obsidian",
+    "emblem_key": "summit",
+    "asset_key": null,
+    "design_metadata_json": {
+      "accent_color": "#5848CC",
+      "track": "expedition"
+    }
+  },
+  {
+    "id": "bdg-first-roast",
+    "slug": "bdg-first-roast",
+    "name": "First Roast",
+    "description": "Checked in at a featured coffee roaster.",
+    "tier": "bronze",
+    "emblem_key": "footprint",
+    "asset_key": null,
+    "design_metadata_json": {
+      "accent_color": "#8B7BEA",
+      "track": "city_micro"
+    }
+  },
+  {
+    "id": "bdg-golden-overlook",
+    "slug": "bdg-golden-overlook",
+    "name": "Golden Overlook",
+    "description": "Visited a panoramic sunset terrace or waterfront.",
+    "tier": "silver",
+    "emblem_key": "sunrise",
+    "asset_key": null,
+    "design_metadata_json": {
+      "accent_color": "#5848CC",
+      "track": "city_micro"
+    }
+  },
+  {
+    "id": "bdg-trailhead-start",
+    "slug": "bdg-trailhead-start",
+    "name": "Trailhead Opener",
+    "description": "Started a multi-waypoint quest route.",
+    "tier": "bronze",
+    "emblem_key": "trailhead",
+    "asset_key": null,
+    "design_metadata_json": {
+      "accent_color": "#8B7BEA",
+      "track": "expedition"
+    }
+  },
+  {
+    "id": "bdg-pine-switchbacks",
+    "slug": "bdg-pine-switchbacks",
+    "name": "Switchback Strider",
+    "description": "Cleared a mid-route endurance checkpoint.",
+    "tier": "silver",
+    "emblem_key": "switchbacks",
+    "asset_key": null,
+    "design_metadata_json": {
+      "accent_color": "#5848CC",
+      "track": "expedition"
+    }
+  },
+  {
+    "id": "bdg-lisbon-loop",
+    "slug": "bdg-lisbon-loop",
+    "name": "Lisbon Golden Hour",
+    "description": "Completed the Lisbon Golden Hour city loop.",
+    "tier": "bronze",
+    "emblem_key": "sunrise",
+    "asset_key": null,
+    "design_metadata_json": {
+      "accent_color": "#5848CC",
+      "track": "city_micro"
+    }
+  },
+  {
+    "id": "bdg-triund-summit",
+    "slug": "bdg-triund-summit",
+    "name": "Triund Ridge",
+    "description": "Cleared the ordered alpine ascent to Triund Summit.",
+    "tier": "silver",
+    "emblem_key": "summit",
+    "asset_key": null,
+    "design_metadata_json": {
+      "accent_color": "#5848CC",
+      "track": "expedition"
+    }
+  },
+  {
+    "id": "bdg-kolkata-heritage",
+    "slug": "bdg-kolkata-heritage",
+    "name": "Heritage Strider",
+    "description": "Completed the Kolkata Heritage endurance circuit.",
+    "tier": "gold",
+    "emblem_key": "footprint",
+    "asset_key": null,
+    "design_metadata_json": {
+      "accent_color": "#5848CC",
+      "track": "expedition"
+    }
+  },
+  {
+    "id": "bdg-neighbourhood-trip",
+    "slug": "bdg-neighbourhood-trip",
+    "name": "Neighbourhood Explorer",
+    "description": "Completed the Neighbourhood Trip loop in Picnic Garden.",
+    "tier": "bronze",
+    "emblem_key": "footprint",
+    "asset_key": null,
+    "design_metadata_json": {
+      "accent_color": "#5848CC",
+      "track": "city_micro"
+    }
+  }
+]

@@ -107,11 +107,16 @@ class UserProfileDetailDto(BaseModel):
     followers_count: int = 0
     following_count: int = 0
     activity_count: int = 0
+    total_activities: int = 0
     total_distance_m: float = 0.0
     is_following: bool = False
     is_blocked: bool = False
     is_self: bool = False
+    is_own_profile: bool = False
+    progress: dict[str, Any] = Field(default_factory=dict)
     badges: list[dict[str, Any]] = Field(default_factory=list)
+    trophy_case: list[dict[str, Any]] = Field(default_factory=list)
+    ongoing_quests: list[dict[str, Any]] = Field(default_factory=list)
     trips: list[dict[str, Any]] = Field(default_factory=list)
     gallery: list[dict[str, Any]] = Field(default_factory=list)
 

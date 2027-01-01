@@ -1,6 +1,11 @@
-"""Modular trip domain package (ingest, projection, stats)."""
+"""Modular trip domain package (ingest, repository, projection, stats)."""
 
-from app.domain.trips.ingest import BatchInsertResult, CompleteTripData, TripPointInputData
+from app.domain.trips.ingest import (
+    BatchInsertResult,
+    CompleteTripData,
+    TripPointInputData,
+    TripService,
+)
 from app.domain.trips.projection import (
     project_trip_comment,
     project_trip_detail,
@@ -9,6 +14,15 @@ from app.domain.trips.projection import (
     resolve_author_info,
     resolve_badges_from_store,
 )
+from app.domain.trips.repository import (
+    QUEST_EVAL_LEASE_SECONDS,
+    InMemoryTripRepository,
+    PostGISTripRepository,
+    TripRepository,
+    _decode_cursor,
+    _encode_cursor,
+    _row_to_trip,
+)
 from app.domain.trips.stats import (
     DETAIL_SIMPLIFY_TOLERANCE_DEG,
     ELEVATION_HYSTERESIS_M,
@@ -16,7 +30,11 @@ from app.domain.trips.stats import (
     POLYLINE_PRECISION,
     build_gpx_xml,
     compute_elevation_gain_m,
+    compute_lifetime_totals,
+    compute_longest_week_streak,
+    compute_month_streak,
     compute_track_distance_m,
+    compute_twelve_week_series,
     compute_weekly_streak,
     encode_polyline,
     median_smooth_elevations,
@@ -29,12 +47,24 @@ __all__ = [
     "ELEVATION_HYSTERESIS_M",
     "FEED_SIMPLIFY_TOLERANCE_DEG",
     "POLYLINE_PRECISION",
+    "QUEST_EVAL_LEASE_SECONDS",
     "BatchInsertResult",
     "CompleteTripData",
+    "InMemoryTripRepository",
+    "PostGISTripRepository",
     "TripPointInputData",
+    "TripRepository",
+    "TripService",
+    "_decode_cursor",
+    "_encode_cursor",
+    "_row_to_trip",
     "build_gpx_xml",
     "compute_elevation_gain_m",
+    "compute_lifetime_totals",
+    "compute_longest_week_streak",
+    "compute_month_streak",
     "compute_track_distance_m",
+    "compute_twelve_week_series",
     "compute_weekly_streak",
     "encode_polyline",
     "median_smooth_elevations",

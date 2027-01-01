@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 import xml.etree.ElementTree as ET
@@ -212,3 +213,114 @@ def compute_weekly_streak(active_dates: Sequence[datetime], *, now_utc: datetime
         streak += 1
         cursor -= timedelta(days=7)
     return streak
+
+
+def compute_longest_week_streak(active_dates: Sequence[datetime]) -> int:
+    """Compute longest consecutive run of active ISO weeks. Returns 0 for 0 activities."""
+    if not active_dates:
+        return 0
+    mondays = sorted(
+        {
+            (d := (dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)).date())
+            - timedelta(days=d.weekday())
+            for dt in active_dates
+        }
+    )
+    if not mondays:
+        return 0
+    longest = 1
+    current = 1
+    for prev_m, cur_m in itertools.pairwise(mondays):
+        if (cur_m - prev_m).days == 7:
+            current += 1
+            longest = max(longest, current)
+        else:
+            current = 1
+    return longest
+
+
+def compute_month_streak(active_dates: Sequence[datetime], *, now_utc: datetime | None = None) -> int:
+    """Compute consecutive active calendar months ending at current/previous month (0 if empty)."""
+    if not active_dates:
+        return 0
+    months = {
+        (
+            (dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)).year,
+            (dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)).month,
+        )
+        for dt in active_dates
+    }
+    if not months:
+        return 0
+    ref = (now_utc or datetime.now(UTC)).astimezone(UTC).date()
+    cur_ym = (ref.year, ref.month)
+    prev_ym = (ref.year - 1, 12) if ref.month == 1 else (ref.year, ref.month - 1)
+    if cur_ym in months:
+        yr, mo = cur_ym
+    elif prev_ym in months:
+        yr, mo = prev_ym
+    else:
+        return 0
+    streak = 0
+    while (yr, mo) in months:
+        streak += 1
+        yr, mo = (yr - 1, 12) if mo == 1 else (yr, mo - 1)
+    return streak
+
+
+def compute_twelve_week_series(
+    trips: Sequence[Trip],
+    *,
+    now_utc: datetime | None = None,
+) -> list[dict[str, object]]:
+    """Return 12 chronological ISO-week buckets zero-filled for inactive weeks (no NaN/gaps)."""
+    ref = (now_utc or datetime.now(UTC)).astimezone(UTC).date()
+    current_monday = ref - timedelta(days=ref.weekday())
+    buckets: dict[tuple[int, int], dict[str, float | int | str]] = {}
+    ordered_keys: list[tuple[int, int]] = []
+    for offset in range(11, -1, -1):
+        wk_start = current_monday - timedelta(days=offset * 7)
+        iso_key = wk_start.isocalendar()[:2]
+        ordered_keys.append(iso_key)
+        buckets[iso_key] = {
+            "week_start": wk_start.isoformat(),
+            "activity_count": 0,
+            "distance_m": 0.0,
+            "elevation_gain_m": 0.0,
+            "duration_s": 0,
+        }
+    for trip in trips:
+        if trip.status != "published":
+            continue
+        ts = trip.started_at if trip.started_at.tzinfo else trip.started_at.replace(tzinfo=UTC)
+        iso_key = ts.astimezone(UTC).date().isocalendar()[:2]
+        bucket = buckets.get(iso_key)
+        if bucket is None:
+            continue
+        bucket["activity_count"] = int(bucket["activity_count"]) + 1
+        bucket["distance_m"] = round(float(bucket["distance_m"]) + float(trip.distance_m or 0.0), 2)
+        bucket["elevation_gain_m"] = round(
+            float(bucket["elevation_gain_m"]) + float(trip.elevation_gain_m or 0.0), 2
+        )
+        if trip.ended_at is not None and trip.started_at is not None:
+            dur = max(0, int((trip.ended_at - trip.started_at).total_seconds()))
+            bucket["duration_s"] = int(bucket["duration_s"]) + dur
+    return [dict(buckets[k]) for k in ordered_keys]
+
+
+def compute_lifetime_totals(trips: Sequence[Trip]) -> dict[str, float | int]:
+    """Compute canonical lifetime stats from completed/published trips."""
+    published = [t for t in trips if t.status == "published"]
+    total_distance_m = round(sum(float(t.distance_m or 0.0) for t in published), 2)
+    total_elevation_gain_m = round(sum(float(t.elevation_gain_m or 0.0) for t in published), 2)
+    total_duration_s = sum(
+        max(0, int((t.ended_at - t.started_at).total_seconds()))
+        for t in published
+        if t.ended_at is not None and t.started_at is not None
+    )
+    return {
+        "total_activities": len(published),
+        "total_distance_m": total_distance_m,
+        "total_elevation_gain_m": total_elevation_gain_m,
+        "total_duration_s": total_duration_s,
+    }
