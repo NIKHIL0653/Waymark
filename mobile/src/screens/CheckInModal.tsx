@@ -971,6 +971,48 @@ export function CheckInModal({
             <View style={[styles.bottomSheet, { paddingBottom: bottomSafeSheet }]}>
               <View style={styles.grabber} />
 
+              {!recording ? (
+                <View style={styles.modeSwitch} accessibilityRole="tablist">
+                  <Pressable
+                    onPress={() => {
+                      setIsFreeWalk(true);
+                      setQuestPickerOpen(false);
+                    }}
+                    style={[styles.modeTab, isFreeWalk && styles.modeTabActive]}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: isFreeWalk }}
+                    accessibilityLabel="Free Walk wander mode"
+                  >
+                    <Text style={[styles.modeTabText, isFreeWalk && styles.modeTabTextActive]}>
+                      Free Walk
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      const targetQuest = quests.find((q) => q.id === questId) ?? quests[0];
+                      setIsFreeWalk(false);
+                      if (targetQuest) {
+                        setQuestId(targetQuest.id);
+                        const nextSpot =
+                          targetQuest.spots.find((s) => s.id === spotId) ??
+                          targetQuest.spots.find((s) => !s.cleared) ??
+                          targetQuest.spots[0];
+                        if (nextSpot) setSpotId(nextSpot.id);
+                      }
+                      setQuestPickerOpen(false);
+                    }}
+                    style={[styles.modeTab, !isFreeWalk && styles.modeTabActive]}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: !isFreeWalk }}
+                    accessibilityLabel="Quest mode"
+                  >
+                    <Text style={[styles.modeTabText, !isFreeWalk && styles.modeTabTextActive]}>
+                      Quest
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null}
+
               <View style={styles.sheetHeader}>
                 <View style={styles.sheetHeaderRow}>
                   <Text style={styles.eyebrow}>
@@ -979,22 +1021,22 @@ export function CheckInModal({
                         ? 'ACTIVE FREE WALK'
                         : 'ACTIVE SESSION'
                       : isFreeWalk
-                        ? 'FREE WALK ANYWHERE'
+                        ? 'WANDER MODE'
                         : 'SELECT QUEST & CHECKPOINT'}
                   </Text>
-                  {!recording ? (
+                  {!recording && !isFreeWalk ? (
                     <Pressable
                       onPress={() => setQuestPickerOpen((v) => !v)}
                       hitSlop={6}
                     >
                       <Text style={styles.changeQuestLink}>
-                        {questPickerOpen ? 'Done' : isFreeWalk ? 'Pick quest' : 'Change quest'}
+                        {questPickerOpen ? 'Done' : 'Change quest'}
                       </Text>
                     </Pressable>
                   ) : null}
                 </View>
                 <Text style={styles.sheetTitle}>
-                  {isFreeWalk ? 'Free Walk / Hike' : (activeSpot?.name ?? 'Select checkpoint')}
+                  {isFreeWalk ? 'Free Walk / Wander' : (activeSpot?.name ?? 'Select checkpoint')}
                 </Text>
                 <Text style={styles.questSubtitle} numberOfLines={1}>
                   {isFreeWalk
@@ -1017,8 +1059,8 @@ export function CheckInModal({
                 </Text>
               </View>
 
-              {/* Quest Dropdown Popup (stays inside bottom sheet, never covers map) + Locations row */}
-              {!recording ? (
+              {/* Quest Dropdown Popup (only in Quest mode; Free Walk is separated above) */}
+              {!recording && !isFreeWalk ? (
                 <View style={styles.pickerWrap}>
                   {questPickerOpen ? (
                     <View style={styles.questPopup}>
@@ -1027,37 +1069,8 @@ export function CheckInModal({
                         nestedScrollEnabled
                         showsVerticalScrollIndicator
                       >
-                        <Pressable
-                          onPress={() => {
-                            setIsFreeWalk(true);
-                            setQuestPickerOpen(false);
-                          }}
-                          style={({ pressed }) => [
-                            styles.questPopupItem,
-                            isFreeWalk && styles.questPopupItemActive,
-                            pressed && { opacity: 0.8 },
-                          ]}
-                        >
-                          <View style={{ flex: 1 }}>
-                            <Text
-                              style={[
-                                styles.questPopupTitle,
-                                isFreeWalk && styles.questPopupTitleActive,
-                              ]}
-                              numberOfLines={1}
-                            >
-                              Free Walk / Hike
-                            </Text>
-                            <Text style={styles.questPopupMeta}>
-                              Record anywhere · No checkpoints required
-                            </Text>
-                          </View>
-                          {isFreeWalk ? (
-                            <Check size={16} color={theme.colors.purple500} strokeWidth={2.4} />
-                          ) : null}
-                        </Pressable>
                         {quests.map((q) => {
-                          const active = !isFreeWalk && q.id === activeQuest?.id;
+                          const active = q.id === activeQuest?.id;
                           return (
                             <Pressable
                               key={q.id}
@@ -1970,5 +1983,33 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 10,
     marginTop: 6,
+  },
+  modeSwitch: {
+    flexDirection: 'row',
+    backgroundColor: theme.colors.surfaceMuted,
+    borderRadius: theme.radius.pill,
+    padding: 3,
+    gap: 4,
+    marginBottom: 4,
+  },
+  modeTab: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    borderRadius: theme.radius.pill,
+  },
+  modeTabActive: {
+    backgroundColor: theme.colors.canvas,
+    ...theme.shadow.card,
+  },
+  modeTabText: {
+    fontFamily: theme.font.sansMedium,
+    fontSize: 13.5,
+    color: theme.colors.textSecondary,
+  },
+  modeTabTextActive: {
+    fontFamily: theme.font.sansSemibold,
+    color: theme.colors.purple600,
   },
 });
