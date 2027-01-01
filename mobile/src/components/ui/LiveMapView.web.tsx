@@ -716,13 +716,9 @@ export function LiveMapView({
     userHeading,
   ]);
 
-  const hasAnyGeometry =
-    safePoints.length >= 2 ||
-    Boolean(safeUserLoc) ||
-    safeCheckpoints.length > 0 ||
-    Boolean(safeSelected);
-
-  if (!styleUrl || mapFailed || (!hasAnyGeometry && safePoints.length < 2)) {
+  // Always mount MapLibre when a style URL is available (even on Free Walk before
+  // the first GPS fix) so containerRef exists and centers immediately when GPS locks.
+  if (!styleUrl || mapFailed) {
     const rawPts: ReadonlyArray<readonly [number, number]> = safePoints.map((p) => [p.lat, p.lng]);
     const cpPts: ReadonlyArray<readonly [number, number]> = safeCheckpoints.map((c) => [c.lat, c.lng]);
     return (

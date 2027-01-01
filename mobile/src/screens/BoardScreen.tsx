@@ -127,10 +127,11 @@ export function BoardScreen(): React.ReactElement {
   const loadUserStats = () => {
     if (!token || demoMode) return;
     setStatsError(null);
-    const tz =
+    const rawTz =
       typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function'
         ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
         : 'UTC';
+    const tz = rawTz === 'Asia/Calcutta' ? 'Asia/Kolkata' : rawTz;
     apiRequest<UserStatsResponseDto>(`/v1/me/stats?tz=${encodeURIComponent(tz)}`, { token })
       .then((res) => setUserStats(res))
       .catch((err) => {

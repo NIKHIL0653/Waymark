@@ -111,13 +111,26 @@ def compute_elevation_gain_m(points: Sequence[TripPoint]) -> float:
     return round(gain, 2)
 
 
+_LEGACY_TZ_ALIASES: dict[str, str] = {
+    "Asia/Calcutta": "Asia/Kolkata",
+    "Asia/Saigon": "Asia/Ho_Chi_Minh",
+    "Asia/Katmandu": "Asia/Kathmandu",
+    "Europe/Kiev": "Europe/Kyiv",
+    "US/Eastern": "America/New_York",
+    "US/Central": "America/Chicago",
+    "US/Mountain": "America/Denver",
+    "US/Pacific": "America/Los_Angeles",
+}
+
+
 def _resolve_timezone(tz_name: str) -> tuple[str, ZoneInfo]:
-    clean = (tz_name or "UTC").strip() or "UTC"
+    raw = (tz_name or "UTC").strip() or "UTC"
+    clean = _LEGACY_TZ_ALIASES.get(raw, raw)
     try:
         return clean, ZoneInfo(clean)
     except (ZoneInfoNotFoundError, KeyError, ValueError) as exc:
         raise ValidationDomainError(
-            f"Unsupported timezone: {clean}",
+            f"Unsupported timezone: {raw}",
             code="invalid_timezone",
             status_code=400,
         ) from exc
