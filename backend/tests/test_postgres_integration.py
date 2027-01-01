@@ -55,7 +55,7 @@ def test_alembic_m1_migration_roundtrip() -> None:
     from app.infra.database import create_db_engine, create_session_factory
 
     backend_dir = Path(__file__).resolve().parents[1]
-    migrations_dir = backend_dir / "migrations"
+    migrations_dir = backend_dir / "migrations" / "archive"
     packs_dir = backend_dir.parent / "data" / "quests"
     sql_files = [
         "001_init_schema.sql",
@@ -575,3 +575,55 @@ def test_m7_push_token_rls_handoff_and_notification_insert_policy() -> None:
         row = cur.fetchone()
         assert row is not None and str(row[0]) == user_b
         cur.execute("DELETE FROM app.users_profile WHERE id IN (%s, %s)", (user_a, user_b))
+
+
+def test_fresh_db_alembic_upgrade_head_is_idempotent() -> None:
+    """Running alembic upgrade head twice against a fresh PostGIS DB must succeed cleanly."""
+    import uuid
+    from pathlib import Path
+    from urllib.parse import urlparse, urlunparse
+
+    import psycopg
+    from alembic.config import Config
+
+    from alembic import command
+
+    backend_dir = Path(__file__).resolve().parents[1]
+    temp_db = f"waymark_fresh_{uuid.uuid4().hex[:10]}"
+    parsed = urlparse(DATABASE_URL)
+    admin_url = urlunparse(parsed._replace(path="/postgres"))
+    fresh_url = urlunparse(parsed._replace(path=f"/{temp_db}"))
+
+    with psycopg.connect(admin_url, autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(f'CREATE DATABASE "{temp_db}"')
+
+    try:
+        alembic_cfg = Config(str(backend_dir / "alembic.ini"))
+        alembic_cfg.set_main_option("script_location", str(backend_dir / "alembic"))
+        alembic_cfg.set_main_option("sqlalchemy.url", fresh_url)
+
+        # First upgrade must bootstrap archived baseline SQL and run all revisions to head.
+        command.upgrade(alembic_cfg, "head")
+        # Second upgrade must be a clean no-op.
+        command.upgrade(alembic_cfg, "head")
+
+        with psycopg.connect(fresh_url) as conn, conn.cursor() as cur:
+            cur.execute("SELECT to_regclass('app.users_profile')")
+            assert cur.fetchone() == ("app.users_profile",)
+            cur.execute("SELECT to_regclass('app.trips')")
+            assert cur.fetchone() == ("app.trips",)
+            cur.execute("SELECT to_regclass('app.trip_media_assets')")
+            assert cur.fetchone() == ("app.trip_media_assets",)
+            cur.execute("SELECT to_regclass('app.device_push_tokens')")
+            assert cur.fetchone() == ("app.device_push_tokens",)
+    finally:
+        with psycopg.connect(admin_url, autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT pg_terminate_backend(pid)
+                FROM pg_stat_activity
+                WHERE datname = %s AND pid <> pg_backend_pid()
+                """,
+                (temp_db,),
+            )
+            cur.execute(f'DROP DATABASE IF EXISTS "{temp_db}"')

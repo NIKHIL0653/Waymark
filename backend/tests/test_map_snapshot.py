@@ -67,9 +67,7 @@ def test_map_snapshot_skipped_when_api_key_unset() -> None:
     trip = _make_sample_trip()
     store = MagicMock()
     with patch("app.domain.map_snapshot.urlopen") as mock_open:
-        key = generate_and_store_map_snapshot(
-            trip, scope="owner", api_key="", object_store=store
-        )
+        key = generate_and_store_map_snapshot(trip, api_key="", object_store=store)
     assert key is None
     mock_open.assert_not_called()
     store.upload_webp.assert_not_called()
@@ -80,20 +78,14 @@ def test_map_snapshot_non_200_does_not_upload_error_image() -> None:
     store = MagicMock()
     fake_resp = _fake_urlopen_response(403, "image/png", _make_png_bytes())
     with patch("app.domain.map_snapshot.urlopen", return_value=fake_resp):
-        key = generate_and_store_map_snapshot(
-            trip, scope="public", api_key="bad-key", object_store=store
-        )
+        key = generate_and_store_map_snapshot(trip, api_key="bad-key", object_store=store)
     assert key is None
     store.upload_webp.assert_not_called()
 
 
-def test_map_snapshot_separates_owner_exact_and_public_trimmed_keys() -> None:
+def test_map_snapshot_generates_single_exact_full_route_key() -> None:
     trip = _make_sample_trip()
-    owner_poly = resolve_snapshot_polyline(trip, "owner")
-    public_poly = resolve_snapshot_polyline(trip, "public")
-    assert owner_poly is not None
-    assert public_poly is not None
-    assert owner_poly != public_poly
+    assert resolve_snapshot_polyline(trip) == trip.detail_polyline
 
     uploaded: dict[str, bytes] = {}
     store = MagicMock()
@@ -101,17 +93,12 @@ def test_map_snapshot_separates_owner_exact_and_public_trimmed_keys() -> None:
     fake_resp = _fake_urlopen_response(200, "image/png", _make_png_bytes())
 
     with patch("app.domain.map_snapshot.urlopen", return_value=fake_resp) as mock_open:
-        owner_key = generate_and_store_map_snapshot(
-            trip, scope="owner", api_key="valid-test-key", object_store=store
-        )
-        public_key = generate_and_store_map_snapshot(
-            trip, scope="public", api_key="valid-test-key", object_store=store
+        key = generate_and_store_map_snapshot(
+            trip, api_key="valid-test-key", object_store=store
         )
 
-    assert owner_key == map_snapshot_object_key(trip.id, "owner")
-    assert public_key == map_snapshot_object_key(trip.id, "public")
-    assert owner_key != public_key
-    assert owner_key in uploaded
-    assert public_key in uploaded
-    assert mock_open.call_count == 2
-    assert mock_open.call_args_list[0].args[0] != mock_open.call_args_list[1].args[0]
+    assert key == f"processed/maps/{trip.id}.webp"
+    assert key == map_snapshot_object_key(trip.id)
+    assert key in uploaded
+    assert len(uploaded) == 1
+    assert mock_open.call_count == 1

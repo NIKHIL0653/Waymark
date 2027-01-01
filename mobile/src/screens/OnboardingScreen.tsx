@@ -20,7 +20,6 @@ import {
   Waves,
 } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
-import { AVATAR_PRESETS, MACRO_REGIONS } from '@/data/seed';
 import { apiRequest } from '@/services/api';
 import { StepProgressBar } from '@/components/ui/MagicUI';
 import { Button, InputField } from '@/components/ui/Primitives';
@@ -76,8 +75,8 @@ const VISIBILITY_OPTIONS: ReadonlyArray<{
   },
 ];
 
-const CITY_SEARCH_CACHE = new Map<string, Array<{ label: string; lat: number; lng: number }>>();
-// shortcut: direct browser calls to public Nominatim (1 req/s policy); proxy/cache via backend or Geoapify before scaling past 5-10 testers.
+const DEFAULT_FALLBACK_REGIONS: readonly string[] = ['Global / Traveling'];
+const DEFAULT_AVATAR_PRESET_ID = 'pine_compass';
 
 export function OnboardingScreen(): React.ReactElement {
   const insets = useSafeAreaInsets();
@@ -94,15 +93,14 @@ export function OnboardingScreen(): React.ReactElement {
   const [birthYear, setBirthYear] = useState(1998);
 
   const [selectedInterests, setSelectedInterests] = useState<string[]>(['hike', 'walk', 'cafe_hop']);
-  const [macroRegions, setMacroRegions] = useState<readonly string[]>(MACRO_REGIONS);
-  const [macroRegion, setMacroRegion] = useState<string>(profile?.macro_region ?? MACRO_REGIONS[0]);
-  const [locationSearch, setLocationSearch] = useState(profile?.macro_region ?? MACRO_REGIONS[0]);
+  const [macroRegions, setMacroRegions] = useState<readonly string[]>(DEFAULT_FALLBACK_REGIONS);
+  const [defaultAvatarId, setDefaultAvatarId] = useState<string>(DEFAULT_AVATAR_PRESET_ID);
+  const [macroRegion, setMacroRegion] = useState<string>(profile?.macro_region ?? DEFAULT_FALLBACK_REGIONS[0]);
+  const [locationSearch, setLocationSearch] = useState(profile?.macro_region ?? DEFAULT_FALLBACK_REGIONS[0]);
   const [homeCoords, setHomeCoords] = useState<{ lat: number; lng: number } | null>(null);
-  const [cityResults, setCityResults] = useState<Array<{ label: string; lat: number; lng: number }>>([]);
   const [locating, setLocating] = useState(false);
-  const [searchingCities, setSearchingCities] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
-  const [visibility, setVisibility] = useState<PulseVisibility>('public_buffered');
+  const [visibility, setVisibility] = useState<PulseVisibility>('private');
   const [saving, setSaving] = useState(false);
   const [handleState, setHandleState] = useState<'idle' | 'checking' | 'available' | 'taken' | 'error'>('idle');
 
@@ -120,9 +118,21 @@ export function OnboardingScreen(): React.ReactElement {
   useEffect(() => {
     if (!backendOnline) return;
     let active = true;
-    apiRequest<{ macro_regions: string[] }>('/v1/meta/options')
+    apiRequest<{ macro_regions: string[]; avatar_presets?: Array<{ id: string }> }>('/v1/meta/options')
       .then((res) => {
-        if (active && res.macro_regions.length > 0) setMacroRegions(res.macro_regions);
+        if (!active) return;
+        if (res.macro_regions.length > 0) {
+          setMacroRegions(res.macro_regions);
+          setMacroRegion((prev) =>
+            prev && prev !== DEFAULT_FALLBACK_REGIONS[0] ? prev : res.macro_regions[0],
+          );
+          setLocationSearch((prev) =>
+            prev && prev !== DEFAULT_FALLBACK_REGIONS[0] ? prev : res.macro_regions[0],
+          );
+        }
+        if (res.avatar_presets && res.avatar_presets.length > 0) {
+          setDefaultAvatarId(res.avatar_presets[0].id);
+        }
       })
       .catch(() => {});
     return () => {
@@ -184,51 +194,6 @@ export function OnboardingScreen(): React.ReactElement {
     handleState !== 'taken' &&
     handleState !== 'checking';
 
-  useEffect(() => {
-    if (step !== 3) return;
-    const query = locationSearch.trim();
-    if (query.length < 3) {
-      setCityResults([]);
-      return;
-    }
-    const cacheKey = query.toLowerCase();
-    const cached = CITY_SEARCH_CACHE.get(cacheKey);
-    if (cached) {
-      setCityResults(cached);
-      return;
-    }
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      setSearchingCities(true);
-      fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=5&q=${encodeURIComponent(query)}`,
-        { signal: controller.signal, headers: { Accept: 'application/json' } },
-      )
-        .then((r) => (r.ok ? r.json() : []))
-        .then((items: Array<{ display_name?: string; lat?: string; lon?: string; address?: Record<string, string> }>) => {
-          const mapped = (Array.isArray(items) ? items : [])
-            .map((item) => {
-              const addr = item.address ?? {};
-              const city = addr.city || addr.town || addr.village || addr.suburb || addr.county || '';
-              const region = addr.state || addr.country || '';
-              const label = [city, region].filter(Boolean).join(', ') || (item.display_name ?? '').split(',').slice(0, 2).join(',').trim();
-              const lat = Number(item.lat);
-              const lng = Number(item.lon);
-              return label && Number.isFinite(lat) && Number.isFinite(lng) ? { label, lat, lng } : null;
-            })
-            .filter((x): x is { label: string; lat: number; lng: number } => x !== null);
-          CITY_SEARCH_CACHE.set(cacheKey, mapped);
-          setCityResults(mapped);
-        })
-        .catch(() => {})
-        .finally(() => setSearchingCities(false));
-    }, 400);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [locationSearch, step]);
-
   const handleUseCurrentLocation = async () => {
     setLocating(true);
     setLocationError(null);
@@ -248,7 +213,7 @@ export function OnboardingScreen(): React.ReactElement {
       } else {
         const perm = await Location.requestForegroundPermissionsAsync();
         if (perm.status !== 'granted') {
-          setLocationError('Location permission denied. Search for your city below.');
+          setLocationError('Location permission denied. Pick a region below.');
           return;
         }
         const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
@@ -259,24 +224,28 @@ export function OnboardingScreen(): React.ReactElement {
       const coarseLng = Math.round(lng * 100) / 100;
       setHomeCoords({ lat: coarseLat, lng: coarseLng });
 
-      // Reverse-geocode coarse city center only (keeps exact home GPS private).
-      const resp = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=json&zoom=10&lat=${coarseLat}&lon=${coarseLng}`,
-        { headers: { Accept: 'application/json' } },
-      );
-      if (resp.ok) {
-        const data = (await resp.json()) as { address?: Record<string, string>; display_name?: string };
-        const addr = data.address ?? {};
-        const city = addr.city || addr.town || addr.village || addr.suburb || addr.county || '';
-        const region = addr.state || addr.country || '';
-        const label = [city, region].filter(Boolean).join(', ') || (data.display_name ?? '').split(',').slice(0, 2).join(',').trim();
-        if (label) {
-          setMacroRegion(label);
-          setLocationSearch(label);
+      // Optional coarse device-native reverse geocode on native only (no public Nominatim calls).
+      if (Platform.OS !== 'web') {
+        try {
+          const [place] = await Location.reverseGeocodeAsync({
+            latitude: coarseLat,
+            longitude: coarseLng,
+          });
+          if (place) {
+            const label = [place.city || place.subregion, place.region || place.country]
+              .filter(Boolean)
+              .join(', ');
+            if (label) {
+              setMacroRegion(label);
+              setLocationSearch(label);
+            }
+          }
+        } catch {
+          // Coarse coordinates are still saved even if reverse geocode is unavailable.
         }
       }
     } catch {
-      setLocationError('Could not detect location. Try searching your city below.');
+      setLocationError('Could not detect location. Pick a region below.');
     } finally {
       setLocating(false);
     }
@@ -289,7 +258,7 @@ export function OnboardingScreen(): React.ReactElement {
       await completeOnboarding({
         handle: normalizedHandle,
         display_name: displayName || firstName.trim(),
-        avatar_preset_id: profile?.avatar_preset_id ?? AVATAR_PRESETS[0].id,
+        avatar_preset_id: profile?.avatar_preset_id ?? defaultAvatarId,
         macro_region: macroRegion,
         home_lat: homeCoords?.lat,
         home_lng: homeCoords?.lng,
@@ -545,31 +514,9 @@ export function OnboardingScreen(): React.ReactElement {
                 autoCapitalize="words"
                 maxLength={80}
               />
-              {searchingCities ? <ActivityIndicator size="small" color={theme.colors.accent} /> : null}
               <Text style={styles.locationHint}>Only your approximate city center (~1.1 km) is stored to find nearby quests.</Text>
               <View style={styles.listGroup}>
-                {cityResults.map((city, idx) => {
-                  const active = macroRegion === city.label && homeCoords?.lat === Math.round(city.lat * 100) / 100;
-                  return (
-                    <Pressable
-                      key={`${city.label}_${idx}`}
-                      onPress={() => {
-                        setMacroRegion(city.label);
-                        setLocationSearch(city.label);
-                        setHomeCoords({
-                          lat: Math.round(city.lat * 100) / 100,
-                          lng: Math.round(city.lng * 100) / 100,
-                        });
-                      }}
-                      style={[styles.selectRow, active && styles.selectRowActive]}
-                    >
-                      <MapPin size={16} color={active ? theme.colors.accent : theme.colors.textMuted} strokeWidth={2} />
-                      <Text style={[styles.selectTitle, { flex: 1 }]}>{city.label}</Text>
-                      {active ? <Check size={18} color={theme.colors.accent} strokeWidth={2.5} /> : null}
-                    </Pressable>
-                  );
-                })}
-                {canUseCustomLocation && cityResults.length === 0 ? (
+                {canUseCustomLocation ? (
                   <Pressable
                     onPress={() => setMacroRegion(locationSearch.trim())}
                     style={[styles.selectRow, styles.selectRowActive]}

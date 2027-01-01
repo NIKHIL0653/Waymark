@@ -15,7 +15,6 @@ from typing import Any, Protocol
 
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationDomainError
 from app.domain.map_snapshot import (
-    SnapshotScope,
     generate_and_store_map_snapshot,
     map_snapshot_object_key,
 )
@@ -29,13 +28,11 @@ from app.domain.models import (
     TripVisibility,
 )
 from app.domain.privacy import (
-    PUBLIC_PRIVACY_BUFFER_METERS,
     PrivacySanitizer,
     _decode_encoded_polyline,
     bucket_relative_time,
     get_symmetric_blocked_ids,
     haversine_meters,
-    trim_polyline_privacy_buffer,
 )
 from app.domain.quest_evaluation import Coordinate, EvaluationResult, QuestEvaluationService
 from app.infra.store import InMemoryStore
@@ -2161,16 +2158,13 @@ class TripService:
             )
         newly_awarded_badges = self._resolve_badges(eval_result.newly_awarded_badge_ids)
         if not finalized.already_published and self._maptiler_api_key and self._object_store is not None:
-            for scope in ("owner", "public"):
-                s: SnapshotScope = scope
-                key = generate_and_store_map_snapshot(
-                    finalized.trip,
-                    scope=s,
-                    api_key=self._maptiler_api_key,
-                    object_store=self._object_store,
-                )
-                if key:
-                    self._map_snapshot_missing_keys.discard(key)
+            key = generate_and_store_map_snapshot(
+                finalized.trip,
+                api_key=self._maptiler_api_key,
+                object_store=self._object_store,
+            )
+            if key:
+                self._map_snapshot_missing_keys.discard(key)
         return {
             "trip": self._serialize_detail(finalized.trip, viewer_id=user_id),
             "already_published": finalized.already_published,
@@ -2437,15 +2431,7 @@ class TripService:
         results: list[dict[str, Any]] = []
         for trip in trips:
             handle, name, avatar = self._author_info(trip.user_id)
-            is_owner = viewer_id is not None and trip.user_id == viewer_id
-            canonical_polyline = trip.detail_polyline or trip.feed_polyline
-            exposed_polyline = (
-                canonical_polyline
-                if is_owner
-                else trim_polyline_privacy_buffer(
-                    canonical_polyline, buffer_meters=PUBLIC_PRIVACY_BUFFER_METERS
-                )
-            )
+            exposed_polyline = trip.detail_polyline or trip.feed_polyline
             route_points = _decode_encoded_polyline(exposed_polyline) if exposed_polyline else []
             assets = media_by_trip.get(trip.id, [])
             first_image = (
@@ -2618,11 +2604,10 @@ class TripService:
     ) -> list[dict[str, Any]]:
         return self._load_earned_badges_by_trips([trip.id], viewer_id=viewer_id).get(trip.id, [])
 
-    def _resolve_map_snapshot_url(self, trip: Trip, *, is_owner: bool) -> str | None:
+    def _resolve_map_snapshot_url(self, trip: Trip) -> str | None:
         if self._object_store is None or not self._maptiler_api_key:
             return None
-        scope: SnapshotScope = "owner" if is_owner else "public"
-        key = map_snapshot_object_key(trip.id, scope)
+        key = map_snapshot_object_key(trip.id)
         if key in self._map_snapshot_missing_keys:
             return None
         now_bucket = int(time.monotonic() // 600)
@@ -2636,7 +2621,6 @@ class TripService:
             if not exists:
                 created_key = generate_and_store_map_snapshot(
                     trip,
-                    scope=scope,
                     api_key=self._maptiler_api_key,
                     object_store=self._object_store,
                 )
@@ -2680,7 +2664,7 @@ class TripService:
                 if earned_badges is not None
                 else self._trip_earned_badges(trip, viewer_id=viewer_id)
             ),
-            map_snapshot_url=self._resolve_map_snapshot_url(trip, is_owner=is_owner),
+            map_snapshot_url=self._resolve_map_snapshot_url(trip),
         )
 
     def _serialize_comment(self, record: TripCommentRecord) -> dict[str, Any]:
@@ -2711,7 +2695,7 @@ class TripService:
             is_owner=is_owner,
             media_assets=self._trip_media_assets(trip.id, viewer_id=viewer_id, include_full=True),
             earned_badges=self._trip_earned_badges(trip, viewer_id=viewer_id),
-            map_snapshot_url=self._resolve_map_snapshot_url(trip, is_owner=is_owner),
+            map_snapshot_url=self._resolve_map_snapshot_url(trip),
         )
 
     def _resolve_badges(self, badge_ids: Sequence[str]) -> list[dict[str, Any]]:

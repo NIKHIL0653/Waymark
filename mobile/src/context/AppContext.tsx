@@ -31,6 +31,12 @@ import {
   updatePendingMedia,
 } from '@/services/gpsStore';
 import { PendingReviewEvent, subscribePendingReview } from '@/services/tripSync';
+import {
+  configureForegroundNotifications,
+  registerExistingPushTokenIfGranted,
+  requestAndRegisterPushTokenSoftly,
+  unregisterPushToken,
+} from '@/services/pushNotifications';
 import { useToast } from '@/components/ui/ToastProvider';
 import {
   ActivityItemModel,
@@ -1245,6 +1251,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   }, [state]);
 
   const signOut = useCallback(async () => {
+    if (state.token && !state.demoMode) {
+      await unregisterPushToken(state.token);
+    }
     if (state.token && state.authProvider === 'supabase' && isSupabaseAuthConfigured()) {
       await supabaseSignOut(state.token);
     }
@@ -1254,7 +1263,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     setPendingOfflineCount(0);
     setState(DEFAULT_STATE);
     showToast({ kind: 'info', title: 'Signed out' });
-  }, [showToast, state.authProvider, state.token]);
+  }, [showToast, state.authProvider, state.demoMode, state.token]);
 
   const deleteAccount = useCallback(async () => {
     if (state.token && !state.demoMode) {
@@ -1271,8 +1280,20 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const activeUserId = state.profile?.id ?? null;
 
   useEffect(() => {
+    configureForegroundNotifications();
+  }, []);
+
+  useEffect(() => {
+    if (!state.token || state.demoMode) return;
+    void registerExistingPushTokenIfGranted(state.token);
+  }, [state.demoMode, state.token]);
+
+  useEffect(() => {
     const unsub = subscribePendingReview((event) => {
       setPendingReviewEvent(event);
+      if (stateRef.current.token && !stateRef.current.demoMode) {
+        void requestAndRegisterPushTokenSoftly(stateRef.current.token);
+      }
       showToast({
         kind: 'success',
         title: 'Offline trip synced',

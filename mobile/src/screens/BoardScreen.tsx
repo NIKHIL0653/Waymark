@@ -869,7 +869,10 @@ export function BoardScreen(): React.ReactElement {
         ) : null}
       </ScrollView>
 
-      <MysteryModal visible={mysteryOpen} onClose={() => setMysteryOpen(false)} />
+      {/* Mystery Buddy gated behind v1.2 feature flag until M11. */}
+      {Boolean(process.env.EXPO_PUBLIC_ENABLE_V1_2 === 'true') ? (
+        <MysteryModal visible={mysteryOpen} onClose={() => setMysteryOpen(false)} />
+      ) : null}
       <Modal
         visible={trophyCaseOpen}
         animationType="slide"

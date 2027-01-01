@@ -556,9 +556,16 @@ def test_public_pulse_trims_route_privacy_buffer() -> None:
 
 
 def test_exact_route_preserved_on_out_and_back_loop() -> None:
-    from app.domain.privacy import trim_route_privacy_buffer
+    from datetime import UTC, datetime
 
-    # Closed out-and-back loop retains exact start, middle, and end coordinates.
+    from app.domain.models import Trip
+    from app.domain.privacy import (
+        PrivacySanitizer,
+        _decode_encoded_polyline,
+        _encode_encoded_polyline,
+    )
+
+    # Closed out-and-back loop retains exact start, middle, and end coordinates for all viewers.
     origin = [22.5200, 88.3880]
     loop_pts = [
         origin,
@@ -574,16 +581,32 @@ def test_exact_route_preserved_on_out_and_back_loop() -> None:
         [22.5205, 88.3880],
         origin,
     ]
-    preserved = trim_route_privacy_buffer(loop_pts, buffer_meters=0.0)
-    assert preserved == loop_pts
-    assert preserved[0] == origin
-    assert preserved[7] == [22.5250, 88.3880]
-    assert preserved[-1] == origin
-    trimmed = trim_route_privacy_buffer(loop_pts, buffer_meters=200.0)
-    assert len(trimmed) >= 2
-    assert origin not in trimmed
-    # Invalid single-point input still returns empty list.
-    assert trim_route_privacy_buffer([origin]) == []
+    enc = _encode_encoded_polyline(loop_pts)
+    now = datetime.now(UTC)
+    trip = Trip(
+        id="trip-loop-1",
+        user_id="owner-1",
+        title="Loop Walk",
+        visibility="public",
+        status="published",
+        detail_polyline=enc,
+        feed_polyline=enc,
+        distance_m=1200.0,
+        elevation_gain_m=10.0,
+        started_at=now,
+        ended_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    owner_detail = PrivacySanitizer.sanitize_trip_detail(
+        trip, author_handle="owner", author_name="Owner", is_owner=True
+    )
+    viewer_detail = PrivacySanitizer.sanitize_trip_detail(
+        trip, author_handle="owner", author_name="Owner", is_owner=False
+    )
+    assert owner_detail["detail_polyline"] == enc
+    assert viewer_detail["detail_polyline"] == enc
+    assert _decode_encoded_polyline(viewer_detail["feed_polyline"]) == loop_pts
 
 
 def test_store_rollback_on_save_failure_returns_503(tmp_path: Path) -> None:

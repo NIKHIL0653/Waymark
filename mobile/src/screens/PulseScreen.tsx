@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AppState,
   Platform,
   Pressable,
   RefreshControl,
@@ -21,6 +22,8 @@ import {
 import { useApp } from '@/context/AppContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { apiRequest } from '@/services/api';
+import { requestAndRegisterPushTokenSoftly } from '@/services/pushNotifications';
+import { AppButton } from '@/components/ui/AppButton';
 import { Avatar } from '@/components/ui/Avatar';
 import { Badge, resolveBadgeEmblem, resolveBadgeTier } from '@/components/Badge';
 import { BadgeIcon } from '@/components/BadgeIcon';
@@ -70,6 +73,32 @@ export function PulseScreen({
   const [storyViewerOpen, setStoryViewerOpen] = useState(false);
   const [storyIndex, setStoryIndex] = useState(0);
   const [followedHandles, setFollowedHandles] = useState<string[]>([]);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+
+  const loadUnreadNotifications = useCallback(() => {
+    if (hydrating || !token || demoMode) {
+      setUnreadNotifications(0);
+      return;
+    }
+    apiRequest<Array<{ read?: boolean; read_at?: string | null }>>('/v1/notifications', { token })
+      .then((rows) => {
+        const count = Array.isArray(rows)
+          ? rows.filter((n) => !n.read && !n.read_at).length
+          : 0;
+        setUnreadNotifications(count);
+      })
+      .catch(() => {
+        // Non-blocking badge count fetch.
+      });
+  }, [demoMode, hydrating, token]);
+
+  useEffect(() => {
+    loadUnreadNotifications();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') loadUnreadNotifications();
+    });
+    return () => sub.remove();
+  }, [loadUnreadNotifications]);
 
   useEffect(() => {
     if (hydrating || !token || demoMode) return;
@@ -107,6 +136,9 @@ export function PulseScreen({
         method: alreadyFollowing ? 'DELETE' : 'POST',
         token,
       });
+      if (!alreadyFollowing) {
+        void requestAndRegisterPushTokenSoftly(token);
+      }
     } catch (err) {
       setFollowedHandles((prev) =>
         alreadyFollowing ? [...prev, handle] : prev.filter((h) => h !== handle),
@@ -234,13 +266,22 @@ export function PulseScreen({
           </View>
         ) : null}
 
-        {/* Empty State */}
+        {/* Empty State — Day-1 starter quest or Free Walk CTA */}
         {!refreshing && tripFeed.length === 0 && pulse.length === 0 ? (
           <View style={styles.emptyWrap}>
-            <Text style={styles.emptyTitle}>No activity yet</Text>
+            <Text style={styles.emptyTitle}>Start your first walk</Text>
             <Text style={styles.emptySub}>
-              Tap + above or the Record button below to log your first quest checkpoint.
+              {quests[0]
+                ? `Try starter quest "${quests[0].title}" or record a free walk anywhere.`
+                : 'Record a free walk anywhere — no quest required.'}
             </Text>
+            {onPressCheckIn ? (
+              <AppButton
+                label="Record your first walk"
+                variant="primary"
+                onPress={onPressCheckIn}
+              />
+            ) : null}
           </View>
         ) : null}
 
@@ -635,6 +676,7 @@ export function PulseScreen({
               accessibilityLabel="Notifications"
             >
               <Bell size={18} color={theme.colors.ink900} strokeWidth={1.85} />
+              {unreadNotifications > 0 ? <View style={styles.unreadDot} /> : null}
             </Pressable>
           </View>
         </View>
@@ -653,7 +695,10 @@ export function PulseScreen({
       />
       <NotificationsScreen
         visible={notificationsOpen}
-        onClose={() => setNotificationsOpen(false)}
+        onClose={() => {
+          setNotificationsOpen(false);
+          loadUnreadNotifications();
+        }}
       />
       <UserSearchModal
         visible={searchOpen}
@@ -999,7 +1044,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 28,
     paddingVertical: 56,
     alignItems: 'center',
-    gap: 8,
+    gap: 12,
+  },
+  unreadDot: {
+    position: 'absolute',
+    top: 8,
+    right: 9,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: theme.colors.accent,
+    borderWidth: 1.5,
+    borderColor: theme.colors.surface,
   },
   emptyTitle: {
     fontFamily: theme.font.serif,

@@ -1,8 +1,10 @@
 """M1: Data-driven quests, waypoints, 2-layer badges, and user hook columns.
 
-Prerequisite:
-    Assumes backend/migrations/001_init_schema.sql through
-    004_rls_and_app_user.sql have already been applied to schema `app`.
+Bootstrap guard:
+    If `app.users_profile` does not yet exist (fresh PostGIS database), applies
+    the archived baseline SQL (`backend/migrations/archive/001..004*.sql`)
+    before running M1 additive migrations. On existing databases where
+    `app.users_profile` already exists, the bootstrap is skipped safely.
 
     Preserves existing VARCHAR(64) PK/FK types on `app.quests`, `app.badges`,
     and `app.user_badges` so all existing foreign keys (`app.spots`,
@@ -17,6 +19,7 @@ Create Date: 2026-12-29
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 
 import geoalchemy2
 import sqlalchemy as sa
@@ -29,10 +32,41 @@ down_revision: str | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+_BASELINE_ARCHIVE_FILES: tuple[str, ...] = (
+    "001_init_schema.sql",
+    "002_seed_catalog.sql",
+    "003_social_prod.sql",
+    "004_rls_and_app_user.sql",
+)
+
+
+def _bootstrap_legacy_baseline_if_fresh() -> None:
+    """Apply archived 001..004 baseline SQL only when app.users_profile is absent."""
+    bind = op.get_bind()
+    has_baseline = bind.execute(sa.text("SELECT to_regclass('app.users_profile')")).scalar()
+    if has_baseline is not None:
+        return
+    archive_dir = Path(__file__).resolve().parents[2] / "migrations" / "archive"
+    for filename in _BASELINE_ARCHIVE_FILES:
+        sql_path = archive_dir / filename
+        if not sql_path.exists():
+            raise FileNotFoundError(
+                f"Missing archived baseline SQL required for fresh DB bootstrap: {sql_path}"
+            )
+        sql_text = sql_path.read_text(encoding="utf-8")
+        # Execute via driver cursor so multi-statement SQL scripts run cleanly.
+        raw_conn = bind.connection.driver_connection
+        if raw_conn is not None:
+            with raw_conn.cursor() as cur:
+                cur.execute(sql_text)
+        else:
+            op.execute(sa.text(sql_text))
+
 
 def upgrade() -> None:
     op.execute("CREATE EXTENSION IF NOT EXISTS postgis")
     op.execute("CREATE SCHEMA IF NOT EXISTS app")
+    _bootstrap_legacy_baseline_if_fresh()
 
     # 1. Additive server-managed hook columns on existing app.users_profile
     op.execute(

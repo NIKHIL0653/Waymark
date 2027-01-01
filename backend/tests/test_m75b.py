@@ -9,13 +9,7 @@ from fastapi.testclient import TestClient
 from app.api.v1.schemas import CompleteCheckInRequest
 from app.core.config import Settings
 from app.domain.models import MediaAsset
-from app.domain.privacy import (
-    _decode_encoded_polyline,
-    haversine_meters,
-    trim_polyline_privacy_buffer,
-    trim_route_privacy_buffer,
-)
-from app.domain.trip_service import encode_polyline
+from app.domain.privacy import _decode_encoded_polyline
 from app.main import create_app
 
 
@@ -273,8 +267,8 @@ def test_chronological_media_assets_and_activity_counters() -> None:
     assert profile.json()["data"]["total_distance_m"] == board.json()["data"]["total_distance_m"]
 
 
-def test_public_route_privacy_trim_vs_owner_exact() -> None:
-    # Long route (~1.3 km north)
+def test_owner_and_non_owner_receive_exact_full_route() -> None:
+    """No route trimming is performed for any viewer; owners and non-owners match exactly."""
     long_coords = [
         [37.7700, -122.4200],
         [37.7710, -122.4200],
@@ -284,31 +278,11 @@ def test_public_route_privacy_trim_vs_owner_exact() -> None:
         [37.7810, -122.4200],
         [37.7820, -122.4200],
     ]
-    owner_pts = trim_route_privacy_buffer(long_coords, buffer_meters=0.0)
-    public_pts = trim_route_privacy_buffer(long_coords, buffer_meters=200.0)
-    assert owner_pts[0] == long_coords[0]
-    assert owner_pts[-1] == long_coords[-1]
-    assert len(public_pts) >= 2
-    assert haversine_meters(long_coords[0][0], long_coords[0][1], public_pts[0][0], public_pts[0][1]) >= 200.0
-    assert haversine_meters(long_coords[-1][0], long_coords[-1][1], public_pts[-1][0], public_pts[-1][1]) >= 200.0
-
-    # Short walk (<400m total) should not crash or leak exact home endpoints
-    short_coords = [
-        [37.77001, -122.42001],
-        [37.77051, -122.42001],
-        [37.77101, -122.42001],
-    ]
-    short_trimmed = trim_route_privacy_buffer(short_coords, buffer_meters=200.0)
-    assert short_trimmed != short_coords
-    assert short_coords[0] not in short_trimmed
-    assert short_coords[-1] not in short_trimmed
-
-    # API-level check: owner sees exact endpoints, non-owner sees trimmed polyline
     client = _make_client()
     owner_tok, _ = _signup_and_onboard(client, "owner@m75b.test", "owner_p", "Owner")
     viewer_tok, _ = _signup_and_onboard(client, "viewer@m75b.test", "viewer_p", "Viewer")
     tuple_coords = [(lat, lng) for lat, lng in long_coords]
-    trip = _create_and_complete_trip(client, owner_tok, "Privacy Check", coords=tuple_coords, visibility="public")
+    trip = _create_and_complete_trip(client, owner_tok, "Route Parity Check", coords=tuple_coords, visibility="public")
 
     owner_detail = client.get(
         f"/v1/trips/{trip['id']}", headers={"Authorization": f"Bearer {owner_tok}"}
@@ -317,20 +291,15 @@ def test_public_route_privacy_trim_vs_owner_exact() -> None:
         f"/v1/trips/{trip['id']}", headers={"Authorization": f"Bearer {viewer_tok}"}
     ).json()["data"]
 
-    owner_decoded = _decode_encoded_polyline(owner_detail["detail_polyline"])
-    viewer_decoded = _decode_encoded_polyline(viewer_detail["detail_polyline"])
-    assert owner_decoded[0] == long_coords[0]
-    assert viewer_decoded[0] != long_coords[0]
-
-    # Direct helper check on encoded polyline
-    enc = encode_polyline(tuple_coords)
-    trimmed_enc = trim_polyline_privacy_buffer(enc, buffer_meters=200.0)
-    assert trimmed_enc is not None
-    assert trimmed_enc != enc
+    assert owner_detail["detail_polyline"] == viewer_detail["detail_polyline"]
+    assert owner_detail["feed_polyline"] == viewer_detail["feed_polyline"]
+    assert _decode_encoded_polyline(owner_detail["detail_polyline"]) == long_coords
+    assert _decode_encoded_polyline(viewer_detail["detail_polyline"]) == long_coords
+    assert owner_detail["map_snapshot_url"] == viewer_detail["map_snapshot_url"]
 
 
-def test_stories_pulse_contract_shape_and_privacy_trim() -> None:
-    """P0 #1: /v1/pulse/stories returns PulsePostModel-compatible fields with trimmed route_points."""
+def test_stories_pulse_contract_shape_and_full_route() -> None:
+    """P0 #1: /v1/pulse/stories returns PulsePostModel-compatible fields with full exact route_points."""
     client = _make_client()
     alice_tok, _ = _signup_and_onboard(client, "story_a@m75b.test", "story_a", "Story Alice")
     bob_tok, _ = _signup_and_onboard(client, "story_b@m75b.test", "story_b", "Story Bob")
@@ -366,19 +335,8 @@ def test_stories_pulse_contract_shape_and_privacy_trim() -> None:
     assert "image_url" in item
     assert "posted_bucket" in item
     assert isinstance(item["route_points"], list)
-    assert item["route_points"][0] != [long_coords[0][0], long_coords[0][1]]
-
-
-def test_short_walk_privacy_trim_never_emits_single_point() -> None:
-    """P1 #4: Short walks that leave <2 distinct coarsened points return [] / None."""
-    short_coords = [
-        [37.77001, -122.42001],
-        [37.77005, -122.42001],
-        [37.77010, -122.42001],
-    ]
-    assert trim_route_privacy_buffer(short_coords, buffer_meters=200.0) == []
-    short_enc = encode_polyline([(lat, lng) for lat, lng in short_coords])
-    assert trim_polyline_privacy_buffer(short_enc, buffer_meters=200.0) is None
+    assert item["route_points"][0] == [long_coords[0][0], long_coords[0][1]]
+    assert item["route_points"][-1] == [long_coords[-1][0], long_coords[-1][1]]
 
 
 def test_postgres_badge_and_waypoint_loaders_pass_actor_id() -> None:
@@ -662,34 +620,3 @@ def test_profile_detail_attaches_media_and_trip_service_caches_signed_urls() -> 
     assert len(prof_trips[0]["media_assets"]) == 1
     assert prof_trips[0]["media_assets"][0]["media_id"] == "m-cache-1"
     assert prof_trips[0]["media_assets"][0]["full_url"] is None
-
-
-def test_short_public_walk_privacy_trim_retains_at_least_four_interior_points() -> None:
-    # ~300m walk with 8 points: fixed 200m trim would collapse it completely.
-    short_walk = [
-        [37.7700, -122.4200],
-        [37.7704, -122.4200],
-        [37.7708, -122.4200],
-        [37.7712, -122.4200],
-        [37.7716, -122.4200],
-        [37.7720, -122.4200],
-        [37.7724, -122.4200],
-        [37.7728, -122.4200],
-    ]
-    owner_pts = trim_route_privacy_buffer(short_walk, buffer_meters=0.0)
-    assert owner_pts == short_walk
-
-    public_pts = trim_route_privacy_buffer(short_walk, buffer_meters=200.0)
-    assert len(public_pts) >= 4
-    assert short_walk[0] not in public_pts
-    assert short_walk[-1] not in public_pts
-
-    # 4-point walk still retains 4 points rather than collapsing to a 2-point line.
-    four_pt_walk = [
-        [37.7700, -122.4200],
-        [37.7705, -122.4200],
-        [37.7710, -122.4200],
-        [37.7715, -122.4200],
-    ]
-    trimmed_four = trim_route_privacy_buffer(four_pt_walk, buffer_meters=200.0)
-    assert len(trimmed_four) == 4
