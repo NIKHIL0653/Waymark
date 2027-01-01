@@ -10,6 +10,8 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Bell,
@@ -34,11 +36,10 @@ import { TripMediaCarousel } from '@/components/feed/TripMediaCarousel';
 import { ReportBlockMenu } from '@/components/ui/ReportBlockMenu';
 import { SkeletonShimmer } from '@/components/ui/MotionPrimitives';
 import { CommentsSheet } from '@/screens/CommentsSheet';
-import { ExplorerProfileModal } from '@/screens/ExplorerProfileModal';
 import { NotificationsScreen } from '@/screens/NotificationsScreen';
 import { StoryViewerModal } from '@/screens/StoryViewerModal';
-import { TripDetailModal } from '@/screens/TripDetailModal';
 import { UserSearchModal } from '@/screens/UserSearchModal';
+import type { RootStackParamList } from '@/navigation/types';
 import { PulsePostModel, TripFeedItemDto } from '@/types/domain';
 import { theme } from '@/theme/tokens';
 
@@ -442,6 +443,7 @@ export function PulseScreen({
     hydrating,
     toggleKudos,
     refreshFeed,
+    setFeedPollingActive,
   } = useApp();
   const { showToast } = useToast();
   const [refreshing, setRefreshing] = useState(false);
@@ -491,11 +493,30 @@ export function PulseScreen({
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demoMode, hydrating, showToast, token]);
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [commentPost, setCommentPost] = useState<PulsePostModel | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [selectedAuthorHandle, setSelectedAuthorHandle] = useState<string | null>(null);
-  const [selectedTrip, setSelectedTrip] = useState<TripFeedItemDto | null>(null);
+  const handleOpenAuthor = useCallback(
+    (handle: string) => {
+      navigation.navigate('ExplorerProfile', { handle });
+    },
+    [navigation],
+  );
+  const handleOpenTrip = useCallback(
+    (trip: TripFeedItemDto) => {
+      navigation.navigate('TripDetail', { tripId: trip.id, initialTrip: trip });
+    },
+    [navigation],
+  );
+  useFocusEffect(
+    useCallback(() => {
+      setFeedPollingActive(true);
+      return () => {
+        setFeedPollingActive(false);
+      };
+    }, [setFeedPollingActive]),
+  );
   const [lightboxState, setLightboxState] = useState<{
     photos: LightboxPhoto[];
     initialIndex: number;
@@ -756,9 +777,9 @@ export function PulseScreen({
                 isMine={isMine}
                 isFollowing={isFollowing}
                 showDivider={showDivider}
-                onPressAuthor={setSelectedAuthorHandle}
+                onPressAuthor={handleOpenAuthor}
                 onToggleFollow={handleToggleFollow}
-                onPressTrip={setSelectedTrip}
+                onPressTrip={handleOpenTrip}
                 onPressPhoto={handlePressPhoto}
                 onBlocked={handleBlockedRefresh}
               />
@@ -799,7 +820,7 @@ export function PulseScreen({
               isCompleted={isCompleted}
               cleanProgress={cleanProgress}
               visitedList={visitedList}
-              onPressAuthor={setSelectedAuthorHandle}
+              onPressAuthor={handleOpenAuthor}
               onToggleFollow={handleToggleFollow}
               onPressKudos={handlePressKudos}
               onPressComment={setCommentPost}
@@ -872,25 +893,11 @@ export function PulseScreen({
         visible={searchOpen}
         onClose={() => setSearchOpen(false)}
       />
-      <ExplorerProfileModal
-        visible={selectedAuthorHandle !== null}
-        identifier={selectedAuthorHandle}
-        onClose={() => setSelectedAuthorHandle(null)}
-        onBlocked={() => {
-          void refreshFeed();
-        }}
-      />
       <PhotoLightboxModal
         visible={lightboxState !== null}
         photos={lightboxState?.photos ?? []}
         initialIndex={lightboxState?.initialIndex ?? 0}
         onClose={() => setLightboxState(null)}
-      />
-      <TripDetailModal
-        visible={selectedTrip !== null}
-        tripId={selectedTrip?.id ?? null}
-        initialTrip={selectedTrip}
-        onClose={() => setSelectedTrip(null)}
       />
     </View>
   );

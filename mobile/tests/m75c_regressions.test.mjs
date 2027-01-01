@@ -160,5 +160,5 @@ test('RouteMapPreview renders two-layer stack (RoutePolyline underneath + overla
   assert.match(pulse, /encodedPolyline=\{trip\.feed_polyline\}/);
   assert.match(pulse, /mapSnapshotUrl=\{trip\.map_snapshot_url\}/);
   assert.match(pulse, /Number\.isFinite\(trip\.distance_m\)/);
-  assert.match(pulse, /<TripDetailModal/);
+  assert.match(pulse, /navigation\.navigate\('TripDetail',/);
 });

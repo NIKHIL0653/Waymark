@@ -9,6 +9,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Bookmark,
@@ -29,7 +31,7 @@ import { apiRequest } from '@/services/api';
 import { Badge, resolveBadgeEmblem as mapBadgeIconToEmblem, resolveBadgeTier as mapRarityToTier } from '@/components/Badge';
 import { Avatar } from '@/components/ui/Avatar';
 import { Button, InputField } from '@/components/ui/Primitives';
-import { QuestDetailModal } from '@/screens/QuestDetailModal';
+import type { RootStackParamList } from '@/navigation/types';
 import { theme } from '@/theme/tokens';
 import { QuestModel, QuestTrack } from '@/types/domain';
 
@@ -134,11 +136,20 @@ export function QuestsScreen({
   const { quests, profile, token, demoMode, toggleBookmark } = useApp();
   const { showToast } = useToast();
 
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [activeTab, setActiveTab] = useState<ExploreTab>('quests');
   const [filter, setFilter] = useState<'all' | QuestTrack>('all');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedQuest, setSelectedQuest] = useState<QuestModel | null>(null);
+  const handleSelectQuest = useCallback(
+    (quest: QuestModel) => {
+      navigation.navigate('QuestDetail', {
+        slug: quest.slug ?? quest.id,
+        questId: quest.id,
+      });
+    },
+    [navigation],
+  );
   const [nomOpen, setNomOpen] = useState(false);
   const [nomName, setNomName] = useState('');
   const [nomRationale, setNomRationale] = useState('');
@@ -343,27 +354,11 @@ export function QuestsScreen({
         renderItem={({ item: quest }) => (
           <QuestGridCard
             quest={quest}
-            onSelect={setSelectedQuest}
+            onSelect={handleSelectQuest}
             onToggleBookmark={handleToggleBookmark}
             onStart={startQuest}
           />
         )}
-      />
-
-      {/* Full-Screen Strava-Style Quest Detail Sheet */}
-      <QuestDetailModal
-        visible={selectedQuest !== null}
-        quest={selectedQuest}
-        onClose={() => setSelectedQuest(null)}
-        onToggleBookmark={(id) => void toggleBookmark(id)}
-        onStartQuest={(quest, spotId) => {
-          setSelectedQuest(null);
-          if (spotId) {
-            onSelectSpot(quest.id, spotId);
-          } else {
-            startQuest(quest);
-          }
-        }}
       />
 
       {/* Nominate Safe Spot Sheet */}

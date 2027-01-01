@@ -30,7 +30,11 @@ interface RelicItem {
 // Hidden behind v1.2 feature flag until M11 hardening.
 const ENABLE_V1_2_FEATURES = false;
 
-export function PartiesScreen(): React.ReactElement {
+export function PartiesScreen({
+  initialInviteCode,
+}: {
+  initialInviteCode?: string;
+} = {}): React.ReactElement {
   const insets = useSafeAreaInsets();
   const { parties, quests, profile, token, demoMode, createParty, refreshFeed } = useApp();
   const { showToast } = useToast();
@@ -38,7 +42,16 @@ export function PartiesScreen(): React.ReactElement {
   const [selectedQuestId, setSelectedQuestId] = useState<string>('');
   const [tab, setTab] = useState<'squads' | 'leagues' | 'relics'>('squads');
   const [title, setTitle] = useState('');
-  const [inviteCode, setInviteCode] = useState('');
+  const [inviteCode, setInviteCode] = useState(
+    () => initialInviteCode?.trim().toUpperCase() ?? '',
+  );
+  useEffect(() => {
+    const clean = initialInviteCode?.trim().toUpperCase();
+    if (clean) {
+      setTab('squads');
+      setInviteCode(clean);
+    }
+  }, [initialInviteCode]);
   const [joining, setJoining] = useState(false);
   const [mode, setMode] = useState<'async_relay' | 'together'>('async_relay');
   const [relics, setRelics] = useState<RelicItem[]>([]);

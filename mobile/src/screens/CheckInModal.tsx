@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
+  BackHandler,
   Image,
   Modal,
   Platform,
@@ -214,6 +215,7 @@ export function CheckInModal({
   onSetSnaps,
   onResetSession,
   onClose,
+  presentation = 'modal',
 }: {
   visible: boolean;
   initialQuestId: string | null;
@@ -229,6 +231,7 @@ export function CheckInModal({
   onSetSnaps: React.Dispatch<React.SetStateAction<string[]>>;
   onResetSession: () => void;
   onClose: () => void;
+  presentation?: 'modal' | 'screen';
 }): React.ReactElement {
   const {
     quests,
@@ -589,6 +592,17 @@ export function CheckInModal({
       onClose();
     }
   };
+  const handleRequestCloseRef = useRef(handleRequestClose);
+  handleRequestCloseRef.current = handleRequestClose;
+
+  useEffect(() => {
+    if (presentation !== 'screen' || !visible) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleRequestCloseRef.current();
+      return true;
+    });
+    return () => sub.remove();
+  }, [presentation, visible]);
 
   const handleConfirmExit = async () => {
     setExitPromptOpen(false);
@@ -892,9 +906,8 @@ export function CheckInModal({
   const topSafeOverlay = Math.max(14, insets.top + 8);
   const bottomSafeSheet = Math.max(20, insets.bottom + 14);
 
-  return (
-    <Modal visible={visible} animationType="slide" onRequestClose={handleRequestClose}>
-      <View style={styles.root}>
+  const content = (
+    <View style={styles.root}>
         {/* Keep FullBleedMap permanently mounted beneath overlay sheets so tiles & WebGL context persist mid-trek */}
         <FullBleedMap
           points={routePoints}
@@ -1506,7 +1519,16 @@ export function CheckInModal({
             onClose();
           }}
         />
-      </View>
+    </View>
+  );
+
+  if (presentation === 'screen') {
+    return content;
+  }
+
+  return (
+    <Modal visible={visible} animationType="slide" onRequestClose={handleRequestClose}>
+      {content}
     </Modal>
   );
 }

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (M7.7A — Native Navigation Stack & Deep Linking)
+- Installed `@react-navigation/native`, `@react-navigation/native-stack`, `@react-navigation/bottom-tabs`, and `react-native-screens` compatible with Expo SDK 52 (without adding native MapLibre or TanStack Query).
+- Added typed route definitions (`mobile/src/navigation/types.ts`), deep-linking config (`mobile/src/navigation/linking.ts`) for `/trips/:tripId`, `/quests/:slug`, `/users/:handle`, and `/join/:code`, and stack screen adapters (`mobile/src/navigation/routeScreens.tsx`).
+- Added `"scheme": "waymark"` in `mobile/app.json`.
+- Replaced manual `useState<TabKey>` and nested `<Modal>` rendering in `mobile/App.tsx` with `NavigationContainer` + `RootStack.Navigator` + `MainTab.Navigator` using custom `FloatingTabBar`, unlocking native iOS swipe-back, Android hardware back button handling, and screen focus lifecycle (`useFocusEffect` on `PulseScreen`).
+- Added optional `presentation?: 'modal' | 'screen'` prop to `TripDetailModal`, `QuestDetailModal`, `ExplorerProfileModal`, and `CheckInModal` while preserving `BoardScreen.tsx` (all 4 Profile sub-tabs, streak dots, 12-week chart, and Export/Delete controls) untouched.
+
 ### Changed (M7.6 — Relational Persistence Unification & Single DB Pool)
 - Added idempotent Alembic migration `0011_m76_relational_unification` and SQLAlchemy 2.0 ORM models in `backend/app/infra/db_models.py` completing all v1.0 relational tables (`users_profile`, `auth_accounts`, `refresh_tokens`, `email_otps`, `media_assets`, `gallery_snaps`, `check_in_nonces`, `check_ins`, `quest_bookmarks`, `party_quests`, `activities`, `audit_logs`).
 - Retired `psycopg_pool.ConnectionPool` (`PostgresStore`), `app.kv_snapshot` `load_into`/`save_from`, and the global `asyncio.Lock` `persist_lock` middleware block from `backend/app/main.py`.

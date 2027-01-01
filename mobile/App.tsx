@@ -1,5 +1,5 @@
 import '@/tasks/locationTask';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
@@ -8,13 +8,33 @@ import { Geist_500Medium } from '@expo-google-fonts/geist/500Medium';
 import { Geist_600SemiBold } from '@expo-google-fonts/geist/600SemiBold';
 import { Geist_700Bold } from '@expo-google-fonts/geist/700Bold';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import {
+  NavigationContainer,
+  useNavigationContainerRef,
+} from '@react-navigation/native';
+import {
+  createBottomTabNavigator,
+  type BottomTabBarProps,
+  type BottomTabScreenProps,
+} from '@react-navigation/bottom-tabs';
+import {
+  createNativeStackNavigator,
+  type NativeStackScreenProps,
+} from '@react-navigation/native-stack';
 import { AppProvider, useApp } from '@/context/AppContext';
 import { ToastProvider } from '@/components/ui/ToastProvider';
 import { FloatingTabBar } from '@/components/ui/FloatingTabBar';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
 import { ErrorBanner } from '@/components/ui/StateViews';
-import { ScreenTransition } from '@/components/ui/MotionPrimitives';
+import { navigationLinking } from '@/navigation/linking';
+import {
+  ExplorerProfileScreen,
+  goBackOrHome,
+  QuestDetailScreen,
+  TripDetailScreen,
+} from '@/navigation/routeScreens';
+import type { MainTabParamList, RootStackParamList } from '@/navigation/types';
 import { SplashScreen } from '@/screens/SplashScreen';
 import { AuthScreen } from '@/screens/AuthScreen';
 import { WelcomeSuccessScreen } from '@/screens/WelcomeSuccessScreen';
@@ -36,6 +56,138 @@ import { stopTripLocationTracking } from '@/tasks/locationTask';
 import { theme } from '@/theme/tokens';
 import { TabKey } from '@/types/domain';
 
+const RootStack = createNativeStackNavigator<RootStackParamList>();
+const MainTab = createBottomTabNavigator<MainTabParamList>();
+
+interface ShellNavContextValue {
+  isRecording: boolean;
+  activeLocalTripId: string | null;
+  routePoints: RoutePoint[];
+  snaps: string[];
+  selectedSpot: { questId: string | null; spotId: string | null };
+  openCheckIn: (questId?: string | null, spotId?: string | null) => void;
+  setIsRecording: (recording: boolean) => void;
+  setActiveLocalTripId: (id: string | null) => void;
+  setRoutePoints: (pts: RoutePoint[]) => void;
+  setSnaps: React.Dispatch<React.SetStateAction<string[]>>;
+  setCheckInOpen: (open: boolean) => void;
+  resetSession: () => void;
+}
+
+const ShellNavContext = createContext<ShellNavContextValue | null>(null);
+const ElapsedSecondsContext = createContext<number>(0);
+
+function useShellNav(): ShellNavContextValue {
+  const ctx = useContext(ShellNavContext);
+  if (!ctx) {
+    throw new Error('useShellNav must be used inside ShellNavContext.Provider');
+  }
+  return ctx;
+}
+
+function PulseTabScreen({
+  navigation,
+}: BottomTabScreenProps<MainTabParamList, 'pulse'>): React.ReactElement {
+  const { openCheckIn } = useShellNav();
+  return (
+    <PulseScreen
+      onPressCheckIn={() => openCheckIn()}
+      onPressProfile={() => navigation.navigate('board')}
+    />
+  );
+}
+
+function QuestsTabScreen(): React.ReactElement {
+  const { openCheckIn } = useShellNav();
+  return <QuestsScreen onSelectSpot={(questId, spotId) => openCheckIn(questId, spotId)} />;
+}
+
+function PartiesTabScreen({
+  route,
+}: BottomTabScreenProps<MainTabParamList, 'parties'>): React.ReactElement {
+  return <PartiesScreen initialInviteCode={route.params?.code} />;
+}
+
+function MainTabBar({ state, navigation }: BottomTabBarProps): React.ReactElement {
+  const { isRecording, openCheckIn } = useShellNav();
+  const activeRouteName = state.routes[state.index]?.name as TabKey | undefined;
+  return (
+    <FloatingTabBar
+      activeTab={activeRouteName ?? 'pulse'}
+      isRecording={isRecording}
+      onSelectTab={(nextTab) => navigation.navigate(nextTab)}
+      onPressCheckIn={() => openCheckIn()}
+    />
+  );
+}
+
+function MainTabsScreen(): React.ReactElement {
+  return (
+    <MainTab.Navigator
+      initialRouteName="pulse"
+      screenOptions={{
+        headerShown: false,
+        sceneStyle: { backgroundColor: theme.colors.canvas },
+      }}
+      tabBar={(props) => <MainTabBar {...props} />}
+    >
+      <MainTab.Screen name="pulse" component={PulseTabScreen} />
+      <MainTab.Screen name="quests" component={QuestsTabScreen} />
+      <MainTab.Screen name="parties" component={PartiesTabScreen} />
+      <MainTab.Screen name="board" component={BoardScreen} />
+    </MainTab.Navigator>
+  );
+}
+
+function CheckInRouteScreen({
+  navigation,
+  route,
+}: NativeStackScreenProps<RootStackParamList, 'CheckIn'>): React.ReactElement {
+  const shell = useShellNav();
+  const elapsedSeconds = useContext(ElapsedSecondsContext);
+  return (
+    <CheckInModal
+      visible
+      presentation="screen"
+      initialQuestId={route.params?.questId ?? shell.selectedSpot.questId}
+      initialSpotId={route.params?.spotId ?? shell.selectedSpot.spotId}
+      recording={shell.isRecording}
+      activeLocalTripId={shell.activeLocalTripId}
+      elapsedSeconds={elapsedSeconds}
+      routePoints={shell.routePoints}
+      snaps={shell.snaps}
+      onSetRecording={shell.setIsRecording}
+      onSetActiveLocalTripId={shell.setActiveLocalTripId}
+      onSetRoutePoints={shell.setRoutePoints}
+      onSetSnaps={shell.setSnaps}
+      onResetSession={shell.resetSession}
+      onClose={() => {
+        shell.setCheckInOpen(false);
+        goBackOrHome(navigation);
+      }}
+    />
+  );
+}
+
+function LiveRecordingBanner({ label }: { label: string }): React.ReactElement {
+  const { openCheckIn } = useShellNav();
+  const elapsedSeconds = useContext(ElapsedSecondsContext);
+  return (
+    <Pressable
+      onPress={() => openCheckIn()}
+      style={({ pressed }) => [styles.liveBanner, pressed && { opacity: 0.9, transform: [{ scale: 0.985 }] }]}
+      accessibilityRole="button"
+      accessibilityLabel="Return to active quest recording"
+    >
+      <View style={styles.liveDot} />
+      <Text style={styles.liveSpot} numberOfLines={1}>
+        Recording · {label}
+      </Text>
+      <Text style={styles.liveTimer}>{formatDuration(elapsedSeconds)}</Text>
+    </Pressable>
+  );
+}
+
 function Shell(): React.ReactElement {
   const {
     hydrating,
@@ -50,6 +202,7 @@ function Shell(): React.ReactElement {
     demoMode,
     setFeedPollingActive,
   } = useApp();
+  const navigationRef = useNavigationContainerRef<RootStackParamList>();
   const [authMode, setAuthMode] = useState<'welcome' | 'signup' | 'login'>('welcome');
   const [tab, setTab] = useState<TabKey>('pulse');
   const [checkInOpen, setCheckInOpen] = useState(false);
@@ -148,6 +301,52 @@ function Shell(): React.ReactElement {
     return () => clearInterval(timer);
   }, [isRecording]);
 
+  const openCheckIn = useCallback(
+    (questId: string | null = null, spotId: string | null = null) => {
+      if (questId || spotId) {
+        setSelectedSpot({ questId, spotId });
+      } else if (!isRecording) {
+        setSelectedSpot({ questId: null, spotId: null });
+      }
+      setCheckInOpen(true);
+      if (navigationRef.isReady()) {
+        navigationRef.navigate('CheckIn', {
+          questId: questId ?? null,
+          spotId: spotId ?? null,
+        });
+      }
+    },
+    [isRecording, navigationRef],
+  );
+
+  const shellNavValue = useMemo<ShellNavContextValue>(
+    () => ({
+      isRecording,
+      activeLocalTripId,
+      routePoints,
+      snaps,
+      selectedSpot,
+      openCheckIn,
+      setIsRecording,
+      setActiveLocalTripId,
+      setRoutePoints,
+      setSnaps,
+      setCheckInOpen,
+      resetSession,
+    }),
+    [activeLocalTripId, isRecording, openCheckIn, resetSession, routePoints, selectedSpot, snaps],
+  );
+
+  const syncActiveTabFromNav = useCallback(() => {
+    if (!navigationRef.isReady()) return;
+    const currentRoute = navigationRef.getCurrentRoute();
+    const name = currentRoute?.name;
+    setCheckInOpen(name === 'CheckIn');
+    if (name === 'pulse' || name === 'quests' || name === 'parties' || name === 'board') {
+      setTab(name);
+    }
+  }, [navigationRef]);
+
   if (hydrating) {
     return <SplashScreen mode="loading" />;
   }
@@ -178,15 +377,6 @@ function Shell(): React.ReactElement {
     return <OnboardingScreen />;
   }
 
-  const openCheckIn = (questId: string | null = null, spotId: string | null = null) => {
-    if (questId || spotId) {
-      setSelectedSpot({ questId, spotId });
-    } else if (!isRecording) {
-      setSelectedSpot({ questId: null, spotId: null });
-    }
-    setCheckInOpen(true);
-  };
-
   const activeQuest = selectedSpot.questId
     ? (quests.find((q) => q.id === selectedSpot.questId) ?? null)
     : null;
@@ -195,66 +385,59 @@ function Shell(): React.ReactElement {
     : null;
 
   return (
-    <View style={styles.root}>
-      {syncError && !demoMode ? (
-        <View style={styles.syncBannerWrap}>
-          <ErrorBanner message={syncError} onRetry={() => void retrySync()} />
+    <ShellNavContext.Provider value={shellNavValue}>
+      <ElapsedSecondsContext.Provider value={elapsedSeconds}>
+        <View style={styles.root}>
+          {syncError && !demoMode ? (
+            <View style={styles.syncBannerWrap}>
+              <ErrorBanner message={syncError} onRetry={() => void retrySync()} />
+            </View>
+          ) : null}
+
+          <NavigationContainer
+            ref={navigationRef}
+            linking={navigationLinking}
+            onReady={syncActiveTabFromNav}
+            onStateChange={syncActiveTabFromNav}
+          >
+            <RootStack.Navigator
+              initialRouteName="MainTabs"
+              screenOptions={{
+                headerShown: false,
+                contentStyle: { backgroundColor: theme.colors.canvas },
+              }}
+            >
+              <RootStack.Screen name="MainTabs" component={MainTabsScreen} />
+              <RootStack.Screen
+                name="TripDetail"
+                component={TripDetailScreen}
+                options={{ presentation: 'card', animation: 'slide_from_right' }}
+              />
+              <RootStack.Screen
+                name="QuestDetail"
+                component={QuestDetailScreen}
+                options={{ presentation: 'card', animation: 'slide_from_right' }}
+              />
+              <RootStack.Screen
+                name="ExplorerProfile"
+                component={ExplorerProfileScreen}
+                options={{ presentation: 'card', animation: 'slide_from_right' }}
+              />
+              <RootStack.Screen
+                name="CheckIn"
+                component={CheckInRouteScreen}
+                options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }}
+              />
+            </RootStack.Navigator>
+          </NavigationContainer>
+
+          {/* Persistent Live Quest Recording Bar (visible on every screen while recording) */}
+          {isRecording && !checkInOpen ? (
+            <LiveRecordingBanner label={activeSpot?.name ?? (activeQuest?.title ?? 'Free Walk')} />
+          ) : null}
         </View>
-      ) : null}
-      <ScreenTransition key={tab}>
-        {tab === 'pulse' ? (
-          <PulseScreen
-            onPressCheckIn={() => openCheckIn()}
-            onPressProfile={() => setTab('board')}
-          />
-        ) : null}
-        {tab === 'quests' ? (
-          <QuestsScreen onSelectSpot={(questId, spotId) => openCheckIn(questId, spotId)} />
-        ) : null}
-        {tab === 'parties' ? <PartiesScreen /> : null}
-        {tab === 'board' ? <BoardScreen /> : null}
-      </ScreenTransition>
-
-      {/* Persistent Live Quest Recording Bar (visible on every screen while recording) */}
-      {isRecording && !checkInOpen ? (
-        <Pressable
-          onPress={() => setCheckInOpen(true)}
-          style={({ pressed }) => [styles.liveBanner, pressed && { opacity: 0.9, transform: [{ scale: 0.985 }] }]}
-          accessibilityRole="button"
-          accessibilityLabel="Return to active quest recording"
-        >
-          <View style={styles.liveDot} />
-          <Text style={styles.liveSpot} numberOfLines={1}>
-            Recording · {activeSpot?.name ?? (activeQuest?.title ?? 'Free Walk')}
-          </Text>
-          <Text style={styles.liveTimer}>{formatDuration(elapsedSeconds)}</Text>
-        </Pressable>
-      ) : null}
-
-      <FloatingTabBar
-        activeTab={tab}
-        isRecording={isRecording}
-        onSelectTab={setTab}
-        onPressCheckIn={() => openCheckIn()}
-      />
-
-      <CheckInModal
-        visible={checkInOpen}
-        initialQuestId={selectedSpot.questId}
-        initialSpotId={selectedSpot.spotId}
-        recording={isRecording}
-        activeLocalTripId={activeLocalTripId}
-        elapsedSeconds={elapsedSeconds}
-        routePoints={routePoints}
-        snaps={snaps}
-        onSetRecording={setIsRecording}
-        onSetActiveLocalTripId={setActiveLocalTripId}
-        onSetRoutePoints={setRoutePoints}
-        onSetSnaps={setSnaps}
-        onResetSession={resetSession}
-        onClose={() => setCheckInOpen(false)}
-      />
-    </View>
+      </ElapsedSecondsContext.Provider>
+    </ShellNavContext.Provider>
   );
 }
 

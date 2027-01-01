@@ -42,6 +42,7 @@ export interface QuestDetailModalProps {
   onClose: () => void;
   onStartQuest: (quest: QuestModel, spotId?: string) => void;
   onToggleBookmark: (questId: string) => void;
+  presentation?: 'modal' | 'screen';
 }
 
 export function QuestDetailModal({
@@ -50,6 +51,7 @@ export function QuestDetailModal({
   onClose,
   onStartQuest,
   onToggleBookmark,
+  presentation = 'modal',
 }: QuestDetailModalProps): React.ReactElement | null {
   const insets = useSafeAreaInsets();
   if (!quest) return null;
@@ -81,9 +83,8 @@ export function QuestDetailModal({
     }
   };
 
-  return (
-    <Modal visible={visible} animationType="slide" statusBarTranslucent onRequestClose={onClose}>
-      <View style={styles.root}>
+  const content = (
+    <View style={styles.root}>
         {/* Top hero image */}
         <View style={styles.heroWrap}>
           <Image source={heroSource} style={styles.heroImage} resizeMode="cover" />
@@ -249,7 +250,16 @@ export function QuestDetailModal({
             </View>
           </ScrollView>
         </View>
-      </View>
+    </View>
+  );
+
+  if (presentation === 'screen') {
+    return content;
+  }
+
+  return (
+    <Modal visible={visible} animationType="slide" statusBarTranslucent onRequestClose={onClose}>
+      {content}
     </Modal>
   );
 }

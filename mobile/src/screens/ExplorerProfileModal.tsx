@@ -31,6 +31,7 @@ export interface ExplorerProfileModalProps {
   identifier: string | null;
   onClose: () => void;
   onBlocked?: () => void;
+  presentation?: 'modal' | 'screen';
 }
 
 export function ExplorerProfileModal({
@@ -38,6 +39,7 @@ export function ExplorerProfileModal({
   identifier,
   onClose,
   onBlocked,
+  presentation = 'modal',
 }: ExplorerProfileModalProps): React.ReactElement {
   const insets = useSafeAreaInsets();
   const { token, demoMode } = useApp();
@@ -135,9 +137,8 @@ export function ExplorerProfileModal({
     progress: 1,
   }));
 
-  return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={[styles.root, { paddingTop: Math.max(theme.space.lg, insets.top + theme.space.sm) }]}>
+  const content = (
+    <View style={[styles.root, { paddingTop: Math.max(theme.space.lg, insets.top + theme.space.sm) }]}>
         <View style={styles.header}>
           <AppText variant="h2" color="primary" numberOfLines={1} style={styles.headerTitle}>
             {data ? `@${data.profile.handle ?? 'explorer'}` : 'Explorer'}
@@ -337,7 +338,16 @@ export function ExplorerProfileModal({
           initialTrip={selectedTrip}
           onClose={() => setSelectedTrip(null)}
         />
-      </View>
+    </View>
+  );
+
+  if (presentation === 'screen') {
+    return content;
+  }
+
+  return (
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      {content}
     </Modal>
   );
 }

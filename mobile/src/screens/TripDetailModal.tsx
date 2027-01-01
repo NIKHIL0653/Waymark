@@ -63,6 +63,7 @@ export interface TripDetailModalProps {
   onVisibilityChanged?: (updated: TripDetailDto) => void;
   onDeleted?: (tripId: string) => void;
   onClose: () => void;
+  presentation?: 'modal' | 'screen';
 }
 
 export function TripDetailModal({
@@ -72,6 +73,7 @@ export function TripDetailModal({
   onVisibilityChanged,
   onDeleted,
   onClose,
+  presentation = 'modal',
 }: TripDetailModalProps): React.ReactElement {
   const insets = useSafeAreaInsets();
   const { token, profile, refreshFeed } = useApp();
@@ -226,9 +228,8 @@ export function TripDetailModal({
   const topInset = Math.max(theme.spacing[4], insets.top + theme.spacing[2]);
   const bottomInset = Math.max(theme.spacing[6], insets.bottom + theme.spacing[3]);
 
-  return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={styles.root}>
+  const content = (
+    <View style={styles.root}>
         {/* Interactive Map Hero (fills remaining space above the sheet with zero dead gap) */}
         <View style={styles.fullMapWrap}>
           {trip ? (
@@ -509,7 +510,16 @@ export function TripDetailModal({
           initialIndex={lightboxIndex ?? 0}
           onClose={() => setLightboxIndex(null)}
         />
-      </View>
+    </View>
+  );
+
+  if (presentation === 'screen') {
+    return content;
+  }
+
+  return (
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      {content}
     </Modal>
   );
 }
