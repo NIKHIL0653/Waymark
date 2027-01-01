@@ -236,7 +236,7 @@ jobs:
     name: Deploy Web PWA to GitHub Pages
     needs: build-web
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       pages: write
       id-token: write
