@@ -24,7 +24,8 @@ import {
   Trophy,
   X,
 } from 'lucide-react-native';
-import { DEMO_MODE_ENABLED, useApp } from '@/context/AppContext';
+import { DEMO_MODE_ENABLED, useAuth } from '@/context/AuthContext';
+import { useQuestsQuery, useToggleBookmarkMutation } from '@/hooks/queries';
 import { AppText } from '@/components/ui/AppText';
 import { useToast } from '@/components/ui/ToastProvider';
 import { apiRequest } from '@/services/api';
@@ -133,7 +134,9 @@ export function QuestsScreen({
   onSelectSpot: (questId: string, spotId: string) => void;
 }): React.ReactElement {
   const insets = useSafeAreaInsets();
-  const { quests, profile, token, demoMode, toggleBookmark } = useApp();
+  const { profile, token, demoMode } = useAuth();
+  const { data: quests = [] } = useQuestsQuery();
+  const { mutateAsync: toggleBookmark } = useToggleBookmarkMutation();
   const { showToast } = useToast();
 
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();

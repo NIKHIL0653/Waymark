@@ -21,7 +21,18 @@ import {
   createNativeStackNavigator,
   type NativeStackScreenProps,
 } from '@react-navigation/native-stack';
-import { AppProvider, useApp } from '@/context/AppContext';
+import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { OfflineSyncProvider } from '@/hooks/useOfflineSync';
+import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
+import {
+  asyncStoragePersister,
+  QUERY_CACHE_MAX_AGE_MS,
+  queryClient,
+  setupQueryFocusManager,
+  setupQueryOnlineManager,
+  shouldDehydrateQuery,
+} from '@/lib/queryClient';
+import { useQuestsQuery } from '@/hooks/queries';
 import { ToastProvider } from '@/components/ui/ToastProvider';
 import { FloatingTabBar } from '@/components/ui/FloatingTabBar';
 import { AppButton } from '@/components/ui/AppButton';
@@ -196,15 +207,13 @@ function Shell(): React.ReactElement {
     onboardingCompleted,
     pendingWelcome,
     dismissWelcome,
-    quests,
     syncError,
     retrySync,
     demoMode,
-    setFeedPollingActive,
-  } = useApp();
+  } = useAuth();
+  const { data: quests = [] } = useQuestsQuery();
   const navigationRef = useNavigationContainerRef<RootStackParamList>();
   const [authMode, setAuthMode] = useState<'welcome' | 'signup' | 'login'>('welcome');
-  const [tab, setTab] = useState<TabKey>('pulse');
   const [checkInOpen, setCheckInOpen] = useState(false);
 
   // Persistent quest recording state (keeps ticking across the whole app!)
@@ -259,8 +268,13 @@ function Shell(): React.ReactElement {
   }, [demoMode, profile?.id, resetSession, token]);
 
   useEffect(() => {
-    setFeedPollingActive(tab === 'pulse');
-  }, [setFeedPollingActive, tab]);
+    const cleanupFocus = setupQueryFocusManager();
+    const cleanupOnline = setupQueryOnlineManager();
+    return () => {
+      cleanupFocus();
+      cleanupOnline();
+    };
+  }, []);
 
   useEffect(() => {
     const stopLoop = startTripSyncLoop();
@@ -342,9 +356,6 @@ function Shell(): React.ReactElement {
     const currentRoute = navigationRef.getCurrentRoute();
     const name = currentRoute?.name;
     setCheckInOpen(name === 'CheckIn');
-    if (name === 'pulse' || name === 'quests' || name === 'parties' || name === 'board') {
-      setTab(name);
-    }
   }, [navigationRef]);
 
   if (hydrating) {
@@ -498,14 +509,27 @@ export default function App(): React.ReactElement {
     <RootErrorBoundary>
       <SafeAreaProvider>
         <ToastProvider>
-          <AppProvider>
-            <StatusBar style="dark" />
-            <View style={styles.webBackdrop}>
-              <View style={[styles.frame, Platform.OS === 'web' && styles.webFrame]}>
-                <Shell />
-              </View>
-            </View>
-          </AppProvider>
+          <PersistQueryClientProvider
+            client={queryClient}
+            persistOptions={{
+              persister: asyncStoragePersister,
+              maxAge: QUERY_CACHE_MAX_AGE_MS,
+              dehydrateOptions: {
+                shouldDehydrateQuery,
+              },
+            }}
+          >
+            <AuthProvider>
+              <OfflineSyncProvider>
+                <StatusBar style="dark" />
+                <View style={styles.webBackdrop}>
+                  <View style={[styles.frame, Platform.OS === 'web' && styles.webFrame]}>
+                    <Shell />
+                  </View>
+                </View>
+              </OfflineSyncProvider>
+            </AuthProvider>
+          </PersistQueryClientProvider>
         </ToastProvider>
       </SafeAreaProvider>
     </RootErrorBoundary>

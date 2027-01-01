@@ -21,7 +21,16 @@ import {
   Share as ShareIcon,
   ThumbsUp,
 } from 'lucide-react-native';
-import { useApp } from '@/context/AppContext';
+import { useAuth } from '@/context/AuthContext';
+import {
+  usePulseFeedQuery,
+  useQuestsQuery,
+  useRefreshFeed,
+  useStoriesQuery,
+  useToggleKudosMutation,
+  useTripFeedQuery,
+  useUnreadNotificationsCountQuery,
+} from '@/hooks/queries';
 import { AppText } from '@/components/ui/AppText';
 import { useToast } from '@/components/ui/ToastProvider';
 import { apiRequest } from '@/services/api';
@@ -432,19 +441,27 @@ export function PulseScreen({
   onPressProfile?: () => void;
 }): React.ReactElement {
   const insets = useSafeAreaInsets();
+  const { profile, token, demoMode, hydrating } = useAuth();
+  const [feedPollingActive, setFeedPollingActive] = useState(true);
+  const { data: pulse = [] } = usePulseFeedQuery({ pollingActive: feedPollingActive });
+  const { data: stories = [] } = useStoriesQuery({ pollingActive: feedPollingActive });
+  const { data: tripFeed = [] } = useTripFeedQuery({
+    scope: 'discover',
+    pollingActive: feedPollingActive,
+  });
+  const { data: quests = [] } = useQuestsQuery();
+  const { mutateAsync: toggleKudosMutation } = useToggleKudosMutation();
+  const toggleKudos = useCallback(
+    async (postId: string) => {
+      await toggleKudosMutation(postId);
+    },
+    [toggleKudosMutation],
+  );
+  const refreshFeed = useRefreshFeed();
   const {
-    profile,
-    pulse,
-    stories,
-    tripFeed,
-    quests,
-    token,
-    demoMode,
-    hydrating,
-    toggleKudos,
-    refreshFeed,
-    setFeedPollingActive,
-  } = useApp();
+    data: unreadNotifications = 0,
+    refetch: loadUnreadNotifications,
+  } = useUnreadNotificationsCountQuery();
   const { showToast } = useToast();
   const [refreshing, setRefreshing] = useState(false);
   const [storyViewerOpen, setStoryViewerOpen] = useState(false);
@@ -453,29 +470,10 @@ export function PulseScreen({
   const followedHandlesRef = useRef<string[]>(followedHandles);
   followedHandlesRef.current = followedHandles;
   const followInFlightRef = useRef<Set<string>>(new Set());
-  const [unreadNotifications, setUnreadNotifications] = useState(0);
-
-  const loadUnreadNotifications = useCallback(() => {
-    if (hydrating || !token || demoMode) {
-      setUnreadNotifications(0);
-      return;
-    }
-    apiRequest<Array<{ read?: boolean; read_at?: string | null }>>('/v1/notifications', { token })
-      .then((rows) => {
-        const count = Array.isArray(rows)
-          ? rows.filter((n) => !n.read && !n.read_at).length
-          : 0;
-        setUnreadNotifications(count);
-      })
-      .catch(() => {
-        // Non-blocking badge count fetch.
-      });
-  }, [demoMode, hydrating, token]);
 
   useEffect(() => {
-    loadUnreadNotifications();
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') loadUnreadNotifications();
+      if (state === 'active') void loadUnreadNotifications();
     });
     return () => sub.remove();
   }, [loadUnreadNotifications]);

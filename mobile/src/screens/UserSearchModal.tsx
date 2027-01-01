@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Flag, Search, ShieldBan, X } from 'lucide-react-native';
-import { useApp } from '@/context/AppContext';
+import { useAuth } from '@/context/AuthContext';
 import { AppText } from '@/components/ui/AppText';
 import { useToast } from '@/components/ui/ToastProvider';
 import { Avatar } from '@/components/ui/Avatar';
@@ -29,7 +29,7 @@ export function UserSearchModal({
   onClose: () => void;
 }): React.ReactElement {
   const insets = useSafeAreaInsets();
-  const { token, demoMode, profile } = useApp();
+  const { token, demoMode, profile } = useAuth();
   const { showToast } = useToast();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<ProfilePublic[]>([]);

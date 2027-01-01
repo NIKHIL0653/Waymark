@@ -26,7 +26,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react-native';
-import { useApp } from '@/context/AppContext';
+import { useAuth } from '@/context/AuthContext';
+import { useOfflineSync } from '@/hooks/useOfflineSync';
+import { useCheckInSpotMutation, useQuestsQuery } from '@/hooks/queries';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
 import { ErrorBanner } from '@/components/ui/StateViews';
@@ -233,15 +235,10 @@ export function CheckInModal({
   onClose: () => void;
   presentation?: 'modal' | 'screen';
 }): React.ReactElement {
-  const {
-    quests,
-    checkInSpot,
-    profile,
-    token,
-    pendingReviewEvent,
-    pendingReviewTrips,
-    dismissPendingReview,
-  } = useApp();
+  const { profile, token } = useAuth();
+  const { pendingReviewEvent, pendingReviewTrips, dismissPendingReview } = useOfflineSync();
+  const { data: quests = [] } = useQuestsQuery();
+  const { mutateAsync: checkInSpot } = useCheckInSpotMutation();
   const { showToast } = useToast();
   const insets = useSafeAreaInsets();
   const reduced = useReduceMotion();

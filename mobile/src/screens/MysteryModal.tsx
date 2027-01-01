@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Check, Lock, RefreshCw, Send } from 'lucide-react-native';
-import { useApp } from '@/context/AppContext';
+import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { ApiError, apiRequest } from '@/services/api';
 import { Button, InputField, ProgressBar } from '@/components/ui/Primitives';
@@ -70,7 +70,7 @@ export function MysteryModal({
   onSummaryChange?: (summary: { stage: number; macro_region: string; note_tokens: number }) => void;
 }): React.ReactElement {
   const insets = useSafeAreaInsets();
-  const { token, demoMode } = useApp();
+  const { token, demoMode } = useAuth();
   const { showToast } = useToast();
   const [state, setState] = useState<MysteryState | null>(demoMode ? DEFAULT_MYSTERY : null);
   const [draft, setDraft] = useState('');

@@ -19,7 +19,7 @@ import {
   Sunrise,
   Waves,
 } from 'lucide-react-native';
-import { useApp } from '@/context/AppContext';
+import { useAuth } from '@/context/AuthContext';
 import { apiRequest } from '@/services/api';
 import { StepProgressBar } from '@/components/ui/MagicUI';
 import { Button, InputField } from '@/components/ui/Primitives';
@@ -80,7 +80,7 @@ const DEFAULT_AVATAR_PRESET_ID = 'pine_compass';
 
 export function OnboardingScreen(): React.ReactElement {
   const insets = useSafeAreaInsets();
-  const { profile, token, demoMode, backendOnline, completeOnboarding } = useApp();
+  const { profile, token, demoMode, backendOnline, completeOnboarding } = useAuth();
   const [step, setStep] = useState<StepIndex>(0);
 
   const initialParts = (profile?.display_name ?? '').trim().split(/\s+/);

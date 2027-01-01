@@ -19,7 +19,7 @@ import { RouteMapPreview } from '@/components/ui/RouteMapPreview';
 import { ErrorBanner } from '@/components/ui/StateViews';
 import { SurfaceCard } from '@/components/ui/SurfaceCard';
 import { useToast } from '@/components/ui/ToastProvider';
-import { useApp } from '@/context/AppContext';
+import { useAuth } from '@/context/AuthContext';
 import { TripDetailModal } from '@/screens/TripDetailModal';
 import { apiRequest } from '@/services/api';
 import { triggerLightHaptic } from '@/services/shareStudio';
@@ -42,7 +42,7 @@ export function ExplorerProfileModal({
   presentation = 'modal',
 }: ExplorerProfileModalProps): React.ReactElement {
   const insets = useSafeAreaInsets();
-  const { token, demoMode } = useApp();
+  const { token, demoMode } = useAuth();
   const { showToast } = useToast();
   const [data, setData] = useState<UserProfileDetailDto | null>(null);
   const [loading, setLoading] = useState(false);

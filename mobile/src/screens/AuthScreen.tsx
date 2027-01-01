@@ -15,7 +15,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { ShieldCheck, X } from 'lucide-react-native';
-import { DEMO_MODE_ENABLED, useApp } from '@/context/AppContext';
+import { DEMO_MODE_ENABLED, useAuth } from '@/context/AuthContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { isOAuthConfigured, OAuthProvider } from '@/services/oauth';
 import { isSupabaseAuthConfigured, SupabaseAuthError } from '@/services/supabase';
@@ -119,7 +119,7 @@ export function AuthScreen({
     verifyEmailOtp,
     continueWithDemo,
     backendOnline,
-  } = useApp();
+  } = useAuth();
   const { showToast } = useToast();
   const [mode, setMode] = useState<'signup' | 'login' | 'otp'>(initialMode);
   const [otpPurpose, setOtpPurpose] = useState<'verify_email' | 'login'>('login');

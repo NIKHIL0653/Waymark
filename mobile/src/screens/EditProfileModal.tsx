@@ -14,7 +14,7 @@ import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
 import { InputField } from '@/components/ui/Primitives';
 import { useToast } from '@/components/ui/ToastProvider';
-import { useApp } from '@/context/AppContext';
+import { useAuth } from '@/context/AuthContext';
 import { theme } from '@/theme/tokens';
 
 export interface EditProfileModalProps {
@@ -24,7 +24,7 @@ export interface EditProfileModalProps {
 
 export function EditProfileModal({ visible, onClose }: EditProfileModalProps): React.ReactElement {
   const insets = useSafeAreaInsets();
-  const { profile, updateProfile } = useApp();
+  const { profile, updateProfile } = useAuth();
   const { showToast } = useToast();
   const [displayName, setDisplayName] = useState('');
   const [handle, setHandle] = useState('');

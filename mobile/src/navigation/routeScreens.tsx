@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
-import { useApp } from '@/context/AppContext';
+import { useQuestsQuery, useRefreshFeed, useToggleBookmarkMutation } from '@/hooks/queries';
 import type { RootStackParamList } from '@/navigation/types';
 import { ExplorerProfileModal } from '@/screens/ExplorerProfileModal';
 import { QuestDetailModal } from '@/screens/QuestDetailModal';
@@ -37,7 +37,8 @@ export function QuestDetailScreen({
   navigation,
   route,
 }: NativeStackScreenProps<RootStackParamList, 'QuestDetail'>): React.ReactElement {
-  const { quests, toggleBookmark } = useApp();
+  const { data: quests = [] } = useQuestsQuery();
+  const { mutateAsync: toggleBookmark } = useToggleBookmarkMutation();
   const { slug, questId } = route.params;
   const quest =
     quests.find(
@@ -86,7 +87,7 @@ export function ExplorerProfileScreen({
   navigation,
   route,
 }: NativeStackScreenProps<RootStackParamList, 'ExplorerProfile'>): React.ReactElement {
-  const { refreshFeed } = useApp();
+  const refreshFeed = useRefreshFeed();
   return (
     <ExplorerProfileModal
       visible

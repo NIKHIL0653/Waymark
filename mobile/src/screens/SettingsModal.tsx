@@ -16,7 +16,7 @@ import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
 import { SurfaceCard } from '@/components/ui/SurfaceCard';
 import { useToast } from '@/components/ui/ToastProvider';
-import { useApp } from '@/context/AppContext';
+import { useAuth } from '@/context/AuthContext';
 import { theme } from '@/theme/tokens';
 
 export const PRIVACY_POLICY_URL =
@@ -31,7 +31,7 @@ export interface SettingsModalProps {
 
 export function SettingsModal({ visible, onClose }: SettingsModalProps): React.ReactElement {
   const insets = useSafeAreaInsets();
-  const { exportMyData, signOut, deleteAccount } = useApp();
+  const { exportMyData, signOut, deleteAccount } = useAuth();
   const { showToast } = useToast();
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [confirmText, setConfirmText] = useState('');

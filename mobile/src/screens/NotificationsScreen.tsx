@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React from 'react';
 import {
   FlatList,
   Modal,
@@ -9,11 +9,9 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Bell, CheckCheck, Heart, MessageSquare, UserPlus, X } from 'lucide-react-native';
-import { useApp } from '@/context/AppContext';
+import { useMarkAllNotificationsReadMutation, useNotificationsQuery } from '@/hooks/queries';
 import { AppText } from '@/components/ui/AppText';
-import { useToast } from '@/components/ui/ToastProvider';
 import { EmptyState, ErrorBanner, LoadingSkeleton } from '@/components/ui/StateViews';
-import { apiRequest } from '@/services/api';
 import { NotificationModel } from '@/types/domain';
 import { theme } from '@/theme/tokens';
 
@@ -50,50 +48,17 @@ export function NotificationsScreen({
   onClose: () => void;
 }): React.ReactElement {
   const insets = useSafeAreaInsets();
-  const { token, demoMode } = useApp();
-  const { showToast } = useToast();
-  const [items, setItems] = useState<NotificationModel[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const {
+    data: items = [],
+    isLoading: loading,
+    error: queryError,
+    refetch,
+  } = useNotificationsQuery({ enabled: visible });
+  const markAllRead = useMarkAllNotificationsReadMutation();
+  const error = queryError instanceof Error ? queryError.message : null;
 
-  const loadNotifications = useCallback(async () => {
-    if (!token || demoMode) {
-      setItems([]);
-      setError(null);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await apiRequest<NotificationModel[]>('/v1/notifications', { token });
-      setItems(data);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Please try again.';
-      setError(msg);
-      showToast({ kind: 'error', title: 'Could not load alerts', description: msg });
-    } finally {
-      setLoading(false);
-    }
-  }, [demoMode, showToast, token]);
-
-  useEffect(() => {
-    if (visible) {
-      void loadNotifications();
-    }
-  }, [loadNotifications, visible]);
-
-  const handleMarkAllRead = async () => {
-    if (!token || demoMode) return;
-    try {
-      await apiRequest<{ unread_count: number }>('/v1/notifications/read-all', {
-        method: 'POST',
-        token,
-      });
-      setItems((prev) => prev.map((n) => ({ ...n, read: true })));
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Please try again.';
-      showToast({ kind: 'error', title: 'Update failed', description: msg });
-    }
+  const handleMarkAllRead = () => {
+    markAllRead.mutate();
   };
 
   const hasUnread = items.some((n) => !n.read);
@@ -133,7 +98,7 @@ export function NotificationsScreen({
             removeClippedSubviews={Platform.OS !== 'web'}
             ListHeaderComponent={
               <>
-                {error ? <ErrorBanner message={error} onRetry={() => void loadNotifications()} /> : null}
+                {error ? <ErrorBanner message={error} onRetry={() => void refetch()} /> : null}
                 {loading ? <LoadingSkeleton lines={4} height={44} /> : null}
               </>
             }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -12,13 +12,18 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Send, Trash2, X } from 'lucide-react-native';
-import { useApp } from '@/context/AppContext';
+import { useAuth } from '@/context/AuthContext';
+import {
+  useAddCommentMutation,
+  useDeleteCommentMutation,
+  usePulseCommentsQuery,
+  useTripCommentsQuery,
+} from '@/hooks/queries';
 import { AppText } from '@/components/ui/AppText';
 import { useToast } from '@/components/ui/ToastProvider';
 import { Avatar } from '@/components/ui/Avatar';
 import { ReportBlockMenu } from '@/components/ui/ReportBlockMenu';
 import { ExplorerProfileModal } from '@/screens/ExplorerProfileModal';
-import { apiRequest } from '@/services/api';
 import { CommentModel, PulsePostModel } from '@/types/domain';
 import { theme } from '@/theme/tokens';
 
@@ -38,82 +43,47 @@ export function CommentsSheet({
   onClose: () => void;
 }): React.ReactElement {
   const insets = useSafeAreaInsets();
-  const { token, demoMode, profile } = useApp();
+  const { token, demoMode, profile } = useAuth();
   const { showToast } = useToast();
-  const [comments, setComments] = useState<CommentModel[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const [demoComments, setDemoComments] = useState<CommentModel[]>([]);
+  const [blockedHandles, setBlockedHandles] = useState<string[]>([]);
   const [draft, setDraft] = useState('');
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [selectedAuthorHandle, setSelectedAuthorHandle] = useState<string | null>(null);
   const isTripMode = Boolean(tripId);
   const targetId = tripId ?? post?.id ?? null;
 
-  const loadComments = useCallback(
-    async (cursor?: string | null) => {
-      if (!targetId) return;
-      if (demoMode) {
-        setComments([]);
-        setNextCursor(null);
-        return;
-      }
-      setLoading(true);
-      try {
-        if (isTripMode && tripId) {
-          const qs = cursor ? `?cursor=${encodeURIComponent(cursor)}&limit=20` : '?limit=20';
-          const res = await apiRequest<{
-            items: Array<{
-              id: string;
-              trip_id: string;
-              author_handle: string | null;
-              author_name: string;
-              body: string;
-              time_bucket: string;
-            }>;
-            next_cursor: string | null;
-            has_next: boolean;
-          }>(`/v1/trips/${tripId}/comments${qs}`, { token });
-          const mapped: CommentModel[] = res.items.map((c) => ({
-            id: c.id,
-            post_id: c.trip_id,
-            author_handle: c.author_handle ?? '',
-            author_name: c.author_name,
-            body: c.body,
-            time_bucket: c.time_bucket,
-          }));
-          setComments((prev) => (cursor ? [...prev, ...mapped] : mapped));
-          setNextCursor(res.has_next ? res.next_cursor : null);
-        } else {
-          const data = await apiRequest<CommentModel[]>(`/v1/pulse/${targetId}/comments`, {
-            token,
-          });
-          setComments(data);
-          setNextCursor(null);
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Please try again.';
-        showToast({ kind: 'error', title: 'Could not load comments', description: msg });
-      } finally {
-        setLoading(false);
-      }
-    },
-    [demoMode, isTripMode, showToast, targetId, token, tripId],
-  );
+  const pulseQuery = usePulseCommentsQuery(targetId, visible && !isTripMode);
+  const tripQuery = useTripCommentsQuery(tripId ?? null, visible && isTripMode);
+  const addCommentMutation = useAddCommentMutation();
+  const deleteCommentMutation = useDeleteCommentMutation();
+
+  const loading = isTripMode ? tripQuery.isLoading : pulseQuery.isLoading;
+  const submitting = addCommentMutation.isPending;
+
+  const comments = useMemo(() => {
+    const raw = demoMode
+      ? demoComments
+      : isTripMode
+        ? (tripQuery.data?.pages.flatMap((p) => p.items) ?? [])
+        : (pulseQuery.data ?? []);
+    if (blockedHandles.length === 0) return raw;
+    return raw.filter((c) => !blockedHandles.includes(c.author_handle));
+  }, [blockedHandles, demoComments, demoMode, isTripMode, pulseQuery.data, tripQuery.data]);
+
+  const hasNextPage = isTripMode && Boolean(tripQuery.hasNextPage);
 
   useEffect(() => {
-    if (visible && targetId) {
-      void loadComments();
-    } else {
+    if (!visible) {
       setDraft('');
-      setNextCursor(null);
+      setBlockedHandles([]);
     }
-  }, [loadComments, targetId, visible]);
+  }, [visible]);
 
   const handleSubmit = async () => {
     const clean = draft.trim();
     if (!targetId || clean.length === 0 || submitting) return;
     if (demoMode) {
-      setComments((prev) => [
+      setDemoComments((prev) => [
         ...prev,
         {
           id: `local_${Date.now()}`,
@@ -135,62 +105,23 @@ export function CommentsSheet({
       });
       return;
     }
-    setSubmitting(true);
     try {
-      if (isTripMode && tripId) {
-        const created = await apiRequest<{
-          id: string;
-          trip_id: string;
-          author_handle: string | null;
-          author_name: string;
-          body: string;
-          time_bucket: string;
-        }>(`/v1/trips/${tripId}/comments`, {
-          method: 'POST',
-          token,
-          body: { body: clean },
-        });
-        setComments((prev) => [
-          {
-            id: created.id,
-            post_id: created.trip_id,
-            author_handle: created.author_handle ?? '',
-            author_name: created.author_name,
-            body: created.body,
-            time_bucket: created.time_bucket,
-          },
-          ...prev,
-        ]);
-      } else {
-        const created = await apiRequest<CommentModel>(`/v1/pulse/${targetId}/comments`, {
-          method: 'POST',
-          token,
-          body: { body: clean },
-        });
-        setComments((prev) => [...prev, created]);
-      }
+      await addCommentMutation.mutateAsync({ isTripMode, targetId, body: clean });
       setDraft('');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Sign in to post a comment.';
       showToast({ kind: 'error', title: 'Comment failed', description: msg });
-    } finally {
-      setSubmitting(false);
     }
   };
 
   const handleDelete = async (commentId: string) => {
     if (!targetId) return;
+    if (demoMode) {
+      setDemoComments((prev) => prev.filter((c) => c.id !== commentId));
+      return;
+    }
     try {
-      if (token && !demoMode) {
-        const endpoint = isTripMode
-          ? `/v1/comments/${commentId}`
-          : `/v1/pulse/${targetId}/comments/${commentId}`;
-        await apiRequest<{ deleted: boolean }>(endpoint, {
-          method: 'DELETE',
-          token,
-        });
-      }
-      setComments((prev) => prev.filter((c) => c.id !== commentId));
+      await deleteCommentMutation.mutateAsync({ isTripMode, targetId, commentId });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not delete comment.';
       showToast({ kind: 'error', title: 'Delete failed', description: msg });
@@ -240,11 +171,11 @@ export function CommentsSheet({
               )
             }
             ListFooterComponent={
-              nextCursor ? (
+              hasNextPage ? (
                 <Pressable
-                  onPress={() => void loadComments(nextCursor)}
+                  onPress={() => void tripQuery.fetchNextPage()}
                   style={styles.loadMoreBtn}
-                  disabled={loading}
+                  disabled={tripQuery.isFetchingNextPage}
                 >
                   <AppText style={styles.loadMoreText}>Load older comments</AppText>
                 </Pressable>
@@ -299,8 +230,10 @@ export function CommentsSheet({
                       targetLabel="comment"
                       iconSize={16}
                       onBlocked={() =>
-                        setComments((prev) =>
-                          prev.filter((c) => c.author_handle !== item.author_handle),
+                        setBlockedHandles((prev) =>
+                          prev.includes(item.author_handle)
+                            ? prev
+                            : [...prev, item.author_handle],
                         )
                       }
                     />
@@ -342,7 +275,7 @@ export function CommentsSheet({
           const blocked = selectedAuthorHandle;
           setSelectedAuthorHandle(null);
           if (blocked) {
-            setComments((prev) => prev.filter((c) => c.author_handle !== blocked));
+            setBlockedHandles((prev) => (prev.includes(blocked) ? prev : [...prev, blocked]));
           }
         }}
       />

@@ -4,7 +4,7 @@ import { Flag, MoreHorizontal, ShieldBan, X } from 'lucide-react-native';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
 import { useToast } from '@/components/ui/ToastProvider';
-import { useApp } from '@/context/AppContext';
+import { useAuth } from '@/context/AuthContext';
 import { apiRequest } from '@/services/api';
 import { theme } from '@/theme/tokens';
 import type { ReportTargetKind } from '@/types/domain';
@@ -35,7 +35,7 @@ export function ReportBlockMenu({
   iconColor = theme.colors.textSecondary,
   onBlocked,
 }: ReportBlockMenuProps): React.ReactElement {
-  const { token, demoMode } = useApp();
+  const { token, demoMode } = useAuth();
   const { showToast } = useToast();
   const [menuOpen, setMenuOpen] = useState(false);
   const [step, setStep] = useState<'actions' | 'reasons'>('actions');

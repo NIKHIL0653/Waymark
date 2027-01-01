@@ -7,7 +7,8 @@ import { RouteMapPreview } from '@/components/ui/RouteMapPreview';
 import { ErrorBanner } from '@/components/ui/StateViews';
 import { ShareStudioModal } from '@/components/share/ShareStudioModal';
 import { useToast } from '@/components/ui/ToastProvider';
-import { useApp } from '@/context/AppContext';
+import { useAuth } from '@/context/AuthContext';
+import { useRefreshFeed } from '@/hooks/queries';
 import { apiRequest } from '@/services/api';
 import { triggerLightHaptic } from '@/services/shareStudio';
 import { theme } from '@/theme/tokens';
@@ -48,7 +49,8 @@ export function PostTripSheet({
   stopsLabel = '0',
   onClose,
 }: PostTripSheetProps): React.ReactElement | null {
-  const { token, refreshFeed } = useApp();
+  const { token } = useAuth();
+  const refreshFeed = useRefreshFeed();
   const { showToast } = useToast();
   const [shareOpen, setShareOpen] = useState(false);
   const [visibility, setVisibility] = useState<TripVisibility>(

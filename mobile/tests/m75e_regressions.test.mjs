@@ -23,11 +23,12 @@ test('pushNotifications service is web-safe and never prompts on cold launch', (
   assert.match(source, /unregisterPushToken/);
 });
 
-test('AppContext registers push tokens silently and unregisters before signOut', () => {
-  const source = readSrc('context/AppContext.tsx');
-  assert.match(source, /registerExistingPushTokenIfGranted/);
-  assert.match(source, /unregisterPushToken\(state\.token\)/);
-  assert.match(source, /requestAndRegisterPushTokenSoftly/);
+test('AuthContext and useOfflineSync register push tokens silently and unregister before signOut', () => {
+  const authSource = readSrc('context/AuthContext.tsx');
+  const syncSource = readSrc('hooks/useOfflineSync.ts');
+  assert.match(authSource, /registerExistingPushTokenIfGranted/);
+  assert.match(authSource, /unregisterPushToken\(current\.token\)/);
+  assert.match(syncSource, /requestAndRegisterPushTokenSoftly/);
 });
 
 test('CheckInModal supports Free Walk / Hike mode and uses SafeArea insets', () => {
@@ -54,9 +55,11 @@ test('OnboardingScreen defaults to private and removes seed/Nominatim dependenci
   assert.match(source, /\/v1\/meta\/options/);
 });
 
-test('PulseScreen fetches unread notifications and displays accent unread dot on Bell', () => {
+test('PulseScreen fetches unread notifications via query hook and displays accent unread dot on Bell', () => {
   const source = readSrc('screens/PulseScreen.tsx');
-  assert.match(source, /\/v1\/notifications/);
+  const hookSource = readSrc('hooks/queries/useNotificationQueries.ts');
+  assert.match(hookSource, /\/v1\/notifications/);
+  assert.match(source, /useUnreadNotificationsCountQuery/);
   assert.match(source, /unreadDot/);
   assert.match(source, /backgroundColor:\s*theme\.colors\.accent/);
   assert.match(source, /Record your first walk/);

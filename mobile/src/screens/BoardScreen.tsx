@@ -16,7 +16,13 @@ import {
   Sparkles,
   X,
 } from 'lucide-react-native';
-import { useApp } from '@/context/AppContext';
+import { useAuth } from '@/context/AuthContext';
+import {
+  useBadgesQuery,
+  useBoardQuery,
+  usePulseFeedQuery,
+  useQuestsQuery,
+} from '@/hooks/queries';
 import { useToast } from '@/components/ui/ToastProvider';
 import { BadgeGrid, BadgeProps, resolveBadgeEmblem, resolveBadgeTier } from '@/components/Badge';
 import { Avatar } from '@/components/ui/Avatar';
@@ -194,15 +200,16 @@ export function BoardScreen(): React.ReactElement {
     token,
     demoMode,
     hydrating,
-    quests,
-    pulse,
-    badges,
-    gallery,
-    activity,
     exportMyData,
     signOut,
     deleteAccount,
-  } = useApp();
+  } = useAuth();
+  const { data: board } = useBoardQuery();
+  const { data: badges = [] } = useBadgesQuery();
+  const { data: quests = [] } = useQuestsQuery();
+  const { data: pulse = [] } = usePulseFeedQuery();
+  const gallery = board?.gallery ?? [];
+  const activity = board?.activity ?? [];
   const { showToast } = useToast();
   const [subTab, setSubTab] = useState<ProfileTab>('progress');
   const [streakView, setStreakView] = useState<'month' | 'week'>('month');

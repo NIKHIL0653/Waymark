@@ -2,7 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Compass, Copy, Trophy, Users } from 'lucide-react-native';
-import { useApp } from '@/context/AppContext';
+import { useAuth } from '@/context/AuthContext';
+import {
+  useCreatePartyMutation,
+  usePartiesQuery,
+  useQuestsQuery,
+  useRefreshFeed,
+} from '@/hooks/queries';
 import { useToast } from '@/components/ui/ToastProvider';
 import { apiRequest } from '@/services/api';
 import { Avatar } from '@/components/ui/Avatar';
@@ -36,7 +42,13 @@ export function PartiesScreen({
   initialInviteCode?: string;
 } = {}): React.ReactElement {
   const insets = useSafeAreaInsets();
-  const { parties, quests, profile, token, demoMode, createParty, refreshFeed } = useApp();
+  const { profile, token, demoMode } = useAuth();
+  const { data: parties = [] } = usePartiesQuery();
+  const { data: quests = [] } = useQuestsQuery();
+  const { mutateAsync: createPartyMutation } = useCreatePartyMutation();
+  const refreshFeed = useRefreshFeed();
+  const createParty = (partyTitle: string, questId: string, partyMode: 'async_relay' | 'together') =>
+    createPartyMutation({ title: partyTitle, questId, mode: partyMode }).then(() => undefined);
   const { showToast } = useToast();
   const coopQuests = quests.filter((q) => (q as { allow_coop?: boolean }).allow_coop !== false);
   const [selectedQuestId, setSelectedQuestId] = useState<string>('');

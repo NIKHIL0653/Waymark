@@ -20,7 +20,8 @@ import { ShareStudioModal } from '@/components/share/ShareStudioModal';
 import { PhotoLightboxModal, type LightboxPhoto } from '@/components/feed/PhotoLightboxModal';
 import { ExplorerProfileModal } from '@/screens/ExplorerProfileModal';
 import { useToast } from '@/components/ui/ToastProvider';
-import { useApp } from '@/context/AppContext';
+import { useAuth } from '@/context/AuthContext';
+import { useRefreshFeed } from '@/hooks/queries';
 import { apiRequest } from '@/services/api';
 import { triggerLightHaptic } from '@/services/shareStudio';
 import { theme } from '@/theme/tokens';
@@ -76,7 +77,8 @@ export function TripDetailModal({
   presentation = 'modal',
 }: TripDetailModalProps): React.ReactElement {
   const insets = useSafeAreaInsets();
-  const { token, profile, refreshFeed } = useApp();
+  const { token, profile } = useAuth();
+  const refreshFeed = useRefreshFeed();
   const { showToast } = useToast();
   const [trip, setTrip] = useState<TripDetailDto | TripFeedItemDto | null>(initialTrip);
   const [loading, setLoading] = useState(false);

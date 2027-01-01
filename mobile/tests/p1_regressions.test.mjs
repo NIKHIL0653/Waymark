@@ -214,11 +214,11 @@ test('M5.5 P1 #4: ShareStudioModal renders ShareCardTemplate with animated={fals
   assert.match(studioSrc, /<ShareCardTemplate[\s\S]*?animated=\{false\}/);
 });
 
-// M6 P1 #1: updateProfile must never silently fall back to local mock when !state.token
-test('M6 P1 #1: AppContext.updateProfile gates local fallback on state.demoMode only', () => {
-  const ctxSrc = readMobileFile('src/context/AppContext.tsx');
-  assert.doesNotMatch(ctxSrc, /if \(state\.demoMode \|\| !state\.token\)/);
-  assert.match(ctxSrc, /if \(!state\.token\) \{\s*throw new Error\(/);
+// M6 P1 #1: updateProfile must never silently fall back to local mock when !current.token
+test('M6 P1 #1: AuthContext.updateProfile gates local fallback on current.demoMode only', () => {
+  const ctxSrc = readMobileFile('src/context/AuthContext.tsx');
+  assert.doesNotMatch(ctxSrc, /if \(current\.demoMode \|\| !current\.token\)/);
+  assert.match(ctxSrc, /if \(!current\.token\) \{\s*throw new Error\(/);
 });
 
 // M6 P1 #4: BoardScreen preserves the More profile sub-tab and account controls
@@ -404,10 +404,10 @@ test('Audit fixes: Badge and QuestDetailModal use WebP assets and App uses Geist
 
 test('P1 #6: BoardScreen uses canonical nullable backend KPI counters without myPosts drift', () => {
   const boardSrc = readMobileFile('src/screens/BoardScreen.tsx');
-  const appCtxSrc = readMobileFile('src/context/AppContext.tsx');
+  const profileQuerySrc = readMobileFile('src/hooks/queries/useProfileQueries.ts');
 
-  assert.match(appCtxSrc, /interface BoardResponse[\s\S]*?activity_count\?: number;/);
-  assert.match(appCtxSrc, /interface BoardResponse[\s\S]*?total_distance_m\?: number;/);
+  assert.match(profileQuerySrc, /interface BoardResponse[\s\S]*?activity_count\?: number;/);
+  assert.match(profileQuerySrc, /interface BoardResponse[\s\S]*?total_distance_m\?: number;/);
   assert.match(boardSrc, /activityCount \?\? completedTrips\.length/);
   assert.doesNotMatch(boardSrc, /activityCount > 0 \?/);
   assert.doesNotMatch(boardSrc, /haversineKm\(/);
@@ -441,9 +441,9 @@ test('M7.5A: gpsStore.web uses IndexedDB with all 4 object stores and graceful f
   assert.doesNotMatch(webStoreSrc, /from\s+['"](expo-sqlite|expo-task-manager|react-native-share)['"]/);
 });
 
-test('M7.5A: offlineQueue retires 100 KB photo drop, AppContext removes snap_base64 and __DEV__ simulate_at_spot', () => {
+test('M7.5A: offlineQueue retires 100 KB photo drop, useQuestQueries removes snap_base64 and __DEV__ simulate_at_spot', () => {
   const queueSrc = readMobileFile('src/services/offlineQueue.ts');
-  const ctxSrc = readMobileFile('src/context/AppContext.tsx');
+  const ctxSrc = readMobileFile('src/hooks/queries/useQuestQueries.ts');
   const mediaSrc = readMobileFile('src/services/mediaUpload.ts');
 
   assert.doesNotMatch(queueSrc, /MAX_INLINE_SNAP_CHARS/);
@@ -524,8 +524,8 @@ test('P1 fixes: tripSync isolates terminal 4xx checkpoints without aborting the 
   );
 });
 
-test('P1 fixes: AppContext persists remote_media_id on flush and recovers pending_review at root level', () => {
-  const ctxSrc = readMobileFile('src/context/AppContext.tsx');
+test('P1 fixes: useOfflineSync persists remote_media_id on flush and recovers pending_review at root level', () => {
+  const ctxSrc = readMobileFile('src/hooks/useOfflineSync.ts');
   assert.match(ctxSrc, /updatePendingMedia\(media\.id,\s*\{[\s\S]*?remote_media_id:\s*uploaded\.mediaId/);
   assert.match(ctxSrc, /subscribePendingReview/);
   assert.match(ctxSrc, /getTripsPendingReview\(activeUserId\)/);
@@ -567,7 +567,7 @@ test('P1 fixes: CheckInModal guards pendingReviewEvent once per trip and surface
 
 test('M7.5D: SettingsModal awaits exportMyData() with Blob download and Share fallback', () => {
   const settingsSrc = readMobileFile('src/screens/SettingsModal.tsx');
-  const ctxSrc = readMobileFile('src/context/AppContext.tsx');
+  const ctxSrc = readMobileFile('src/context/AuthContext.tsx');
 
   assert.match(ctxSrc, /apiRequest<Record<string, unknown>>\('\/v1\/me\/export'/);
   assert.match(settingsSrc, /const payload = await exportMyData\(\);/);
@@ -578,7 +578,7 @@ test('M7.5D: SettingsModal awaits exportMyData() with Blob download and Share fa
 
 test('M7.5D: offline-safe token refresh only wipes session on explicit 401/403 revocation', () => {
   const apiSrc = readMobileFile('src/services/api.ts');
-  const ctxSrc = readMobileFile('src/context/AppContext.tsx');
+  const ctxSrc = readMobileFile('src/context/AuthContext.tsx');
 
   assert.match(apiSrc, /export function isExplicitAuthRevocationError/);
   assert.match(apiSrc, /return err\.status === 401 \|\| err\.status === 403;/);
@@ -587,16 +587,18 @@ test('M7.5D: offline-safe token refresh only wipes session on explicit 401/403 r
   assert.doesNotMatch(ctxSrc, /refreshErr\.status === 400/);
 });
 
-test('M7.5D: Feed polling pauses when off Feed tab, backgrounded, or hidden and uses 60s + jitter', () => {
-  const ctxSrc = readMobileFile('src/context/AppContext.tsx');
-  const appSrc = readMobileFile('App.tsx');
+test('M7.5D: Feed polling pauses when off Feed tab, backgrounded, or hidden and uses 60s via TanStack Query', () => {
+  const feedQuerySrc = readMobileFile('src/hooks/queries/useFeedQueries.ts');
+  const qcSrc = readMobileFile('src/lib/queryClient.ts');
+  const pulseSrc = readMobileFile('src/screens/PulseScreen.tsx');
 
-  assert.doesNotMatch(ctxSrc, /15_000/);
-  assert.match(ctxSrc, /60_000 \+ jitterMs/);
-  assert.match(ctxSrc, /feedPollingActive/);
-  assert.match(ctxSrc, /AppState\.currentState === 'active'/);
-  assert.match(ctxSrc, /document\.visibilityState === 'visible'/);
-  assert.match(appSrc, /setFeedPollingActive\(tab === 'pulse'\)/);
+  assert.doesNotMatch(feedQuerySrc, /15_000/);
+  assert.match(feedQuerySrc, /FEED_POLL_INTERVAL_MS = 60_000/);
+  assert.match(feedQuerySrc, /refetchIntervalInBackground: false/);
+  assert.match(qcSrc, /AppState\.addEventListener/);
+  assert.match(qcSrc, /document\.visibilityState === 'visible'/);
+  assert.match(pulseSrc, /setFeedPollingActive\(true\)/);
+  assert.match(pulseSrc, /setFeedPollingActive\(false\)/);
 });
 
 test('M7.5D: supabase.ts detects fake-200 duplicate signup and 429 rate-limit errors', () => {
@@ -633,4 +635,37 @@ test('M7.7B: LiveMapView.native.tsx guards MapLibre behind Expo Go & MapTiler ke
   assert.match(nativeSrc, /id="wm-endpoint-dot"/);
   assert.match(nativeSrc, /id="wm-user-diamond"/);
   assert.match(nativeSrc, /<RoutePolyline/);
+});
+
+// --- M7.7C P1 Review Fixes ---
+
+test('M7.7C P1 #1: setupQueryOnlineManager cleans up NetInfo subscription on unmount', () => {
+  const qcSrc = readMobileFile('src/lib/queryClient.ts');
+  assert.match(qcSrc, /let unsubscribe: \(\(\) => void\) \| undefined;/);
+  assert.match(qcSrc, /unsubscribe = nextUnsub;/);
+  assert.match(qcSrc, /return \(\) => \{\s*unsubscribe\?\.\(\);/);
+});
+
+test('M7.7C P1 #2: OfflineSyncProvider mounts at app root so offline flushes run on launch', () => {
+  const appSrc = readMobileFile('App.tsx');
+  const syncSrc = readMobileFile('src/hooks/useOfflineSync.ts');
+  assert.match(appSrc, /<OfflineSyncProvider>/);
+  assert.match(syncSrc, /export function OfflineSyncProvider/);
+  assert.match(syncSrc, /useContext\(OfflineSyncContext\)/);
+});
+
+test('M7.7C P1 #3: toggleKudos and toggleBookmark enforce per-ID in-flight guards', () => {
+  const feedSrc = readMobileFile('src/hooks/queries/useFeedQueries.ts');
+  const questSrc = readMobileFile('src/hooks/queries/useQuestQueries.ts');
+  assert.match(feedSrc, /kudosInFlightRef = useRef<Set<string>>\(new Set\(\)\)/);
+  assert.match(feedSrc, /if \(kudosInFlightRef\.current\.has\(postId\)\) return null;/);
+  assert.match(feedSrc, /kudosInFlightRef\.current\.delete\(postId\);/);
+  assert.match(questSrc, /bookmarkInFlightRef = useRef<Set<string>>\(new Set\(\)\)/);
+  assert.match(questSrc, /if \(bookmarkInFlightRef\.current\.has\(questId\)\) return null;/);
+  assert.match(questSrc, /bookmarkInFlightRef\.current\.delete\(questId\);/);
+});
+
+test('M7.7C P1 #4: setAuthProfile compares full profile payload without dropping fields', () => {
+  const authSrc = readMobileFile('src/context/AuthContext.tsx');
+  assert.match(authSrc, /JSON\.stringify\(current\.profile\) === JSON\.stringify\(profile\)/);
 });
