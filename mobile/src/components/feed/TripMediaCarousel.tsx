@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Image,
   NativeScrollEvent,
   NativeSyntheticEvent,
   Pressable,
@@ -9,6 +8,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { AppImage } from '@/components/ui/AppImage';
 import { RouteMapPreview } from '@/components/ui/RouteMapPreview';
 import { decodePolyline } from '@/components/ui/RoutePolyline';
 import type { LightboxPhoto } from '@/components/feed/PhotoLightboxModal';
@@ -152,7 +152,7 @@ export function TripMediaCarousel({
             accessibilityRole="button"
             accessibilityLabel="Open photo fullscreen"
           >
-            <Image
+            <AppImage
               source={{ uri: photoSlides[0].feedUri }}
               style={{ width: '100%', height }}
               resizeMode="cover"
@@ -191,7 +191,7 @@ export function TripMediaCarousel({
               accessibilityRole="button"
               accessibilityLabel={`Open photo ${idx + 1} fullscreen`}
             >
-              <Image
+              <AppImage
                 source={{ uri: photo.feedUri }}
                 style={{ width: slideWidth, height }}
                 resizeMode="cover"

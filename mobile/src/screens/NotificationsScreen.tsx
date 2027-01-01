@@ -1,15 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  FlatList,
   Modal,
+  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Bell, CheckCheck, Heart, MessageSquare, UserPlus, X } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
+import { AppText } from '@/components/ui/AppText';
 import { useToast } from '@/components/ui/ToastProvider';
 import { EmptyState, ErrorBanner, LoadingSkeleton } from '@/components/ui/StateViews';
 import { apiRequest } from '@/services/api';
@@ -23,6 +24,23 @@ function renderKindIcon(kind: NotificationModel['kind']) {
   if (kind === 'kudos') return <Heart size={15} color={color} strokeWidth={1.7} />;
   return <Bell size={15} color={color} strokeWidth={1.7} />;
 }
+
+const NotificationRow = React.memo(function NotificationRow({
+  item,
+}: {
+  item: NotificationModel;
+}): React.ReactElement {
+  return (
+    <View style={[styles.row, !item.read && styles.rowUnread]}>
+      <View style={styles.iconCircle}>{renderKindIcon(item.kind)}</View>
+      <View style={{ flex: 1, gap: 2 }}>
+        <AppText style={styles.rowTitle}>{item.title}</AppText>
+        <AppText style={styles.rowTime}>{item.time_bucket}</AppText>
+      </View>
+      {!item.read ? <View style={styles.unreadDot} /> : null}
+    </View>
+  );
+});
 
 export function NotificationsScreen({
   visible,
@@ -87,7 +105,7 @@ export function NotificationsScreen({
         <View style={[styles.sheet, { paddingBottom: Math.max(20, insets.bottom + 12) }]}>
           <View style={styles.grabber} />
           <View style={styles.header}>
-            <Text style={styles.title}>Notifications</Text>
+            <AppText style={styles.title}>Notifications</AppText>
             <View style={styles.headerActions}>
               {hasUnread ? (
                 <Pressable
@@ -96,7 +114,7 @@ export function NotificationsScreen({
                   hitSlop={6}
                 >
                   <CheckCheck size={14} color={theme.colors.textPrimary} strokeWidth={1.8} />
-                  <Text style={styles.markText}>Mark read</Text>
+                  <AppText style={styles.markText}>Mark read</AppText>
                 </Pressable>
               ) : null}
               <Pressable onPress={onClose} style={styles.closeBtn} hitSlop={8}>
@@ -105,29 +123,31 @@ export function NotificationsScreen({
             </View>
           </View>
 
-          <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
-            {error ? <ErrorBanner message={error} onRetry={() => void loadNotifications()} /> : null}
-            {loading ? (
-              <LoadingSkeleton lines={4} height={44} />
-            ) : items.length === 0 ? (
-              <EmptyState
-                title="All caught up"
-                description="Follows, likes, comments, and earned badges will show up here."
-                icon={<Bell size={22} color={theme.colors.textMuted} strokeWidth={1.5} />}
-              />
-            ) : (
-              items.map((item) => (
-                <View key={item.id} style={[styles.row, !item.read && styles.rowUnread]}>
-                  <View style={styles.iconCircle}>{renderKindIcon(item.kind)}</View>
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={styles.rowTitle}>{item.title}</Text>
-                    <Text style={styles.rowTime}>{item.time_bucket}</Text>
-                  </View>
-                  {!item.read ? <View style={styles.unreadDot} /> : null}
-                </View>
-              ))
-            )}
-          </ScrollView>
+          <FlatList
+            data={loading ? [] : items}
+            keyExtractor={(item) => item.id}
+            style={styles.list}
+            contentContainerStyle={styles.listContent}
+            initialNumToRender={5}
+            windowSize={5}
+            removeClippedSubviews={Platform.OS !== 'web'}
+            ListHeaderComponent={
+              <>
+                {error ? <ErrorBanner message={error} onRetry={() => void loadNotifications()} /> : null}
+                {loading ? <LoadingSkeleton lines={4} height={44} /> : null}
+              </>
+            }
+            ListEmptyComponent={
+              loading ? null : (
+                <EmptyState
+                  title="All caught up"
+                  description="Follows, likes, comments, and earned badges will show up here."
+                  icon={<Bell size={22} color={theme.colors.textMuted} strokeWidth={1.5} />}
+                />
+              )
+            }
+            renderItem={({ item }) => <NotificationRow item={item} />}
+          />
         </View>
       </View>
     </Modal>

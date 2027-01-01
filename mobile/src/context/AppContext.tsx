@@ -9,6 +9,7 @@ import {
   pingBackend,
   setTokenRefreshHandler,
 } from '@/services/api';
+import { triggerLightHaptic } from '@/services/shareStudio';
 import { MediaUploadError, MediaUploadState, uploadMediaBlobPresigned, uploadMediaPresigned } from '@/services/mediaUpload';
 import {
   isSupabaseAuthConfigured,
@@ -212,6 +213,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const [pendingWelcome, setPendingWelcome] = useState(false);
   const flushingRef = useRef(false);
   const kudosInFlightRef = useRef<Set<string>>(new Set());
+  const bookmarkInFlightRef = useRef<Set<string>>(new Set());
   const [feedPollingActive, setFeedPollingActive] = useState(true);
 
   const dismissPendingReview = useCallback(async (localTripId: string) => {
@@ -1004,6 +1006,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       const target = current.pulse.find((p) => p.id === postId);
       if (!target) return;
       kudosInFlightRef.current.add(postId);
+      void triggerLightHaptic();
       const prevLiked = target.liked_by_me;
       const prevCount = target.kudos_count;
       const nextLiked = !prevLiked;
@@ -1145,19 +1148,67 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const toggleBookmark = useCallback(
     async (questId: string) => {
-      if (state.token && !state.demoMode) {
-        await apiRequest(`/v1/quests/${questId}/bookmark`, { method: 'POST', token: state.token });
+      if (bookmarkInFlightRef.current.has(questId)) return;
+      const current = stateRef.current;
+      const target = current.quests.find((q) => q.id === questId);
+      if (!target) return;
+      bookmarkInFlightRef.current.add(questId);
+      void triggerLightHaptic();
+      const prevBookmarked = Boolean(target.bookmarked);
+      const nextBookmarked = !prevBookmarked;
+
+      const optimisticState: PersistedState = {
+        ...current,
+        quests: current.quests.map((q) =>
+          q.id === questId ? { ...q, bookmarked: nextBookmarked } : q,
+        ),
+        pulse: current.pulse.map((p) =>
+          p.quest_id === questId ? { ...p, bookmarked_by_me: nextBookmarked } : p,
+        ),
+      };
+      stateRef.current = optimisticState;
+      await persist(optimisticState);
+
+      if (current.token && !current.demoMode) {
+        try {
+          await apiRequest(`/v1/quests/${questId}/bookmark`, {
+            method: 'POST',
+            token: current.token,
+          });
+          showToast({
+            kind: 'info',
+            title: nextBookmarked ? 'Quest saved' : 'Removed from saved',
+          });
+        } catch (err) {
+          const latest = stateRef.current;
+          const rolledBackState: PersistedState = {
+            ...latest,
+            quests: latest.quests.map((q) =>
+              q.id === questId ? { ...q, bookmarked: prevBookmarked } : q,
+            ),
+            pulse: latest.pulse.map((p) =>
+              p.quest_id === questId ? { ...p, bookmarked_by_me: prevBookmarked } : p,
+            ),
+          };
+          stateRef.current = rolledBackState;
+          await persist(rolledBackState);
+          showToast({
+            kind: 'error',
+            title: 'Could not update bookmark',
+            description: err instanceof Error ? err.message : 'Please try again.',
+          });
+        } finally {
+          bookmarkInFlightRef.current.delete(questId);
+        }
+      } else {
+        bookmarkInFlightRef.current.delete(questId);
+        showToast({
+          kind: 'info',
+          title: nextBookmarked ? 'Quest saved' : 'Removed from saved',
+        });
       }
-      const nextQuests = state.quests.map((q) =>
-        q.id === questId ? { ...q, bookmarked: !q.bookmarked } : q,
-      );
-      const nextPulse = state.pulse.map((p) =>
-        p.quest_id === questId ? { ...p, bookmarked_by_me: !p.bookmarked_by_me } : p,
-      );
-      await persist({ ...state, quests: nextQuests, pulse: nextPulse });
-      showToast({ kind: 'info', title: 'Quest bookmark updated' });
     },
-    [persist, showToast, state],
+    [persist, showToast],
   );
 
   const createParty = useCallback(

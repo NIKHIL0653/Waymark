@@ -74,7 +74,7 @@ const DEFAULT_VIEW_W = 320;
 const DEFAULT_VIEW_H = 180;
 const DEFAULT_PAD = 22;
 
-export function RoutePolyline({
+export const RoutePolyline = React.memo(function RoutePolyline({
   encodedPolyline,
   points,
   waypoints,
@@ -298,7 +298,7 @@ export function RoutePolyline({
       </Svg>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {

@@ -86,7 +86,7 @@ const styles = StyleSheet.create({
   },
   title: {
     fontFamily: theme.font.serif,
-    color: '#FFFFFF',
+    color: theme.colors.textOnAccent,
     fontSize: 48,
     fontWeight: '500',
     letterSpacing: -0.6,

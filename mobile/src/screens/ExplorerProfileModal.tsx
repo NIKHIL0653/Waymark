@@ -77,7 +77,20 @@ export function ExplorerProfileModal({
   const handleToggleFollow = async () => {
     if (!data || !token || demoMode || followBusy) return;
     setFollowBusy(true);
-    const nextFollowing = !data.is_following;
+    void triggerLightHaptic();
+    const prevFollowing = data.is_following;
+    const prevCount = data.followers_count;
+    const nextFollowing = !prevFollowing;
+    const nextCount = Math.max(0, prevCount + (nextFollowing ? 1 : -1));
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            is_following: nextFollowing,
+            followers_count: nextCount,
+          }
+        : prev,
+    );
     try {
       const target = data.profile.id || data.profile.handle || '';
       const res = await apiRequest<{ following: boolean; follower_count: number }>(
@@ -94,6 +107,15 @@ export function ExplorerProfileModal({
           : prev,
       );
     } catch (err) {
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              is_following: prevFollowing,
+              followers_count: prevCount,
+            }
+          : prev,
+      );
       showToast({
         kind: 'error',
         title: 'Could not update follow',

@@ -65,7 +65,7 @@ export function QuestCompleteModal({
         <View style={styles.header}>
           <View style={styles.headerLeft}>
             <View style={styles.checkCircle}>
-              <Check size={15} color="#FFFFFF" strokeWidth={2.6} />
+              <Check size={15} color={theme.colors.textOnAccent} strokeWidth={2.6} />
             </View>
             <Text style={styles.headerTitle}>Quest complete</Text>
           </View>
@@ -170,7 +170,7 @@ const styles = StyleSheet.create({
     width: 26,
     height: 26,
     borderRadius: 13,
-    backgroundColor: '#16A34A',
+    backgroundColor: theme.colors.success,
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -1,17 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
   Modal,
+  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Flag, Search, ShieldBan, X } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
+import { AppText } from '@/components/ui/AppText';
 import { useToast } from '@/components/ui/ToastProvider';
 import { Avatar } from '@/components/ui/Avatar';
 import { ErrorBanner } from '@/components/ui/StateViews';
@@ -111,7 +112,7 @@ export function UserSearchModal({
         <View style={[styles.sheet, { paddingBottom: Math.max(20, insets.bottom + 12) }]}>
           <View style={styles.grabber} />
           <View style={styles.header}>
-            <Text style={styles.title}>Find explorers</Text>
+            <AppText style={styles.title}>Find explorers</AppText>
             <Pressable onPress={onClose} style={styles.closeBtn} hitSlop={8}>
               <X size={16} color={theme.colors.textPrimary} strokeWidth={1.8} />
             </Pressable>
@@ -131,63 +132,72 @@ export function UserSearchModal({
             />
           </View>
 
-          <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
-            {loading ? (
-              <ActivityIndicator color={theme.colors.accent} style={{ marginVertical: 24 }} />
-            ) : searchError ? (
-              <ErrorBanner message={searchError} onRetry={() => setRetryTick((t) => t + 1)} />
-            ) : query.trim().length === 0 ? (
-              <Text style={styles.empty}>Type a name or handle to discover explorers.</Text>
-            ) : results.length === 0 ? (
-              <Text style={styles.empty}>No explorers found for “{query.trim()}”.</Text>
-            ) : (
-              results.map((user) => {
-                const handle = user.handle ?? '';
-                const isMe = handle === profile?.handle;
-                return (
-                  <View key={user.id} style={styles.row}>
-                    <Pressable
-                      onPress={() => {
-                        const target = handle || user.id;
-                        if (target) setSelectedUserIdentifier(target);
-                      }}
-                      style={({ pressed }) => [styles.userInfoPress, pressed && { opacity: 0.72 }]}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Open ${user.display_name}'s profile`}
-                    >
-                      <Avatar name={user.display_name} size={36} />
-                      <View style={{ flex: 1, gap: 1 }}>
-                        <Text style={styles.name}>{user.display_name}</Text>
-                        <Text style={styles.meta}>
-                          @{handle} · Lv.{user.explorer_level}
-                        </Text>
-                      </View>
-                    </Pressable>
-                    {!isMe && handle ? (
-                      <View style={styles.actions}>
-                        <Pressable
-                          onPress={() => void handleReport(handle)}
-                          hitSlop={6}
-                          accessibilityLabel="Report user"
-                          style={styles.subtleIcon}
-                        >
-                          <Flag size={13} color={theme.colors.textMuted} strokeWidth={1.7} />
-                        </Pressable>
-                        <Pressable
-                          onPress={() => void handleBlock(handle)}
-                          hitSlop={6}
-                          accessibilityLabel="Block user"
-                          style={styles.subtleIcon}
-                        >
-                          <ShieldBan size={13} color={theme.colors.textMuted} strokeWidth={1.7} />
-                        </Pressable>
-                      </View>
-                    ) : null}
-                  </View>
-                );
-              })
-            )}
-          </ScrollView>
+          <FlatList
+            data={loading || searchError || query.trim().length === 0 ? [] : results}
+            keyExtractor={(user) => user.id}
+            style={styles.list}
+            contentContainerStyle={styles.listContent}
+            initialNumToRender={5}
+            windowSize={5}
+            removeClippedSubviews={Platform.OS !== 'web'}
+            keyboardShouldPersistTaps="handled"
+            ListEmptyComponent={
+              loading ? (
+                <ActivityIndicator color={theme.colors.accent} style={{ marginVertical: 24 }} />
+              ) : searchError ? (
+                <ErrorBanner message={searchError} onRetry={() => setRetryTick((t) => t + 1)} />
+              ) : query.trim().length === 0 ? (
+                <AppText style={styles.empty}>Type a name or handle to discover explorers.</AppText>
+              ) : (
+                <AppText style={styles.empty}>No explorers found for “{query.trim()}”.</AppText>
+              )
+            }
+            renderItem={({ item: user }) => {
+              const handle = user.handle ?? '';
+              const isMe = handle === profile?.handle;
+              return (
+                <View style={styles.row}>
+                  <Pressable
+                    onPress={() => {
+                      const target = handle || user.id;
+                      if (target) setSelectedUserIdentifier(target);
+                    }}
+                    style={({ pressed }) => [styles.userInfoPress, pressed && { opacity: 0.72 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open ${user.display_name}'s profile`}
+                  >
+                    <Avatar name={user.display_name} size={36} />
+                    <View style={{ flex: 1, gap: 1 }}>
+                      <AppText style={styles.name}>{user.display_name}</AppText>
+                      <AppText style={styles.meta}>
+                        @{handle} · Lv.{user.explorer_level}
+                      </AppText>
+                    </View>
+                  </Pressable>
+                  {!isMe && handle ? (
+                    <View style={styles.actions}>
+                      <Pressable
+                        onPress={() => void handleReport(handle)}
+                        hitSlop={6}
+                        accessibilityLabel="Report user"
+                        style={styles.subtleIcon}
+                      >
+                        <Flag size={13} color={theme.colors.textMuted} strokeWidth={1.7} />
+                      </Pressable>
+                      <Pressable
+                        onPress={() => void handleBlock(handle)}
+                        hitSlop={6}
+                        accessibilityLabel="Block user"
+                        style={styles.subtleIcon}
+                      >
+                        <ShieldBan size={13} color={theme.colors.textMuted} strokeWidth={1.7} />
+                      </Pressable>
+                    </View>
+                  ) : null}
+                </View>
+              );
+            }}
+          />
         </View>
       </View>
       <ExplorerProfileModal

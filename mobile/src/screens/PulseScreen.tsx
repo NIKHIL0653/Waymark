@@ -1,13 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
+  FlatList,
   Platform,
   Pressable,
   RefreshControl,
   ScrollView,
   Share,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -20,9 +20,11 @@ import {
   ThumbsUp,
 } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
+import { AppText } from '@/components/ui/AppText';
 import { useToast } from '@/components/ui/ToastProvider';
 import { apiRequest } from '@/services/api';
 import { requestAndRegisterPushTokenSoftly } from '@/services/pushNotifications';
+import { triggerLightHaptic } from '@/services/shareStudio';
 import { AppButton } from '@/components/ui/AppButton';
 import { Avatar } from '@/components/ui/Avatar';
 import { Badge, resolveBadgeEmblem, resolveBadgeTier } from '@/components/Badge';
@@ -49,6 +51,376 @@ function isRealPhoto(url: string | null): url is string {
   return false;
 }
 
+type FeedListEntry =
+  | { kind: 'trip'; key: string; trip: TripFeedItemDto }
+  | { kind: 'pulse'; key: string; post: PulsePostModel };
+
+const TripFeedCard = React.memo(function TripFeedCard({
+  trip,
+  isMine,
+  isFollowing,
+  showDivider,
+  onPressAuthor,
+  onToggleFollow,
+  onPressTrip,
+  onPressPhoto,
+  onBlocked,
+}: {
+  trip: TripFeedItemDto;
+  isMine: boolean;
+  isFollowing: boolean;
+  showDivider: boolean;
+  onPressAuthor: (identifier: string) => void;
+  onToggleFollow: (handle: string) => void;
+  onPressTrip: (trip: TripFeedItemDto) => void;
+  onPressPhoto: (photos: LightboxPhoto[], initialIndex: number) => void;
+  onBlocked: () => void;
+}): React.ReactElement {
+  const authorHandle = trip.author_handle ?? '';
+  const firstBadge = trip.earned_badges && trip.earned_badges.length > 0 ? trip.earned_badges[0] : null;
+  const hasMedia = Boolean(trip.feed_polyline) || (trip.media_assets && trip.media_assets.length > 0);
+  const authorTarget = authorHandle || trip.author_id;
+
+  return (
+    <View>
+      <View style={styles.flatPost}>
+        <View style={[styles.postHeader, styles.padX]}>
+          <Pressable
+            onPress={() => {
+              if (authorTarget) onPressAuthor(authorTarget);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`View ${trip.author_name}'s profile`}
+          >
+            <Avatar name={trip.author_name} size={42} />
+          </Pressable>
+          <View style={{ flex: 1, gap: 2 }}>
+            <View style={styles.authorLine}>
+              <Pressable
+                onPress={() => {
+                  if (authorTarget) onPressAuthor(authorTarget);
+                }}
+              >
+                <AppText style={styles.authorName}>{trip.author_name}</AppText>
+              </Pressable>
+              {!isMine && authorHandle ? (
+                <Pressable onPress={() => onToggleFollow(authorHandle)} hitSlop={6}>
+                  <AppText
+                    style={[
+                      styles.followText,
+                      isFollowing && { color: theme.colors.ink400 },
+                    ]}
+                  >
+                    {isFollowing ? 'Following' : 'Follow'}
+                  </AppText>
+                </Pressable>
+              ) : null}
+            </View>
+            <View style={styles.metaLine}>
+              <AppText style={styles.authorMeta} numberOfLines={1}>
+                {trip.started_bucket}
+              </AppText>
+            </View>
+          </View>
+          {!isMine ? (
+            <ReportBlockMenu
+              targetKind="post"
+              targetId={trip.id}
+              targetUserIdentifier={trip.author_id}
+              targetLabel={trip.title}
+              iconSize={20}
+              iconColor={theme.colors.ink400}
+              onBlocked={onBlocked}
+            />
+          ) : null}
+        </View>
+
+        <Pressable
+          onPress={() => onPressTrip(trip)}
+          style={({ pressed }) => [styles.titleRow, styles.padX, pressed && { opacity: 0.78 }]}
+          accessibilityRole="button"
+          accessibilityLabel={`Open trip details for ${trip.title}`}
+        >
+          <View style={styles.titleBlock}>
+            <AppText style={[styles.postTitle, firstBadge && styles.postTitleHighlight]} numberOfLines={2}>
+              {trip.title}
+            </AppText>
+            {trip.description ? (
+              <AppText style={styles.caption} numberOfLines={3}>
+                {trip.description}
+              </AppText>
+            ) : null}
+          </View>
+          {firstBadge ? (
+            <View style={styles.earnedBadgeWrap}>
+              <Badge
+                name={String(firstBadge.name ?? 'Badge')}
+                tier={resolveBadgeTier(String(firstBadge.tier ?? 'bronze'))}
+                emblem={resolveBadgeEmblem(String(firstBadge.emblem_key ?? firstBadge.icon ?? 'footprint'))}
+                assetKey={typeof firstBadge.asset_key === 'string' ? firstBadge.asset_key : null}
+                state="earned"
+                size={64}
+                showLabel={false}
+              />
+            </View>
+          ) : null}
+        </Pressable>
+
+        <View style={[styles.statsRow, styles.padX]}>
+          <View style={styles.statCol}>
+            <AppText style={styles.statLabel}>Distance</AppText>
+            <AppText style={styles.statVal}>
+              {((Number.isFinite(trip.distance_m) ? trip.distance_m : 0) / 1000).toFixed(2)} km
+            </AppText>
+          </View>
+          <View style={styles.statCol}>
+            <AppText style={styles.statLabel}>Elevation</AppText>
+            <AppText style={styles.statVal}>
+              {Math.round(Number.isFinite(trip.elevation_gain_m) ? trip.elevation_gain_m : 0)} m
+            </AppText>
+          </View>
+          {firstBadge ? (
+            <View style={[styles.statCol, styles.achievementCol]}>
+              <AppText style={styles.statLabel}>Badge</AppText>
+              <AppText style={styles.achievementVal} numberOfLines={1}>
+                Earned
+              </AppText>
+            </View>
+          ) : null}
+        </View>
+
+        {hasMedia ? (
+          <TripMediaCarousel
+            encodedPolyline={trip.feed_polyline}
+            mapSnapshotUrl={trip.map_snapshot_url}
+            mediaAssets={trip.media_assets}
+            height={250}
+            accessibilityLabel={`Route preview for ${trip.title}`}
+            onPressPhoto={onPressPhoto}
+          />
+        ) : null}
+
+        <View style={[styles.kudosRow, styles.padX]}>
+          <View style={styles.kudosDots}>
+            <View style={[styles.kudosDot, { backgroundColor: theme.colors.purple200 }]} />
+            <View style={[styles.kudosDot, { backgroundColor: theme.colors.border, marginLeft: -6 }]} />
+            <View style={[styles.kudosDot, { backgroundColor: theme.colors.purple300, marginLeft: -6 }]} />
+          </View>
+          <AppText style={styles.kudosText}>
+            {trip.like_count === 0 ? 'Be first to give kudos' : `${trip.like_count} gave kudos`}
+          </AppText>
+        </View>
+      </View>
+      {showDivider ? <View style={styles.sectionDivider} /> : null}
+    </View>
+  );
+});
+
+const PulseFeedCard = React.memo(function PulseFeedCard({
+  post,
+  isMine,
+  isFollowing,
+  showDivider,
+  questMatchTier,
+  questMatchIcon,
+  displayBadgeName,
+  isCompleted,
+  cleanProgress,
+  visitedList,
+  onPressAuthor,
+  onToggleFollow,
+  onPressKudos,
+  onPressComment,
+  onPressShare,
+  onPressPhoto,
+  onBlocked,
+}: {
+  post: PulsePostModel;
+  isMine: boolean;
+  isFollowing: boolean;
+  showDivider: boolean;
+  questMatchTier: string;
+  questMatchIcon: string;
+  displayBadgeName: string;
+  isCompleted: boolean;
+  cleanProgress: string;
+  visitedList: string;
+  onPressAuthor: (handle: string) => void;
+  onToggleFollow: (handle: string) => void;
+  onPressKudos: (postId: string) => void;
+  onPressComment: (post: PulsePostModel) => void;
+  onPressShare: (post: PulsePostModel) => void;
+  onPressPhoto: (photos: LightboxPhoto[], initialIndex: number) => void;
+  onBlocked: () => void;
+}): React.ReactElement {
+  const photoUrl = isRealPhoto(post.image_url) ? post.image_url : null;
+
+  return (
+    <View>
+      <View style={styles.flatPost}>
+        <View style={[styles.postHeader, styles.padX]}>
+          <Pressable
+            onPress={() => onPressAuthor(post.author_handle)}
+            accessibilityRole="button"
+            accessibilityLabel={`View ${post.author_name}'s profile`}
+          >
+            <Avatar name={post.author_name} size={42} />
+          </Pressable>
+          <View style={{ flex: 1, gap: 2 }}>
+            <View style={styles.authorLine}>
+              <Pressable onPress={() => onPressAuthor(post.author_handle)}>
+                <AppText style={styles.authorName}>{post.author_name}</AppText>
+              </Pressable>
+              {!isMine ? (
+                <Pressable onPress={() => onToggleFollow(post.author_handle)} hitSlop={6}>
+                  <AppText
+                    style={[
+                      styles.followText,
+                      isFollowing && { color: theme.colors.ink400 },
+                    ]}
+                  >
+                    {isFollowing ? 'Following' : 'Follow'}
+                  </AppText>
+                </Pressable>
+              ) : null}
+            </View>
+            <View style={styles.metaLine}>
+              <BadgeIcon name={post.badge_icon} size={12} color={theme.colors.ink400} />
+              <AppText style={styles.authorMeta} numberOfLines={1}>
+                {post.posted_bucket} · {post.region}
+              </AppText>
+            </View>
+          </View>
+
+          {!isMine ? (
+            <ReportBlockMenu
+              targetKind="post"
+              targetId={post.id}
+              targetUserIdentifier={post.author_handle}
+              targetLabel={post.spot_name}
+              iconSize={20}
+              iconColor={theme.colors.ink400}
+              onBlocked={onBlocked}
+            />
+          ) : null}
+        </View>
+
+        <View style={[styles.titleRow, styles.padX]}>
+          <View style={styles.titleBlock}>
+            <AppText
+              style={[styles.postTitle, isCompleted && styles.postTitleHighlight]}
+              numberOfLines={2}
+            >
+              {post.quest_title || post.spot_name}
+            </AppText>
+            <AppText style={styles.visitedSpots} numberOfLines={3}>
+              {visitedList}
+            </AppText>
+            {post.caption &&
+            !post.caption.startsWith('Verified check-in at ') &&
+            !post.caption.startsWith('Completed ') ? (
+              <AppText style={styles.caption} numberOfLines={3}>
+                {post.caption}
+              </AppText>
+            ) : null}
+          </View>
+          {isCompleted ? (
+            <View style={styles.earnedBadgeWrap}>
+              <Badge
+                name={displayBadgeName}
+                tier={resolveBadgeTier(questMatchTier)}
+                emblem={resolveBadgeEmblem(questMatchIcon)}
+                state="earned"
+                size={64}
+                showLabel={false}
+              />
+            </View>
+          ) : null}
+        </View>
+
+        <View style={[styles.statsRow, styles.padX]}>
+          <View style={styles.statCol}>
+            <AppText style={styles.statLabel}>Points</AppText>
+            <AppText style={styles.statVal}>+{post.points_awarded} pts</AppText>
+          </View>
+          <View style={styles.statCol}>
+            <AppText style={styles.statLabel}>Elevation</AppText>
+            <AppText style={styles.statVal}>{post.elevation_label}</AppText>
+          </View>
+          <View style={styles.statCol}>
+            <AppText style={styles.statLabel}>Stops</AppText>
+            <AppText style={styles.statVal}>{cleanProgress}</AppText>
+          </View>
+          {isCompleted ? (
+            <View style={[styles.statCol, styles.achievementCol]}>
+              <AppText style={styles.statLabel}>Badge</AppText>
+              <AppText style={styles.achievementVal} numberOfLines={1}>
+                Earned
+              </AppText>
+            </View>
+          ) : null}
+        </View>
+
+        {photoUrl || (post.route_points && post.route_points.length >= 2) ? (
+          <TripMediaCarousel
+            points={post.route_points as Array<[number, number]> | undefined}
+            fallbackPhotoUrl={photoUrl}
+            height={250}
+            accessibilityLabel={`Route preview for ${post.spot_name}`}
+            onPressPhoto={onPressPhoto}
+          />
+        ) : null}
+
+        <View style={[styles.kudosRow, styles.padX]}>
+          <View style={styles.kudosDots}>
+            <View style={[styles.kudosDot, { backgroundColor: theme.colors.purple200 }]} />
+            <View style={[styles.kudosDot, { backgroundColor: theme.colors.border, marginLeft: -6 }]} />
+            <View style={[styles.kudosDot, { backgroundColor: theme.colors.purple300, marginLeft: -6 }]} />
+          </View>
+          <AppText style={styles.kudosText}>
+            {post.kudos_count === 0
+              ? 'Be first to give kudos'
+              : `${post.kudos_count} gave kudos`}
+          </AppText>
+        </View>
+
+        <View style={styles.actionsBar}>
+          <Pressable
+            onPress={() => onPressKudos(post.id)}
+            style={({ pressed }) => [styles.actionSlot, pressed && { opacity: 0.6 }]}
+            accessibilityLabel="Give kudos"
+          >
+            <ThumbsUp
+              size={21}
+              color={post.liked_by_me ? theme.colors.purple500 : theme.colors.ink900}
+              fill={post.liked_by_me ? theme.colors.purple500 : 'transparent'}
+              strokeWidth={1.75}
+            />
+          </Pressable>
+
+          <Pressable
+            onPress={() => onPressComment(post)}
+            style={({ pressed }) => [styles.actionSlot, pressed && { opacity: 0.6 }]}
+            accessibilityLabel="Comments"
+          >
+            <MessageSquare size={21} color={theme.colors.ink900} strokeWidth={1.75} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => onPressShare(post)}
+            style={({ pressed }) => [styles.actionSlot, pressed && { opacity: 0.6 }]}
+            accessibilityLabel="Share"
+          >
+            <ShareIcon size={20} color={theme.colors.ink900} strokeWidth={1.75} />
+          </Pressable>
+        </View>
+      </View>
+
+      {showDivider ? <View style={styles.sectionDivider} /> : null}
+    </View>
+  );
+});
+
 export function PulseScreen({
   onPressCheckIn,
 }: {
@@ -73,6 +445,9 @@ export function PulseScreen({
   const [storyViewerOpen, setStoryViewerOpen] = useState(false);
   const [storyIndex, setStoryIndex] = useState(0);
   const [followedHandles, setFollowedHandles] = useState<string[]>([]);
+  const followedHandlesRef = useRef<string[]>(followedHandles);
+  followedHandlesRef.current = followedHandles;
+  const followInFlightRef = useRef<Set<string>>(new Set());
   const [unreadNotifications, setUnreadNotifications] = useState(0);
 
   const loadUnreadNotifications = useCallback(() => {
@@ -125,28 +500,54 @@ export function PulseScreen({
 
   const topBarHeight = Math.max(12, insets.top + 6) + 52;
 
-  const toggleFollow = async (handle: string) => {
-    const alreadyFollowing = followedHandles.includes(handle);
-    setFollowedHandles((prev) =>
-      alreadyFollowing ? prev.filter((h) => h !== handle) : [...prev, handle],
-    );
-    if (!token || demoMode) return;
-    try {
-      await apiRequest<{ following: boolean }>(`/v1/users/${handle}/follow`, {
-        method: alreadyFollowing ? 'DELETE' : 'POST',
-        token,
+  const toggleFollow = useCallback(
+    async (handle: string) => {
+      if (followInFlightRef.current.has(handle)) return;
+      followInFlightRef.current.add(handle);
+      void triggerLightHaptic();
+      const alreadyFollowing = followedHandlesRef.current.includes(handle);
+      setFollowedHandles((prev) => {
+        const next = alreadyFollowing ? prev.filter((h) => h !== handle) : [...prev, handle];
+        followedHandlesRef.current = next;
+        return next;
       });
-      if (!alreadyFollowing) {
-        void requestAndRegisterPushTokenSoftly(token);
+      if (!token || demoMode) {
+        followInFlightRef.current.delete(handle);
+        return;
       }
-    } catch (err) {
-      setFollowedHandles((prev) =>
-        alreadyFollowing ? [...prev, handle] : prev.filter((h) => h !== handle),
-      );
-      const msg = err instanceof Error ? err.message : 'Please try again.';
-      showToast({ kind: 'error', title: 'Could not update follow', description: msg });
-    }
-  };
+      try {
+        await apiRequest<{ following: boolean }>(`/v1/users/${handle}/follow`, {
+          method: alreadyFollowing ? 'DELETE' : 'POST',
+          token,
+        });
+        if (!alreadyFollowing) {
+          void requestAndRegisterPushTokenSoftly(token);
+        }
+      } catch (err) {
+        setFollowedHandles((prev) => {
+          const next = alreadyFollowing
+            ? prev.includes(handle)
+              ? prev
+              : [...prev, handle]
+            : prev.filter((h) => h !== handle);
+          followedHandlesRef.current = next;
+          return next;
+        });
+        const msg = err instanceof Error ? err.message : 'Please try again.';
+        showToast({ kind: 'error', title: 'Could not update follow', description: msg });
+      } finally {
+        followInFlightRef.current.delete(handle);
+      }
+    },
+    [demoMode, showToast, token],
+  );
+
+  const handleToggleFollow = useCallback(
+    (handle: string) => {
+      void toggleFollow(handle);
+    },
+    [toggleFollow],
+  );
 
   // Full flat list of 24h status stories (real live statuses only)
   const allRecentStories = useMemo(() => stories, [stories]);
@@ -174,30 +575,81 @@ export function PulseScreen({
     }
   };
 
-  const handleSharePost = async (post: PulsePostModel) => {
-    const shareText = `${post.author_name} completed ${post.spot_name} (${post.elevation_label}, +${post.points_awarded} pts) on Waymark.`;
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
+  const handleSharePost = useCallback(
+    async (post: PulsePostModel) => {
+      const shareText = `${post.author_name} completed ${post.spot_name} (${post.elevation_label}, +${post.points_awarded} pts) on Waymark.`;
+      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
+        try {
+          await navigator.clipboard.writeText(shareText);
+          showToast({ kind: 'success', title: 'Copied share text', description: 'Ready to paste anywhere.' });
+          return;
+        } catch {
+          // Fall through to Share.share
+        }
+      }
       try {
-        await navigator.clipboard.writeText(shareText);
-        showToast({ kind: 'success', title: 'Copied share text', description: 'Ready to paste anywhere.' });
-        return;
+        await Share.share({ message: shareText });
       } catch {
-        // Fall through to Share.share
+        // cancelled
+      }
+    },
+    [showToast],
+  );
+
+  const handlePressShare = useCallback(
+    (post: PulsePostModel) => {
+      void handleSharePost(post);
+    },
+    [handleSharePost],
+  );
+
+  const handlePressKudos = useCallback(
+    (postId: string) => {
+      void toggleKudos(postId).catch((err) => {
+        showToast({
+          kind: 'error',
+          title: 'Could not update like',
+          description: err instanceof Error ? err.message : 'Please try again.',
+        });
+      });
+    },
+    [showToast, toggleKudos],
+  );
+
+  const handlePressPhoto = useCallback((photos: LightboxPhoto[], initialIndex: number) => {
+    setLightboxState({ photos, initialIndex });
+  }, []);
+
+  const handleBlockedRefresh = useCallback(() => {
+    void refreshFeed();
+  }, [refreshFeed]);
+
+  const feedItems = useMemo<FeedListEntry[]>(() => {
+    const tripIds = new Set(tripFeed.map((t) => t.id));
+    const entries: FeedListEntry[] = tripFeed.map((trip) => ({
+      kind: 'trip',
+      key: `trip-${trip.id}`,
+      trip,
+    }));
+    for (const post of pulse) {
+      if (!tripIds.has(post.id)) {
+        entries.push({ kind: 'pulse', key: `pulse-${post.id}`, post });
       }
     }
-    try {
-      await Share.share({ message: shareText });
-    } catch {
-      // cancelled
-    }
-  };
+    return entries;
+  }, [pulse, tripFeed]);
 
   return (
     <View style={styles.root}>
-      {/* Scrollable Flat Feed (scrolls behind blurred floating top bar) */}
-      <ScrollView
+      {/* Virtualized Flat Feed (scrolls behind top bar) */}
+      <FlatList
+        data={feedItems}
+        keyExtractor={(entry) => entry.key}
         contentContainerStyle={[styles.scroll, { paddingTop: topBarHeight + 6 }]}
         showsVerticalScrollIndicator={false}
+        initialNumToRender={5}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS !== 'web'}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -206,243 +658,119 @@ export function PulseScreen({
             progressViewOffset={topBarHeight}
           />
         }
-      >
-        {/* 24h Status / Stories Strip (always shows compact "Your status" invite + opted-in stories) */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.storiesRow}
-        >
-          <Pressable
-            onPress={onPressCheckIn}
-            style={({ pressed }) => [styles.storyItem, pressed && { opacity: 0.72 }]}
-            accessibilityRole="button"
-            accessibilityLabel="Share your last completed quest to Status"
-          >
-            <View style={styles.addTile}>
-              <Plus size={20} color={theme.colors.accent} strokeWidth={2} />
-            </View>
-            <Text style={styles.storyLabel} numberOfLines={1}>
-              Your status
-            </Text>
-          </Pressable>
-
-          {storyUsers.map(({ first: item, count }, idx) => (
-            <Pressable
-              key={item.author_handle}
-              onPress={() => {
-                setStoryIndex(idx);
-                setStoryViewerOpen(true);
-              }}
-              style={({ pressed }) => [styles.storyItem, pressed && { opacity: 0.72 }]}
-              accessibilityRole="button"
-              accessibilityLabel={`View ${item.author_name}'s status`}
+        ListHeaderComponent={
+          <>
+            {/* 24h Status / Stories Strip (always shows compact "Your status" invite + opted-in stories) */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.storiesRow}
             >
-              <View style={{ position: 'relative' }}>
-                <Avatar name={item.author_name} size={48} ring ringColor={theme.colors.accent} />
-                {count > 1 ? (
-                  <View style={styles.storyCountBadge}>
-                    <Text style={styles.storyCountText}>{count}</Text>
-                  </View>
-                ) : null}
-              </View>
-              <Text style={styles.storyLabel} numberOfLines={1}>
-                {item.author_handle === profile?.handle ? 'You' : item.author_name.split(' ')[0]}
-              </Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-
-        <View style={styles.sectionDivider} />
-
-        {/* Loading skeleton */}
-        {refreshing && tripFeed.length === 0 && pulse.length === 0 ? (
-          <View style={styles.flatPost}>
-            <View style={styles.padX}>
-              <SkeletonShimmer height={18} width="55%" />
-              <SkeletonShimmer height={28} width="80%" style={{ marginTop: 10 }} />
-            </View>
-            <SkeletonShimmer height={220} borderRadius={0} />
-          </View>
-        ) : null}
-
-        {/* Empty State — Day-1 starter quest or Free Walk CTA */}
-        {!refreshing && tripFeed.length === 0 && pulse.length === 0 ? (
-          <View style={styles.emptyWrap}>
-            <Text style={styles.emptyTitle}>Start your first walk</Text>
-            <Text style={styles.emptySub}>
-              {quests[0]
-                ? `Try starter quest "${quests[0].title}" or record a free walk anywhere.`
-                : 'Record a free walk anywhere — no quest required.'}
-            </Text>
-            {onPressCheckIn ? (
-              <AppButton
-                label="Record your first walk"
-                variant="primary"
+              <Pressable
                 onPress={onPressCheckIn}
-              />
-            ) : null}
-          </View>
-        ) : null}
-
-        {/* Canonical Recorded Trips (accurate feed_polyline + static street map + attached media) */}
-        {tripFeed.map((trip, idx) => {
-          const authorHandle = trip.author_handle ?? '';
-          const isMine = trip.author_id === profile?.id || (authorHandle !== '' && authorHandle === profile?.handle);
-          const isFollowing = authorHandle !== '' && followedHandles.includes(authorHandle);
-          const firstBadge = trip.earned_badges && trip.earned_badges.length > 0 ? trip.earned_badges[0] : null;
-          const hasMedia = Boolean(trip.feed_polyline) || (trip.media_assets && trip.media_assets.length > 0);
-          return (
-            <View key={`trip-${trip.id}`}>
-              <View style={styles.flatPost}>
-                <View style={[styles.postHeader, styles.padX]}>
-                  <Pressable
-                    onPress={() => {
-                      const target = authorHandle || trip.author_id;
-                      if (target) setSelectedAuthorHandle(target);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`View ${trip.author_name}'s profile`}
-                  >
-                    <Avatar name={trip.author_name} size={42} />
-                  </Pressable>
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <View style={styles.authorLine}>
-                      <Pressable
-                        onPress={() => {
-                          const target = authorHandle || trip.author_id;
-                          if (target) setSelectedAuthorHandle(target);
-                        }}
-                      >
-                        <Text style={styles.authorName}>{trip.author_name}</Text>
-                      </Pressable>
-                      {!isMine && authorHandle ? (
-                        <Pressable onPress={() => void toggleFollow(authorHandle)} hitSlop={6}>
-                          <Text
-                            style={[
-                              styles.followText,
-                              isFollowing && { color: theme.colors.ink400 },
-                            ]}
-                          >
-                            {isFollowing ? 'Following' : 'Follow'}
-                          </Text>
-                        </Pressable>
-                      ) : null}
-                    </View>
-                    <View style={styles.metaLine}>
-                      <Text style={styles.authorMeta} numberOfLines={1}>
-                        {trip.started_bucket}
-                      </Text>
-                    </View>
-                  </View>
-                  {!isMine ? (
-                    <ReportBlockMenu
-                      targetKind="post"
-                      targetId={trip.id}
-                      targetUserIdentifier={trip.author_id}
-                      targetLabel={trip.title}
-                      iconSize={20}
-                      iconColor={theme.colors.ink400}
-                      onBlocked={() => {
-                        void refreshFeed();
-                      }}
-                    />
-                  ) : null}
+                style={({ pressed }) => [styles.storyItem, pressed && { opacity: 0.72 }]}
+                accessibilityRole="button"
+                accessibilityLabel="Share your last completed quest to Status"
+              >
+                <View style={styles.addTile}>
+                  <Plus size={20} color={theme.colors.accent} strokeWidth={2} />
                 </View>
+                <AppText style={styles.storyLabel} numberOfLines={1}>
+                  Your status
+                </AppText>
+              </Pressable>
 
+              {storyUsers.map(({ first: item, count }, idx) => (
                 <Pressable
-                  onPress={() => setSelectedTrip(trip)}
-                  style={({ pressed }) => [styles.titleRow, styles.padX, pressed && { opacity: 0.78 }]}
+                  key={item.author_handle}
+                  onPress={() => {
+                    setStoryIndex(idx);
+                    setStoryViewerOpen(true);
+                  }}
+                  style={({ pressed }) => [styles.storyItem, pressed && { opacity: 0.72 }]}
                   accessibilityRole="button"
-                  accessibilityLabel={`Open trip details for ${trip.title}`}
+                  accessibilityLabel={`View ${item.author_name}'s status`}
                 >
-                  <View style={styles.titleBlock}>
-                    <Text style={[styles.postTitle, firstBadge && styles.postTitleHighlight]} numberOfLines={2}>
-                      {trip.title}
-                    </Text>
-                    {trip.description ? (
-                      <Text style={styles.caption} numberOfLines={3}>
-                        {trip.description}
-                      </Text>
+                  <View style={{ position: 'relative' }}>
+                    <Avatar name={item.author_name} size={48} ring ringColor={theme.colors.accent} />
+                    {count > 1 ? (
+                      <View style={styles.storyCountBadge}>
+                        <AppText style={styles.storyCountText}>{count}</AppText>
+                      </View>
                     ) : null}
                   </View>
-                  {firstBadge ? (
-                    <View style={styles.earnedBadgeWrap}>
-                      <Badge
-                        name={String(firstBadge.name ?? 'Badge')}
-                        tier={resolveBadgeTier(String(firstBadge.tier ?? 'bronze'))}
-                        emblem={resolveBadgeEmblem(String(firstBadge.emblem_key ?? firstBadge.icon ?? 'footprint'))}
-                        assetKey={typeof firstBadge.asset_key === 'string' ? firstBadge.asset_key : null}
-                        state="earned"
-                        size={64}
-                        showLabel={false}
-                      />
-                    </View>
-                  ) : null}
+                  <AppText style={styles.storyLabel} numberOfLines={1}>
+                    {item.author_handle === profile?.handle ? 'You' : item.author_name.split(' ')[0]}
+                  </AppText>
                 </Pressable>
+              ))}
+            </ScrollView>
 
-                <View style={[styles.statsRow, styles.padX]}>
-                  <View style={styles.statCol}>
-                    <Text style={styles.statLabel}>Distance</Text>
-                    <Text style={styles.statVal}>
-                      {((Number.isFinite(trip.distance_m) ? trip.distance_m : 0) / 1000).toFixed(2)} km
-                    </Text>
-                  </View>
-                  <View style={styles.statCol}>
-                    <Text style={styles.statLabel}>Elevation</Text>
-                    <Text style={styles.statVal}>
-                      {Math.round(Number.isFinite(trip.elevation_gain_m) ? trip.elevation_gain_m : 0)} m
-                    </Text>
-                  </View>
-                  {firstBadge ? (
-                    <View style={[styles.statCol, styles.achievementCol]}>
-                      <Text style={styles.statLabel}>Badge</Text>
-                      <Text style={styles.achievementVal} numberOfLines={1}>
-                        Earned
-                      </Text>
-                    </View>
-                  ) : null}
+            <View style={styles.sectionDivider} />
+
+            {/* Loading skeleton */}
+            {refreshing && feedItems.length === 0 ? (
+              <View style={styles.flatPost}>
+                <View style={styles.padX}>
+                  <SkeletonShimmer height={18} width="55%" />
+                  <SkeletonShimmer height={28} width="80%" style={{ marginTop: 10 }} />
                 </View>
-
-                {hasMedia ? (
-                  <TripMediaCarousel
-                    encodedPolyline={trip.feed_polyline}
-                    mapSnapshotUrl={trip.map_snapshot_url}
-                    mediaAssets={trip.media_assets}
-                    height={250}
-                    accessibilityLabel={`Route preview for ${trip.title}`}
-                    onPressPhoto={(photos, initialIndex) =>
-                      setLightboxState({ photos, initialIndex })
-                    }
-                  />
-                ) : null}
-
-                <View style={[styles.kudosRow, styles.padX]}>
-                  <View style={styles.kudosDots}>
-                    <View style={[styles.kudosDot, { backgroundColor: '#DDD6FE' }]} />
-                    <View style={[styles.kudosDot, { backgroundColor: '#E4E2EA', marginLeft: -6 }]} />
-                    <View style={[styles.kudosDot, { backgroundColor: '#C4B5FD', marginLeft: -6 }]} />
-                  </View>
-                  <Text style={styles.kudosText}>
-                    {trip.like_count === 0 ? 'Be first to give kudos' : `${trip.like_count} gave kudos`}
-                  </Text>
-                </View>
+                <SkeletonShimmer height={220} borderRadius={0} />
               </View>
-              {idx < tripFeed.length - 1 || pulse.length > 0 ? <View style={styles.sectionDivider} /> : null}
+            ) : null}
+          </>
+        }
+        ListEmptyComponent={
+          refreshing ? null : (
+            <View style={styles.emptyWrap}>
+              <AppText style={styles.emptyTitle}>Start your first walk</AppText>
+              <AppText style={styles.emptySub}>
+                {quests[0]
+                  ? `Try starter quest "${quests[0].title}" or record a free walk anywhere.`
+                  : 'Record a free walk anywhere — no quest required.'}
+              </AppText>
+              {onPressCheckIn ? (
+                <AppButton
+                  label="Record your first walk"
+                  variant="primary"
+                  onPress={onPressCheckIn}
+                />
+              ) : null}
             </View>
-          );
-        })}
+          )
+        }
+        renderItem={({ item: entry, index }) => {
+          const showDivider = index < feedItems.length - 1;
+          if (entry.kind === 'trip') {
+            const authorHandle = entry.trip.author_handle ?? '';
+            const isMine =
+              entry.trip.author_id === profile?.id ||
+              (authorHandle !== '' && authorHandle === profile?.handle);
+            const isFollowing = authorHandle !== '' && followedHandles.includes(authorHandle);
+            return (
+              <TripFeedCard
+                trip={entry.trip}
+                isMine={isMine}
+                isFollowing={isFollowing}
+                showDivider={showDivider}
+                onPressAuthor={setSelectedAuthorHandle}
+                onToggleFollow={handleToggleFollow}
+                onPressTrip={setSelectedTrip}
+                onPressPhoto={handlePressPhoto}
+                onBlocked={handleBlockedRefresh}
+              />
+            );
+          }
 
-        {/* Flat, Card-Free Posts (Strava Style — legacy Pulse posts not duplicated by canonical Trips) */}
-        {pulse
-          .filter((post) => !tripFeed.some((t) => t.id === post.id))
-          .map((post, idx) => {
-          const photoUrl = isRealPhoto(post.image_url) ? post.image_url : null;
+          const { post } = entry;
           const cleanProgress = post.quest_progress.replace(' cleared', '');
           const [clearedNum, totalNum] = cleanProgress.split('/').map((n) => Number(n.trim()));
           const isCompleted =
             Boolean(post.quest_completed) ||
-            (Number.isFinite(clearedNum) && Number.isFinite(totalNum) && totalNum > 0 && clearedNum >= totalNum);
+            (Number.isFinite(clearedNum) &&
+              Number.isFinite(totalNum) &&
+              totalNum > 0 &&
+              clearedNum >= totalNum);
           const visitedList =
             post.visited_spots && post.visited_spots.length > 0
               ? post.visited_spots.join(' · ')
@@ -453,195 +781,32 @@ export function PulseScreen({
           const isFollowing = followedHandles.includes(post.author_handle);
 
           return (
-            <View key={post.id}>
-              <View style={styles.flatPost}>
-                {/* Header (clean — no tag pill next to author name) */}
-                <View style={[styles.postHeader, styles.padX]}>
-                  <Pressable
-                    onPress={() => setSelectedAuthorHandle(post.author_handle)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`View ${post.author_name}'s profile`}
-                  >
-                    <Avatar name={post.author_name} size={42} />
-                  </Pressable>
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <View style={styles.authorLine}>
-                      <Pressable onPress={() => setSelectedAuthorHandle(post.author_handle)}>
-                        <Text style={styles.authorName}>{post.author_name}</Text>
-                      </Pressable>
-                      {!isMine ? (
-                        <Pressable onPress={() => void toggleFollow(post.author_handle)} hitSlop={6}>
-                          <Text
-                            style={[
-                              styles.followText,
-                              isFollowing && { color: theme.colors.ink400 },
-                            ]}
-                          >
-                            {isFollowing ? 'Following' : 'Follow'}
-                          </Text>
-                        </Pressable>
-                      ) : null}
-                    </View>
-                    <View style={styles.metaLine}>
-                      <BadgeIcon name={post.badge_icon} size={12} color={theme.colors.ink400} />
-                      <Text style={styles.authorMeta} numberOfLines={1}>
-                        {post.posted_bucket} · {post.region}
-                      </Text>
-                    </View>
-                  </View>
-
-                  {!isMine ? (
-                    <ReportBlockMenu
-                      targetKind="post"
-                      targetId={post.id}
-                      targetUserIdentifier={post.author_handle}
-                      targetLabel={post.spot_name}
-                      iconSize={20}
-                      iconColor={theme.colors.ink400}
-                      onBlocked={() => {
-                        void refreshFeed();
-                      }}
-                    />
-                  ) : null}
-                </View>
-
-                {/* Title, Visited Locations & Completion Badge (Strava-style row, zero overlap) */}
-                <View style={[styles.titleRow, styles.padX]}>
-                  <View style={styles.titleBlock}>
-                    <Text
-                      style={[styles.postTitle, isCompleted && styles.postTitleHighlight]}
-                      numberOfLines={2}
-                    >
-                      {post.quest_title || post.spot_name}
-                    </Text>
-                    <Text style={styles.visitedSpots} numberOfLines={3}>
-                      {visitedList}
-                    </Text>
-                    {post.caption &&
-                    !post.caption.startsWith('Verified check-in at ') &&
-                    !post.caption.startsWith('Completed ') ? (
-                      <Text style={styles.caption} numberOfLines={3}>
-                        {post.caption}
-                      </Text>
-                    ) : null}
-                  </View>
-                  {isCompleted ? (
-                    <View style={styles.earnedBadgeWrap}>
-                      <Badge
-                        name={displayBadgeName}
-                        tier={
-                          questMatch
-                            ? resolveBadgeTier(questMatch.badge.tier ?? questMatch.badge.rarity)
-                            : 'bronze'
-                        }
-                        emblem={resolveBadgeEmblem(
-                          questMatch ? questMatch.badge.icon : post.badge_icon,
-                        )}
-                        state="earned"
-                        size={64}
-                        showLabel={false}
-                      />
-                    </View>
-                  ) : null}
-                </View>
-
-                {/* Flat Left-Aligned Stats Row + Achievement on Right (Strava layout) */}
-                <View style={[styles.statsRow, styles.padX]}>
-                  <View style={styles.statCol}>
-                    <Text style={styles.statLabel}>Points</Text>
-                    <Text style={styles.statVal}>+{post.points_awarded} pts</Text>
-                  </View>
-                  <View style={styles.statCol}>
-                    <Text style={styles.statLabel}>Elevation</Text>
-                    <Text style={styles.statVal}>{post.elevation_label}</Text>
-                  </View>
-                  <View style={styles.statCol}>
-                    <Text style={styles.statLabel}>Stops</Text>
-                    <Text style={styles.statVal}>{cleanProgress}</Text>
-                  </View>
-                  {isCompleted ? (
-                    <View style={[styles.statCol, styles.achievementCol]}>
-                      <Text style={styles.statLabel}>Badge</Text>
-                      <Text style={styles.achievementVal} numberOfLines={1}>
-                        Earned
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-
-                {/* Full-Bleed Edge-to-Edge Media Carousel (slide 0 = route, then attached photos) */}
-                {photoUrl || (post.route_points && post.route_points.length >= 2) ? (
-                  <TripMediaCarousel
-                    points={post.route_points as Array<[number, number]> | undefined}
-                    fallbackPhotoUrl={photoUrl}
-                    height={250}
-                    accessibilityLabel={`Route preview for ${post.spot_name}`}
-                    onPressPhoto={(photos, initialIndex) =>
-                      setLightboxState({ photos, initialIndex })
-                    }
-                  />
-                ) : null}
-
-                {/* Kudos Social Proof Row */}
-                <View style={[styles.kudosRow, styles.padX]}>
-                  <View style={styles.kudosDots}>
-                    <View style={[styles.kudosDot, { backgroundColor: '#DDD6FE' }]} />
-                    <View style={[styles.kudosDot, { backgroundColor: '#E4E2EA', marginLeft: -6 }]} />
-                    <View style={[styles.kudosDot, { backgroundColor: '#C4B5FD', marginLeft: -6 }]} />
-                  </View>
-                  <Text style={styles.kudosText}>
-                    {post.kudos_count === 0
-                      ? 'Be first to give kudos'
-                      : `${post.kudos_count} gave kudos`}
-                  </Text>
-                </View>
-
-                {/* 3 Equal-Width Flat Action Icons */}
-                <View style={styles.actionsBar}>
-                  <Pressable
-                    onPress={() => {
-                      void toggleKudos(post.id).catch((err) => {
-                        showToast({
-                          kind: 'error',
-                          title: 'Could not update like',
-                          description: err instanceof Error ? err.message : 'Please try again.',
-                        });
-                      });
-                    }}
-                    style={({ pressed }) => [styles.actionSlot, pressed && { opacity: 0.6 }]}
-                    accessibilityLabel="Give kudos"
-                  >
-                    <ThumbsUp
-                      size={21}
-                      color={post.liked_by_me ? theme.colors.purple500 : theme.colors.ink900}
-                      fill={post.liked_by_me ? theme.colors.purple500 : 'transparent'}
-                      strokeWidth={1.75}
-                    />
-                  </Pressable>
-
-                  <Pressable
-                    onPress={() => setCommentPost(post)}
-                    style={({ pressed }) => [styles.actionSlot, pressed && { opacity: 0.6 }]}
-                    accessibilityLabel="Comments"
-                  >
-                    <MessageSquare size={21} color={theme.colors.ink900} strokeWidth={1.75} />
-                  </Pressable>
-
-                  <Pressable
-                    onPress={() => void handleSharePost(post)}
-                    style={({ pressed }) => [styles.actionSlot, pressed && { opacity: 0.6 }]}
-                    accessibilityLabel="Share"
-                  >
-                    <ShareIcon size={20} color={theme.colors.ink900} strokeWidth={1.75} />
-                  </Pressable>
-                </View>
-              </View>
-
-              {idx < pulse.length - 1 ? <View style={styles.sectionDivider} /> : null}
-            </View>
+            <PulseFeedCard
+              post={post}
+              isMine={isMine}
+              isFollowing={isFollowing}
+              showDivider={showDivider}
+              questMatchTier={
+                questMatch
+                  ? resolveBadgeTier(questMatch.badge.tier ?? questMatch.badge.rarity)
+                  : 'bronze'
+              }
+              questMatchIcon={questMatch ? questMatch.badge.icon : post.badge_icon}
+              displayBadgeName={displayBadgeName}
+              isCompleted={isCompleted}
+              cleanProgress={cleanProgress}
+              visitedList={visitedList}
+              onPressAuthor={setSelectedAuthorHandle}
+              onToggleFollow={handleToggleFollow}
+              onPressKudos={handlePressKudos}
+              onPressComment={setCommentPost}
+              onPressShare={handlePressShare}
+              onPressPhoto={handlePressPhoto}
+              onBlocked={handleBlockedRefresh}
+            />
           );
-        })}
-      </ScrollView>
+        }}
+      />
 
       {/* Solid Top Bar (no blur effect) */}
       <View
@@ -731,7 +896,7 @@ export function PulseScreen({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
   },
   tripsSection: {
     paddingTop: theme.spacing[3],
@@ -790,13 +955,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: theme.colors.border,
   },
-  topBlurWeb: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: theme.colors.topBarFade,
-    // @ts-expect-error web backdrop filter
-    backdropFilter: 'blur(22px) saturate(165%)',
-    WebkitBackdropFilter: 'blur(22px) saturate(165%)',
-  },
   topBarInner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -837,7 +995,7 @@ const styles = StyleSheet.create({
     width: 52,
     height: 52,
     borderRadius: 26,
-    backgroundColor: '#FBFAF8',
+    backgroundColor: theme.colors.surfaceSubtle,
     borderWidth: 1.5,
     borderStyle: 'dashed',
     borderColor: theme.colors.purple300,
@@ -859,13 +1017,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
     backgroundColor: theme.colors.purple500,
     borderWidth: 2,
-    borderColor: '#FFFFFF',
+    borderColor: theme.colors.canvas,
     alignItems: 'center',
     justifyContent: 'center',
   },
   storyCountText: {
     fontFamily: theme.font.sansSemibold,
-    color: '#FFFFFF',
+    color: theme.colors.textOnAccent,
     fontSize: 9.5,
     fontVariant: ['tabular-nums'],
   },
@@ -877,7 +1035,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   flatPost: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
     paddingTop: 14,
     paddingBottom: 6,
     gap: 10,
@@ -906,7 +1064,7 @@ const styles = StyleSheet.create({
   },
   badgeTagText: {
     fontFamily: theme.font.sansSemibold,
-    color: '#FFFFFF',
+    color: theme.colors.textOnAccent,
     fontSize: 9,
     letterSpacing: 0.4,
   },
@@ -1018,7 +1176,7 @@ const styles = StyleSheet.create({
     height: 18,
     borderRadius: 9,
     borderWidth: 1.5,
-    borderColor: '#FFFFFF',
+    borderColor: theme.colors.canvas,
   },
   kudosText: {
     fontFamily: theme.font.sans,

@@ -163,7 +163,7 @@ export function StoryViewerModal({
               hitSlop={10}
               accessibilityLabel="Close status"
             >
-              <X size={20} color="#FFFFFF" strokeWidth={2} />
+              <X size={20} color={theme.colors.textOnAccent} strokeWidth={2} />
             </Pressable>
           </View>
 
@@ -200,7 +200,7 @@ export function StoryViewerModal({
                 height="100%"
               />
             ) : (
-              <View style={[StyleSheet.absoluteFill, { backgroundColor: '#14131A' }]} />
+              <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.badge.obsidian }]} />
             )}
 
             <Svg
@@ -213,13 +213,13 @@ export function StoryViewerModal({
             >
               <Defs>
                 <LinearGradient id="storyTopScrim" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0" stopColor="#0B0A0F" stopOpacity="0.72" />
-                  <Stop offset="0.28" stopColor="#0B0A0F" stopOpacity="0.0" />
+                  <Stop offset="0" stopColor={theme.colors.ink900} stopOpacity="0.72" />
+                  <Stop offset="0.28" stopColor={theme.colors.ink900} stopOpacity="0.0" />
                 </LinearGradient>
                 <LinearGradient id="storyBottomScrim" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0.38" stopColor="#0B0A0F" stopOpacity="0.0" />
-                  <Stop offset="0.68" stopColor="#0B0A0F" stopOpacity="0.78" />
-                  <Stop offset="1" stopColor="#0B0A0F" stopOpacity="0.96" />
+                  <Stop offset="0.38" stopColor={theme.colors.ink900} stopOpacity="0.0" />
+                  <Stop offset="0.68" stopColor={theme.colors.ink900} stopOpacity="0.78" />
+                  <Stop offset="1" stopColor={theme.colors.ink900} stopOpacity="0.96" />
                 </LinearGradient>
               </Defs>
               <Rect x={0} y={0} width={380} height={560} fill="url(#storyTopScrim)" />
@@ -229,7 +229,7 @@ export function StoryViewerModal({
             {/* Top Overlay */}
             <View style={styles.posterTop}>
               <View style={styles.authorRow}>
-                <Avatar name={activeStory.author_name} size={36} ring ringColor="#8B7BEA" />
+                <Avatar name={activeStory.author_name} size={36} ring ringColor={theme.colors.purple400} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.authorName}>{activeStory.author_name}</Text>
                   <Text style={styles.authorMeta}>
@@ -248,7 +248,7 @@ export function StoryViewerModal({
             <View style={styles.posterBottom}>
               <View style={styles.badgeIconRow}>
                 <View style={styles.emblemWrap}>
-                  <BadgeIcon name={activeStory.badge_icon} size={18} color="#FFFFFF" />
+                  <BadgeIcon name={activeStory.badge_icon} size={18} color={theme.colors.textOnAccent} />
                 </View>
                 <Text style={styles.questLabel} numberOfLines={1}>
                   {activeStory.quest_title}
@@ -302,7 +302,7 @@ export function StoryViewerModal({
               onPress={() => void handleShare()}
               style={({ pressed }) => [styles.shareBtn, pressed && { opacity: 0.88, transform: [{ scale: 0.98 }] }]}
             >
-              <Share2 size={17} color="#14121A" strokeWidth={2} />
+              <Share2 size={17} color={theme.colors.ink900} strokeWidth={2} />
               <Text style={styles.shareBtnText}>Share status</Text>
             </Pressable>
 
@@ -326,7 +326,7 @@ export function StoryViewerModal({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#0B0A0F',
+    backgroundColor: theme.colors.ink900,
     alignItems: 'center',
   },
   frame: {
@@ -343,7 +343,7 @@ const styles = StyleSheet.create({
   },
   brandWordmark: {
     fontFamily: theme.font.sansSemibold,
-    color: '#FFFFFF',
+    color: theme.colors.textOnAccent,
     fontSize: 13,
     letterSpacing: 2.2,
   },
@@ -363,18 +363,18 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.24)',
     overflow: 'hidden',
   },
-  segFillFull: { width: '100%', height: '100%', backgroundColor: '#FFFFFF' },
+  segFillFull: { width: '100%', height: '100%', backgroundColor: theme.colors.canvas },
   segFillAnim: {
     width: '100%',
     height: '100%',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
     transformOrigin: 'left',
   },
   posterCard: {
     flex: 1,
     borderRadius: 24,
     overflow: 'hidden',
-    backgroundColor: '#14131A',
+    backgroundColor: theme.colors.badge.obsidian,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.12)',
     justifyContent: 'space-between',
@@ -389,7 +389,7 @@ const styles = StyleSheet.create({
   authorRow: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
   authorName: {
     fontFamily: theme.font.sansSemibold,
-    color: '#FFFFFF',
+    color: theme.colors.textOnAccent,
     fontSize: 14,
   },
   authorMeta: {
@@ -408,7 +408,7 @@ const styles = StyleSheet.create({
   },
   expiryText: {
     fontFamily: theme.font.sansSemibold,
-    color: '#FFFFFF',
+    color: theme.colors.textOnAccent,
     fontSize: 10,
     letterSpacing: 0.6,
     fontVariant: ['tabular-nums'],
@@ -441,7 +441,7 @@ const styles = StyleSheet.create({
   },
   spotTitle: {
     fontFamily: theme.font.serif,
-    color: '#FFFFFF',
+    color: theme.colors.textOnAccent,
     fontSize: 28,
     fontWeight: '500',
     lineHeight: 32,
@@ -467,7 +467,7 @@ const styles = StyleSheet.create({
   },
   statValue: {
     fontFamily: theme.font.sansSemibold,
-    color: '#FFFFFF',
+    color: theme.colors.textOnAccent,
     fontSize: 24,
     fontVariant: ['tabular-nums'],
     letterSpacing: -0.5,
@@ -480,7 +480,7 @@ const styles = StyleSheet.create({
   },
   posterWatermark: {
     fontFamily: theme.font.sansSemibold,
-    color: '#8B7BEA',
+    color: theme.colors.purple400,
     fontSize: 14,
     letterSpacing: 2,
   },
@@ -496,7 +496,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
     height: 46,
     paddingHorizontal: 26,
     borderRadius: 12,
@@ -504,7 +504,7 @@ const styles = StyleSheet.create({
   },
   shareBtnText: {
     fontFamily: theme.font.sansSemibold,
-    color: '#14121A',
+    color: theme.colors.ink900,
     fontSize: 14.5,
   },
   replayBtn: {

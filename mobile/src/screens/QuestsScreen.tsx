@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
+  FlatList,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   View,
 } from 'react-native';
@@ -22,6 +23,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { DEMO_MODE_ENABLED, useApp } from '@/context/AppContext';
+import { AppText } from '@/components/ui/AppText';
 import { useToast } from '@/components/ui/ToastProvider';
 import { apiRequest } from '@/services/api';
 import { Badge, resolveBadgeEmblem as mapBadgeIconToEmblem, resolveBadgeTier as mapRarityToTier } from '@/components/Badge';
@@ -44,6 +46,84 @@ const FILTER_PILLS: ReadonlyArray<{
   { key: 'seasonal', label: 'Seasonal', Icon: Sparkles },
   { key: 'anywhere', label: 'Anywhere', Icon: MapPin },
 ];
+
+const QuestGridCard = React.memo(function QuestGridCard({
+  quest,
+  onSelect,
+  onToggleBookmark,
+  onStart,
+}: {
+  quest: QuestModel;
+  onSelect: (quest: QuestModel) => void;
+  onToggleBookmark: (questId: string) => void;
+  onStart: (quest: QuestModel) => void;
+}): React.ReactElement {
+  const tier = mapRarityToTier(quest.badge.tier ?? quest.badge.rarity);
+  const emblem = mapBadgeIconToEmblem(quest.badge.emblem_key ?? quest.badge.icon);
+  const required = quest.min_waypoints_required ?? quest.total_spots;
+  const completed = required > 0 && quest.cleared_spots >= required;
+  const started = quest.cleared_spots > 0 && !completed;
+  const progressRatio = quest.total_spots > 0 ? quest.cleared_spots / quest.total_spots : 0;
+
+  return (
+    <Pressable
+      onPress={() => onSelect(quest)}
+      style={({ pressed }) => [styles.questCard, pressed && { opacity: 0.92 }]}
+    >
+      <View style={styles.cardTop}>
+        <View style={styles.badgeTopRow}>
+          <Badge
+            assetKey={quest.badge.asset_key ?? null}
+            name={quest.badge.name}
+            tier={tier}
+            emblem={emblem}
+            state="earned"
+            progress={progressRatio}
+            size={64}
+            showLabel={false}
+          />
+          <Pressable
+            onPress={() => onToggleBookmark(quest.id)}
+            hitSlop={8}
+            style={styles.bookmarkBtn}
+            accessibilityLabel="Bookmark quest"
+          >
+            <Bookmark
+              size={16}
+              color={quest.bookmarked ? theme.colors.purple500 : theme.colors.ink400}
+              fill={quest.bookmarked ? theme.colors.purple500 : 'transparent'}
+              strokeWidth={1.8}
+            />
+          </Pressable>
+        </View>
+
+        <AppText style={styles.cardTitle} numberOfLines={2}>
+          {quest.title}
+        </AppText>
+
+        <View style={styles.iconMetaRow}>
+          <Trophy size={13} color={theme.colors.purple500} strokeWidth={1.9} />
+          <AppText style={styles.rewardLabel} numberOfLines={1}>
+            {quest.badge.name}
+          </AppText>
+        </View>
+      </View>
+
+      <Pressable
+        onPress={() => onStart(quest)}
+        style={({ pressed }) => [
+          styles.joinBtn,
+          completed && styles.joinBtnDone,
+          pressed && { transform: [{ scale: 0.97 }] },
+        ]}
+      >
+        <AppText style={[styles.joinBtnText, completed && styles.joinBtnTextDone]}>
+          {completed ? 'Completed' : started ? 'Continue' : 'Start quest'}
+        </AppText>
+      </Pressable>
+    </Pressable>
+  );
+});
 
 export function QuestsScreen({
   onSelectSpot,
@@ -79,12 +159,22 @@ export function QuestsScreen({
     });
   }, [activeTab, filter, quests, searchQuery]);
 
-  const startQuest = (quest: QuestModel) => {
-    const nextSpot = quest.spots.find((s) => !s.cleared) ?? quest.spots[0];
-    if (nextSpot) {
-      onSelectSpot(quest.id, nextSpot.id);
-    }
-  };
+  const startQuest = useCallback(
+    (quest: QuestModel) => {
+      const nextSpot = quest.spots.find((s) => !s.cleared) ?? quest.spots[0];
+      if (nextSpot) {
+        onSelectSpot(quest.id, nextSpot.id);
+      }
+    },
+    [onSelectSpot],
+  );
+
+  const handleToggleBookmark = useCallback(
+    (questId: string) => {
+      void toggleBookmark(questId);
+    },
+    [toggleBookmark],
+  );
 
   const submitNomination = async () => {
     if (nomName.trim().length < 3) return;
@@ -133,7 +223,7 @@ export function QuestsScreen({
           <Search size={19} color={theme.colors.ink900} strokeWidth={1.9} />
         </Pressable>
 
-        <Text style={styles.headerTitle}>Explore</Text>
+        <AppText style={styles.headerTitle}>Explore</AppText>
 
         <Pressable
           onPress={() => setNomOpen(true)}
@@ -183,136 +273,82 @@ export function QuestsScreen({
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
             >
-              <Text style={[styles.tabText, active && styles.tabTextActive]}>{label}</Text>
+              <AppText style={[styles.tabText, active && styles.tabTextActive]}>{label}</AppText>
             </Pressable>
           );
         })}
       </View>
 
-      <ScrollView
+      <FlatList
+        data={filtered}
+        keyExtractor={(item) => item.id}
+        numColumns={2}
         contentContainerStyle={styles.scroll}
+        columnWrapperStyle={styles.gridRow}
         showsVerticalScrollIndicator={false}
-      >
-        {/* Horizontal Filter Pills */}
-        <View style={styles.pillsContainer}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.pillsRow}
-          >
-            {FILTER_PILLS.map(({ key, label, Icon }) => {
-              const active = filter === key;
-              return (
-                <Pressable
-                  key={key}
-                  onPress={() => setFilter(key)}
-                  style={[styles.pill, active && styles.pillActive]}
-                >
-                  <Icon
-                    size={14}
-                    color={active ? '#FFFFFF' : theme.colors.ink600}
-                    strokeWidth={1.85}
-                  />
-                  <Text style={[styles.pillText, active && styles.pillTextActive]}>{label}</Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
+        initialNumToRender={5}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS !== 'web'}
+        ListHeaderComponent={
+          <>
+            {/* Horizontal Filter Pills */}
+            <View style={styles.pillsContainer}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.pillsRow}
+              >
+                {FILTER_PILLS.map(({ key, label, Icon }) => {
+                  const active = filter === key;
+                  return (
+                    <Pressable
+                      key={key}
+                      onPress={() => setFilter(key)}
+                      style={[styles.pill, active && styles.pillActive]}
+                    >
+                      <Icon
+                        size={14}
+                        color={active ? theme.colors.textOnAccent : theme.colors.ink600}
+                        strokeWidth={1.85}
+                      />
+                      <AppText style={[styles.pillText, active && styles.pillTextActive]}>
+                        {label}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
 
-        {/* Recommended For You Section Header */}
-        <View style={styles.recHeader}>
-          <Avatar name={profile?.display_name ?? 'Explorer'} size={36} />
-          <View>
-            <Text style={styles.recTitle}>Recommended For You</Text>
-            <Text style={styles.recSub}>Quests & badges based on your activity</Text>
-          </View>
-        </View>
-
-        {/* Empty State */}
-        {filtered.length === 0 ? (
+            {/* Recommended For You Section Header */}
+            <View style={styles.recHeader}>
+              <Avatar name={profile?.display_name ?? 'Explorer'} size={36} />
+              <View>
+                <AppText style={styles.recTitle}>Recommended For You</AppText>
+                <AppText style={styles.recSub}>Quests & badges based on your activity</AppText>
+              </View>
+            </View>
+          </>
+        }
+        ListEmptyComponent={
           <View style={styles.emptyCard}>
-            <Text style={styles.emptyTitle}>No quests found</Text>
-            <Text style={styles.emptySub}>
+            <AppText style={styles.emptyTitle}>No quests found</AppText>
+            <AppText style={styles.emptySub}>
               {activeTab === 'saved'
                 ? 'Bookmark a quest to save it here for later.'
                 : 'Try clearing your search or switching filters.'}
-            </Text>
+            </AppText>
           </View>
-        ) : null}
-
-        {/* 2-Column Compact Quest Grid (Strava-style tight spacing) */}
-        <View style={styles.grid}>
-          {filtered.map((quest) => {
-            const tier = mapRarityToTier(quest.badge.tier ?? quest.badge.rarity);
-            const emblem = mapBadgeIconToEmblem(quest.badge.emblem_key ?? quest.badge.icon);
-            const required = quest.min_waypoints_required ?? quest.total_spots;
-            const completed = required > 0 && quest.cleared_spots >= required;
-            const started = quest.cleared_spots > 0 && !completed;
-            const progressRatio = quest.total_spots > 0 ? quest.cleared_spots / quest.total_spots : 0;
-
-            return (
-              <Pressable
-                key={quest.id}
-                onPress={() => setSelectedQuest(quest)}
-                style={({ pressed }) => [styles.questCard, pressed && { opacity: 0.92 }]}
-              >
-                <View style={styles.cardTop}>
-                  <View style={styles.badgeTopRow}>
-                    <Badge
-                      assetKey={quest.badge.asset_key ?? null}
-                      name={quest.badge.name}
-                      tier={tier}
-                      emblem={emblem}
-                      state="earned"
-                      progress={progressRatio}
-                      size={64}
-                      showLabel={false}
-                    />
-                    <Pressable
-                      onPress={() => void toggleBookmark(quest.id)}
-                      hitSlop={8}
-                      style={styles.bookmarkBtn}
-                      accessibilityLabel="Bookmark quest"
-                    >
-                      <Bookmark
-                        size={16}
-                        color={quest.bookmarked ? theme.colors.purple500 : theme.colors.ink400}
-                        fill={quest.bookmarked ? theme.colors.purple500 : 'transparent'}
-                        strokeWidth={1.8}
-                      />
-                    </Pressable>
-                  </View>
-
-                  <Text style={styles.cardTitle} numberOfLines={2}>
-                    {quest.title}
-                  </Text>
-
-                  <View style={styles.iconMetaRow}>
-                    <Trophy size={13} color={theme.colors.purple500} strokeWidth={1.9} />
-                    <Text style={styles.rewardLabel} numberOfLines={1}>
-                      {quest.badge.name}
-                    </Text>
-                  </View>
-                </View>
-
-                <Pressable
-                  onPress={() => startQuest(quest)}
-                  style={({ pressed }) => [
-                    styles.joinBtn,
-                    completed && styles.joinBtnDone,
-                    pressed && { transform: [{ scale: 0.97 }] },
-                  ]}
-                >
-                  <Text style={[styles.joinBtnText, completed && styles.joinBtnTextDone]}>
-                    {completed ? 'Completed' : started ? 'Continue' : 'Start quest'}
-                  </Text>
-                </Pressable>
-              </Pressable>
-            );
-          })}
-        </View>
-      </ScrollView>
+        }
+        renderItem={({ item: quest }) => (
+          <QuestGridCard
+            quest={quest}
+            onSelect={setSelectedQuest}
+            onToggleBookmark={handleToggleBookmark}
+            onStart={startQuest}
+          />
+        )}
+      />
 
       {/* Full-Screen Strava-Style Quest Detail Sheet */}
       <QuestDetailModal
@@ -342,7 +378,7 @@ export function QuestsScreen({
           <View style={styles.sheet}>
             <View style={styles.grabber} />
             <View style={styles.sheetHeaderRow}>
-              <Text style={styles.sheetTitle}>Nominate a public spot</Text>
+              <AppText style={styles.sheetTitle}>Nominate a public spot</AppText>
               <Pressable onPress={() => setNomOpen(false)} style={styles.closeSmall}>
                 <X size={16} color={theme.colors.ink900} />
               </Pressable>
@@ -377,7 +413,7 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.ink100,
   },
   topBar: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -388,7 +424,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
     borderWidth: 1,
     borderColor: theme.colors.ink200,
     alignItems: 'center',
@@ -401,7 +437,7 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
   },
   searchWrap: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
     paddingHorizontal: 16,
     paddingBottom: 10,
   },
@@ -421,7 +457,7 @@ const styles = StyleSheet.create({
     color: theme.colors.ink900,
   },
   tabRow: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
     flexDirection: 'row',
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.ink200,
@@ -449,7 +485,7 @@ const styles = StyleSheet.create({
     paddingBottom: 112,
   },
   pillsContainer: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: theme.colors.ink200,
@@ -465,7 +501,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: theme.radius.pill,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
     borderWidth: 1,
     borderColor: theme.colors.ink200,
   },
@@ -479,7 +515,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   pillTextActive: {
-    color: '#FFFFFF',
+    color: theme.colors.textOnAccent,
   },
   recHeader: {
     flexDirection: 'row',
@@ -501,7 +537,7 @@ const styles = StyleSheet.create({
   },
   emptyCard: {
     marginHorizontal: 16,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
     borderRadius: 16,
     padding: 28,
     alignItems: 'center',
@@ -523,12 +559,16 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     paddingHorizontal: 6,
   },
+  gridRow: {
+    paddingHorizontal: 6,
+  },
   questCard: {
-    width: '48.5%',
+    flex: 1,
+    maxWidth: '48.5%',
     marginHorizontal: '0.75%',
     marginBottom: 8,
     minHeight: 262,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
     borderRadius: 14,
     padding: 12,
     gap: 10,
@@ -591,7 +631,7 @@ const styles = StyleSheet.create({
   },
   joinBtnText: {
     fontFamily: theme.font.sansSemibold,
-    color: '#FFFFFF',
+    color: theme.colors.textOnAccent,
     fontSize: 13.5,
   },
   joinBtnTextDone: {
@@ -600,7 +640,7 @@ const styles = StyleSheet.create({
   sheetBackdrop: { flex: 1, justifyContent: 'flex-end' },
   sheetScrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(20,18,26,0.48)' },
   sheet: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     paddingHorizontal: 20,
@@ -655,7 +695,7 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     borderWidth: 1.5,
     borderColor: theme.colors.ink200,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
     alignItems: 'center',
     justifyContent: 'center',
   },

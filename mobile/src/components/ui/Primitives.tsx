@@ -93,36 +93,6 @@ export function Button({
   );
 }
 
-export function BadgeChip({
-  label,
-  tone = 'neutral',
-}: {
-  label: string;
-  color?: string;
-  tone?: 'neutral' | 'purple';
-}): React.ReactElement {
-  const isPurple = tone === 'purple';
-  return (
-    <View
-      style={[
-        styles.chip,
-        isPurple
-          ? { borderColor: theme.colors.purple200, backgroundColor: theme.colors.purple50 }
-          : { borderColor: theme.colors.ink200, backgroundColor: theme.colors.ink100 },
-      ]}
-    >
-      <Text
-        style={[
-          styles.chipText,
-          { color: isPurple ? theme.colors.purple700 : theme.colors.ink600 },
-        ]}
-      >
-        {label}
-      </Text>
-    </View>
-  );
-}
-
 export function InputField({
   label,
   hint,
@@ -177,37 +147,6 @@ export function ProgressBar({
   return (
     <View style={styles.progressTrack}>
       <View style={[styles.progressFill, { width: `${clamped * 100}%`, backgroundColor: color }]} />
-    </View>
-  );
-}
-
-/**
- * 3-segment checkpoint bar for Explore quest cards.
- */
-export function SegmentedProgressBar({
-  completed,
-  total = 3,
-  segments = 3,
-}: {
-  completed: number;
-  total?: number;
-  segments?: number;
-}): React.ReactElement {
-  const ratio = total > 0 ? Math.max(0, Math.min(1, completed / total)) : 0;
-  const filledCount = Math.round(ratio * segments);
-  return (
-    <View style={styles.segBarRow}>
-      {Array.from({ length: segments }).map((_, idx) => (
-        <View
-          key={idx}
-          style={[
-            styles.segBarItem,
-            {
-              backgroundColor: idx < filledCount ? theme.colors.purple500 : theme.colors.ink200,
-            },
-          ]}
-        />
-      ))}
     </View>
   );
 }
@@ -312,18 +251,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     letterSpacing: -0.1,
   },
-  chip: {
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: theme.radius.pill,
-    borderWidth: 1,
-    alignSelf: 'flex-start',
-  },
-  chipText: {
-    fontFamily: theme.font.sansMedium,
-    fontSize: 11,
-    letterSpacing: 0.1,
-  },
   fieldWrap: { gap: 6 },
   fieldLabel: {
     fontFamily: theme.font.sansMedium,
@@ -355,15 +282,6 @@ const styles = StyleSheet.create({
   progressFill: {
     height: '100%',
     borderRadius: 3,
-  },
-  segBarRow: {
-    flexDirection: 'row',
-    gap: 4,
-  },
-  segBarItem: {
-    flex: 1,
-    height: 4,
-    borderRadius: 2,
   },
   segTrack: {
     position: 'relative',

@@ -1,19 +1,19 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
   KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Send, Trash2, X } from 'lucide-react-native';
 import { useApp } from '@/context/AppContext';
+import { AppText } from '@/components/ui/AppText';
 import { useToast } from '@/components/ui/ToastProvider';
 import { Avatar } from '@/components/ui/Avatar';
 import { ReportBlockMenu } from '@/components/ui/ReportBlockMenu';
@@ -208,15 +208,15 @@ export function CommentsSheet({
           <View style={styles.grabber} />
           <View style={styles.header}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.title}>Comments</Text>
+              <AppText style={styles.title}>Comments</AppText>
               {isTripMode && tripTitle ? (
-                <Text style={styles.subtitle} numberOfLines={1}>
+                <AppText style={styles.subtitle} numberOfLines={1}>
                   {tripTitle}
-                </Text>
+                </AppText>
               ) : post ? (
-                <Text style={styles.subtitle} numberOfLines={1}>
+                <AppText style={styles.subtitle} numberOfLines={1}>
                   {post.spot_name} · {post.author_name}
-                </Text>
+                </AppText>
               ) : null}
             </View>
             <Pressable onPress={onClose} style={styles.closeBtn} hitSlop={8}>
@@ -224,81 +224,91 @@ export function CommentsSheet({
             </Pressable>
           </View>
 
-          <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
-            {loading ? (
-              <ActivityIndicator color={theme.colors.accent} style={{ marginVertical: 24 }} />
-            ) : comments.length === 0 ? (
-              <Text style={styles.empty}>No comments yet. Start the conversation.</Text>
-            ) : (
-              comments.map((item) => {
-                const canDelete =
-                  item.author_handle === profile?.handle ||
-                  (isTripMode && Boolean(tripOwnerHandle) && tripOwnerHandle === profile?.handle);
-                return (
-                  <View key={item.id} style={styles.commentRow}>
-                    <Pressable
-                      disabled={!item.author_handle}
-                      onPress={() => {
-                        if (item.author_handle) setSelectedAuthorHandle(item.author_handle);
-                      }}
-                      hitSlop={4}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Open ${item.author_name}'s profile`}
-                    >
-                      <Avatar name={item.author_name} size={30} />
-                    </Pressable>
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <View style={styles.commentMeta}>
-                        <Pressable
-                          disabled={!item.author_handle}
-                          onPress={() => {
-                            if (item.author_handle) setSelectedAuthorHandle(item.author_handle);
-                          }}
-                          hitSlop={4}
-                        >
-                          <Text style={styles.author}>{item.author_name}</Text>
-                        </Pressable>
-                        <Text style={styles.time}>· {item.time_bucket}</Text>
-                      </View>
-                      <Text style={styles.body}>{item.body}</Text>
-                    </View>
-                    {canDelete ? (
+          <FlatList
+            data={loading && comments.length === 0 ? [] : comments}
+            keyExtractor={(item) => item.id}
+            style={styles.list}
+            contentContainerStyle={styles.listContent}
+            initialNumToRender={5}
+            windowSize={5}
+            removeClippedSubviews={Platform.OS !== 'web'}
+            ListEmptyComponent={
+              loading ? (
+                <ActivityIndicator color={theme.colors.accent} style={{ marginVertical: 24 }} />
+              ) : (
+                <AppText style={styles.empty}>No comments yet. Start the conversation.</AppText>
+              )
+            }
+            ListFooterComponent={
+              nextCursor ? (
+                <Pressable
+                  onPress={() => void loadComments(nextCursor)}
+                  style={styles.loadMoreBtn}
+                  disabled={loading}
+                >
+                  <AppText style={styles.loadMoreText}>Load older comments</AppText>
+                </Pressable>
+              ) : null
+            }
+            renderItem={({ item }) => {
+              const canDelete =
+                item.author_handle === profile?.handle ||
+                (isTripMode && Boolean(tripOwnerHandle) && tripOwnerHandle === profile?.handle);
+              return (
+                <View style={styles.commentRow}>
+                  <Pressable
+                    disabled={!item.author_handle}
+                    onPress={() => {
+                      if (item.author_handle) setSelectedAuthorHandle(item.author_handle);
+                    }}
+                    hitSlop={4}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open ${item.author_name}'s profile`}
+                  >
+                    <Avatar name={item.author_name} size={30} />
+                  </Pressable>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <View style={styles.commentMeta}>
                       <Pressable
-                        onPress={() => void handleDelete(item.id)}
-                        hitSlop={8}
-                        style={({ pressed }) => [styles.deleteBtn, pressed && { opacity: 0.6 }]}
-                        accessibilityLabel="Delete comment"
+                        disabled={!item.author_handle}
+                        onPress={() => {
+                          if (item.author_handle) setSelectedAuthorHandle(item.author_handle);
+                        }}
+                        hitSlop={4}
                       >
-                        <Trash2 size={14} color={theme.colors.textMuted} strokeWidth={1.7} />
+                        <AppText style={styles.author}>{item.author_name}</AppText>
                       </Pressable>
-                    ) : (
-                      <ReportBlockMenu
-                        targetKind="comment"
-                        targetId={item.id}
-                        targetUserIdentifier={item.author_handle || null}
-                        targetLabel="comment"
-                        iconSize={16}
-                        onBlocked={() =>
-                          setComments((prev) =>
-                            prev.filter((c) => c.author_handle !== item.author_handle),
-                          )
-                        }
-                      />
-                    )}
+                      <AppText style={styles.time}>· {item.time_bucket}</AppText>
+                    </View>
+                    <AppText style={styles.body}>{item.body}</AppText>
                   </View>
-                );
-              })
-            )}
-            {nextCursor ? (
-              <Pressable
-                onPress={() => void loadComments(nextCursor)}
-                style={styles.loadMoreBtn}
-                disabled={loading}
-              >
-                <Text style={styles.loadMoreText}>Load older comments</Text>
-              </Pressable>
-            ) : null}
-          </ScrollView>
+                  {canDelete ? (
+                    <Pressable
+                      onPress={() => void handleDelete(item.id)}
+                      hitSlop={8}
+                      style={({ pressed }) => [styles.deleteBtn, pressed && { opacity: 0.6 }]}
+                      accessibilityLabel="Delete comment"
+                    >
+                      <Trash2 size={14} color={theme.colors.textMuted} strokeWidth={1.7} />
+                    </Pressable>
+                  ) : (
+                    <ReportBlockMenu
+                      targetKind="comment"
+                      targetId={item.id}
+                      targetUserIdentifier={item.author_handle || null}
+                      targetLabel="comment"
+                      iconSize={16}
+                      onBlocked={() =>
+                        setComments((prev) =>
+                          prev.filter((c) => c.author_handle !== item.author_handle),
+                        )
+                      }
+                    />
+                  )}
+                </View>
+              );
+            }}
+          />
 
           <View style={styles.composer}>
             <TextInput

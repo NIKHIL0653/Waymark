@@ -7,7 +7,6 @@ import {
   PressableProps,
   StyleProp,
   StyleSheet,
-  View,
   ViewStyle,
 } from 'react-native';
 import { theme } from '@/theme/tokens';
@@ -256,71 +255,6 @@ export function SkeletonShimmer({
   );
 }
 
-/**
- * BadgeUnlockGlow: scales 0.6 -> 1 with emphasis easing and a single purple pulse.
- */
-export function BadgeUnlockGlow({
-  active,
-  children,
-  style,
-}: {
-  active: boolean;
-  children: React.ReactNode;
-  style?: StyleProp<ViewStyle>;
-}): React.ReactElement {
-  const reduced = useReduceMotion();
-  const scale = useRef(new Animated.Value(1)).current;
-  const glowOpacity = useRef(new Animated.Value(0)).current;
-  const hasPlayedRef = useRef(false);
-
-  useEffect(() => {
-    if (!active || hasPlayedRef.current) return;
-    hasPlayedRef.current = true;
-    if (reduced) {
-      scale.setValue(1);
-      glowOpacity.setValue(0);
-      return;
-    }
-    scale.setValue(0.6);
-    glowOpacity.setValue(0.45);
-    Animated.parallel([
-      Animated.timing(scale, {
-        toValue: 1,
-        duration: MOTION_DURATION.shared,
-        easing: EASING_EMPHASIS,
-        useNativeDriver: true,
-      }),
-      Animated.timing(glowOpacity, {
-        toValue: 0,
-        duration: 520,
-        easing: EASING_STANDARD,
-        useNativeDriver: true,
-      }),
-    ]).start();
-  }, [active, glowOpacity, reduced, scale]);
-
-  return (
-    <View style={[styles.badgeWrap, style]}>
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          styles.glowRing,
-          { opacity: glowOpacity, transform: [{ scale: 1.08 }] },
-        ]}
-      />
-      <Animated.View style={{ transform: [{ scale }] }}>{children}</Animated.View>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  badgeWrap: { position: 'relative' },
-  glowRing: {
-    ...StyleSheet.absoluteFillObject,
-    borderRadius: theme.radius.lg,
-    borderWidth: 2,
-    borderColor: theme.colors.purple500,
-    backgroundColor: theme.colors.purple50,
-  },
 });

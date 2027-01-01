@@ -8,7 +8,11 @@ interface BadgeIconProps {
   color?: string;
 }
 
-export function BadgeIcon({ name, size = 20, color = theme.colors.textPrimary }: BadgeIconProps): React.ReactElement {
+export const BadgeIcon = React.memo(function BadgeIcon({
+  name,
+  size = 20,
+  color = theme.colors.textPrimary,
+}: BadgeIconProps): React.ReactElement {
   switch (name) {
     case 'mountain':
       return <Mountain size={size} color={color} strokeWidth={2} />;
@@ -25,4 +29,4 @@ export function BadgeIcon({ name, size = 20, color = theme.colors.textPrimary }:
     default:
       return <Compass size={size} color={color} strokeWidth={2} />;
   }
-}
+});

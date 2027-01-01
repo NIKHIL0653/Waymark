@@ -1,6 +1,5 @@
 import React, { useEffect } from 'react';
 import {
-  Image,
   Modal,
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -13,6 +12,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
+import { AppImage } from '@/components/ui/AppImage';
 import { AppText } from '@/components/ui/AppText';
 import { theme } from '@/theme/tokens';
 
@@ -113,9 +113,9 @@ export function PhotoLightboxModal({
         >
           {photos.map((photo) => (
             <View key={photo.id} style={[styles.slide, { width, height }]}>
-              <Image
+              <AppImage
                 source={{ uri: photo.uri }}
-                style={{ width, height: Math.max(240, height - 120) }}
+                style={{ width, height: Math.max(240, height - 120), backgroundColor: theme.colors.ink900 }}
                 resizeMode="contain"
                 accessibilityLabel={photo.caption ?? 'Trip photo'}
               />

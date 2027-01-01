@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, apiRequest } from '@/services/api';
-import { Image, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { AppImage } from '@/components/ui/AppImage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import {
@@ -728,7 +729,7 @@ export function BoardScreen(): React.ReactElement {
                   accessibilityRole="button"
                   accessibilityLabel={`Open gallery photo ${idx + 1}`}
                 >
-                  <Image
+                  <AppImage
                     source={{ uri: item.thumbUri }}
                     style={{ width: '100%', height: '100%' }}
                     resizeMode="cover"

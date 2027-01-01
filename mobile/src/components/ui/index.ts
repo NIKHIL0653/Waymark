@@ -1,6 +1,9 @@
 export { AppButton } from './AppButton';
 export type { AppButtonProps, AppButtonSize, AppButtonVariant } from './AppButton';
 
+export { AppImage } from './AppImage';
+export type { AppImageProps } from './AppImage';
+
 export { AppText } from './AppText';
 export type { AppTextColor, AppTextProps } from './AppText';
 

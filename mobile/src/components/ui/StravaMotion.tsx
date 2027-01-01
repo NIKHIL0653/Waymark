@@ -255,7 +255,7 @@ export function RecapStoryModal({
                     styles.segFill,
                     {
                       width: idx <= index ? '100%' : '0%',
-                      backgroundColor: isFlameSlide ? '#000000' : theme.colors.accent,
+                      backgroundColor: isFlameSlide ? theme.colors.ink900 : theme.colors.accent,
                     },
                   ]}
                 />
@@ -263,7 +263,7 @@ export function RecapStoryModal({
             ))}
           </View>
           <View style={styles.storyBar}>
-            <Text style={[styles.storyBrand, isFlameSlide && { color: '#000000' }]}>
+            <Text style={[styles.storyBrand, isFlameSlide && { color: theme.colors.ink900 }]}>
               WAYMARK RECAP
             </Text>
             <Pressable
@@ -273,7 +273,7 @@ export function RecapStoryModal({
               accessibilityRole="button"
               accessibilityLabel="Close recap story"
             >
-              <X size={20} color={isFlameSlide ? '#000000' : '#FFFFFF'} strokeWidth={2} />
+              <X size={20} color={isFlameSlide ? theme.colors.ink900 : theme.colors.textOnAccent} strokeWidth={2} />
             </Pressable>
           </View>
         </View>
@@ -372,8 +372,8 @@ export function RecapStoryModal({
             accessibilityRole="button"
             accessibilityLabel="Previous"
           >
-            <ArrowLeft size={16} color={isFlameSlide ? '#000000' : '#FFFFFF'} strokeWidth={2} />
-            <Text style={[styles.navPillText, isFlameSlide && { color: '#000000' }]}>Back</Text>
+            <ArrowLeft size={16} color={isFlameSlide ? theme.colors.ink900 : theme.colors.textOnAccent} strokeWidth={2} />
+            <Text style={[styles.navPillText, isFlameSlide && { color: theme.colors.ink900 }]}>Back</Text>
           </Pressable>
           <Pressable
             onPress={goNext}
@@ -387,7 +387,7 @@ export function RecapStoryModal({
             {index < totalSlides - 1 ? (
               <ArrowRight
                 size={16}
-                color={isFlameSlide ? '#FFFFFF' : theme.colors.textOnAccent}
+                color={theme.colors.textOnAccent}
                 strokeWidth={2}
               />
             ) : null}
@@ -415,7 +415,7 @@ const styles = StyleSheet.create({
 
   storyRoot: {
     flex: 1,
-    backgroundColor: '#09090B',
+    backgroundColor: theme.colors.ink900,
     justifyContent: 'space-between',
     paddingTop: 52,
     paddingBottom: 34,
@@ -450,9 +450,9 @@ const styles = StyleSheet.create({
     gap: 12,
     zIndex: 4,
   },
-  eyebrow: { color: '#FFFFFF', fontSize: 12, fontWeight: '700', letterSpacing: 1, opacity: 0.8 },
+  eyebrow: { color: theme.colors.textOnAccent, fontSize: 12, fontWeight: '700', letterSpacing: 1, opacity: 0.8 },
   storyTitle: {
-    color: '#FFFFFF',
+    color: theme.colors.textOnAccent,
     fontSize: 28,
     fontWeight: '800',
     textAlign: 'center',
@@ -462,7 +462,7 @@ const styles = StyleSheet.create({
   statsCard: {
     width: '100%',
     maxWidth: 320,
-    backgroundColor: '#141518',
+    backgroundColor: theme.colors.badge.obsidian,
     borderRadius: 20,
     padding: 24,
     gap: 18,
@@ -471,17 +471,17 @@ const styles = StyleSheet.create({
   },
   statsHeading: { color: theme.colors.accent, fontSize: 11, fontWeight: '800', letterSpacing: 1.2 },
   statLine: { gap: 2 },
-  statVal: { color: '#FFFFFF', fontSize: 30, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  statVal: { color: theme.colors.textOnAccent, fontSize: 30, fontWeight: '800', fontVariant: ['tabular-nums'] },
   statLabel: { color: 'rgba(255,255,255,0.68)', fontSize: 14 },
   flameCenter: { alignItems: 'center', gap: 8 },
   flameNum: {
-    color: '#FFFFFF',
+    color: theme.colors.textOnAccent,
     fontSize: 64,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
     marginTop: 4,
   },
-  flameLabel: { color: '#FFFFFF', fontSize: 20, fontWeight: '700' },
+  flameLabel: { color: theme.colors.textOnAccent, fontSize: 20, fontWeight: '700' },
   flameSub: { color: 'rgba(255,255,255,0.88)', fontSize: 14, marginTop: 4 },
   storyFooter: {
     flexDirection: 'row',
@@ -499,6 +499,6 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.16)',
   },
   navPillAccent: { backgroundColor: theme.colors.accent },
-  navPillDark: { backgroundColor: '#111111' },
-  navPillText: { color: '#FFFFFF', fontSize: 14, fontWeight: '500' },
+  navPillDark: { backgroundColor: theme.colors.ink900 },
+  navPillText: { color: theme.colors.textOnAccent, fontSize: 14, fontWeight: '500' },
 });

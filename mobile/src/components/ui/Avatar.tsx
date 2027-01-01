@@ -1,13 +1,15 @@
 import React from 'react';
-import { Image, StyleSheet, Text, View, ViewStyle } from 'react-native';
+import { StyleSheet, View, ViewStyle } from 'react-native';
+import { AppImage } from '@/components/ui/AppImage';
+import { AppText } from '@/components/ui/AppText';
 import { theme } from '@/theme/tokens';
 
 const AVATAR_PALETTES = [
-  ['#F2F1F5', '#14121A'],
-  ['#ECEAE3', '#14121A'],
-  ['#E4E2EA', '#4B4758'],
-  ['#F5F3FF', '#4A3CB8'],
-  ['#EFEFF3', '#14121A'],
+  [theme.colors.surfaceMuted, theme.colors.ink900],
+  [theme.colors.surfaceSubtle, theme.colors.ink900],
+  [theme.colors.border, theme.colors.ink600],
+  [theme.colors.purple50, theme.colors.purple700],
+  [theme.colors.ink100, theme.colors.ink900],
 ] as const;
 
 function pickPalette(seed: string): readonly [string, string] {
@@ -57,13 +59,13 @@ export function Avatar({
       ]}
     >
       {imageUrl && imageUrl.length > 200 ? (
-        <Image
+        <AppImage
           source={{ uri: imageUrl }}
           style={{ width: size, height: size, borderRadius: size / 2 }}
           resizeMode="cover"
         />
       ) : (
-        <Text style={[styles.initials, { color: fg, fontSize }]}>{getInitials(name)}</Text>
+        <AppText style={[styles.initials, { color: fg, fontSize }]}>{getInitials(name)}</AppText>
       )}
     </View>
   );

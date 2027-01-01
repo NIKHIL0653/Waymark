@@ -127,6 +127,7 @@ export function TripDetailModal({
 
   const handleChangeVisibility = async (nextVisibility: TripVisibility) => {
     if (!trip || updatingVis || trip.visibility === nextVisibility) return;
+    void triggerLightHaptic();
     const prevTrip = trip;
     setVisError(null);
     setUpdatingVis(true);

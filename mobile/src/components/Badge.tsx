@@ -82,7 +82,7 @@ export interface BadgeProps {
   style?: ViewStyle;
 }
 
-export function Badge({
+export const Badge = React.memo(function Badge({
   name,
   tier,
   emblem,
@@ -241,7 +241,7 @@ export function Badge({
       ) : null}
     </View>
   );
-}
+});
 
 /**
  * BadgeGrid: 3 columns on mobile with 16px gaps.

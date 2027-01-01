@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (M7.5F — Perceived Speed, Virtualization, `expo-image`, Token Hygiene & Bundle Slimming)
+- Virtualized scrolling lists with `FlatList` (`initialNumToRender={5}`, `windowSize={5}`, `removeClippedSubviews` on native) across `PulseScreen`, `QuestsScreen`, `NotificationsScreen`, `CommentsSheet`, and `UserSearchModal`.
+- Memoized `TripFeedCard`, `PulseFeedCard`, `QuestGridCard`, `NotificationRow`, `RoutePolyline`, `Badge`, and `BadgeIcon` with `React.memo` to prevent full-list re-renders.
+- Added `expo-image` and themed `AppImage` wrapper (memory+disk caching, 150ms fade transition, `surfaceMuted` placeholder) across Gallery (`thumb_url`), Feed carousel (`feed_url`), `PhotoLightboxModal` (`full_url`), and `Avatar`.
+- Completed optimistic UI polish with web-guarded `triggerLightHaptic()`, in-flight double-tap guards, and rollback + error toast on Like/Kudos, Follow/Unfollow, Quest Bookmark, and Trip Visibility switches.
+- Replaced remaining raw hex color literals across `mobile/src/screens/` and `mobile/src/components/` with `theme.colors.*` tokens (retaining only the 4 official Google brand SVG hex colors in `AuthScreen.tsx`) and removed 339 LOC of unused exports/styles from `MagicUI.tsx`, `MotionPrimitives.tsx`, and `Primitives.tsx`.
+
 ### Added & Fixed (Refinements & Audit Fixes)
 - Added `DELETE /v1/trips/{trip_id}` with strict owner enforcement (`403` non-owner, `404` missing) and `TripDetailModal` full-screen map layout with owner-only 3-dots **Delete post** menu and confirmation overlay.
 - Added Alembic migration `0007_streak_default_zero` and updated `001_init_schema.sql` and `UserProfile.current_streak_weeks` default from `1` to `0` so new users start at `0 week streak`.

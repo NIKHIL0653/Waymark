@@ -102,7 +102,7 @@ function FullBleedMap({
         userLocation={userLocation}
         userHeading={userHeading}
         checkpoints={checkpoints}
-        strokeColor={recording ? theme.colors.purple500 : '#8B7BEA'}
+        strokeColor={recording ? theme.colors.purple500 : theme.colors.purple400}
         interactive
         height="100%"
       />
@@ -182,7 +182,7 @@ function WebLiveCamera({
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#000000' }}>
+    <View style={{ flex: 1, backgroundColor: theme.colors.ink900 }}>
       {React.createElement('video', {
         ref: videoRef,
         autoPlay: true,
@@ -1211,7 +1211,7 @@ export function CheckInModal({
                         onPress={() => onSetSnaps((prev) => prev.filter((_, i) => i !== idx))}
                         style={styles.removeSnapBtn}
                       >
-                        <Trash2 size={11} color="#FFFFFF" strokeWidth={2} />
+                        <Trash2 size={11} color={theme.colors.textOnAccent} strokeWidth={2} />
                       </Pressable>
                     </View>
                   ))}
@@ -1357,7 +1357,7 @@ export function CheckInModal({
                         onPress={() => onSetSnaps((prev) => prev.filter((_, i) => i !== idx))}
                         style={styles.removeSnapBtn}
                       >
-                        <Trash2 size={12} color="#FFFFFF" strokeWidth={2} />
+                        <Trash2 size={12} color={theme.colors.textOnAccent} strokeWidth={2} />
                       </Pressable>
                     </View>
                   ))}
@@ -1391,7 +1391,7 @@ export function CheckInModal({
                   value={publishToPulse}
                   onValueChange={setPublishToPulse}
                   trackColor={{ false: theme.colors.ink200, true: theme.colors.purple500 }}
-                  thumbColor="#FFFFFF"
+                  thumbColor={theme.colors.canvas}
                 />
               </View>
 
@@ -1648,7 +1648,7 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
   },
   pickerChipTextActive: {
-    color: '#FFFFFF',
+    color: theme.colors.textOnAccent,
   },
   spotChip: {
     paddingHorizontal: 11,
@@ -1751,11 +1751,11 @@ const styles = StyleSheet.create({
     gap: 10,
     ...theme.shadow.glowAccent,
   },
-  startGlyph: { width: 14, height: 14, borderRadius: 7, backgroundColor: '#FFFFFF' },
-  stopGlyph: { width: 13, height: 13, borderRadius: 3, backgroundColor: '#FFFFFF' },
+  startGlyph: { width: 14, height: 14, borderRadius: 7, backgroundColor: theme.colors.canvas },
+  stopGlyph: { width: 13, height: 13, borderRadius: 3, backgroundColor: theme.colors.canvas },
   startLabel: {
     fontFamily: theme.font.sansSemibold,
-    color: '#FFFFFF',
+    color: theme.colors.textOnAccent,
     fontSize: 15,
   },
   logQuickBtn: {
@@ -1795,7 +1795,7 @@ const styles = StyleSheet.create({
     borderRadius: 34,
     borderWidth: 3,
     borderColor: theme.colors.purple500,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.canvas,
     alignItems: 'center',
     justifyContent: 'center',
   },
