@@ -666,10 +666,10 @@ export function LiveMapView({
         return;
       }
 
-      if (interactive && !checkpointsKey && safeUserLoc) {
+      if (interactive && !checkpointsKey) {
         const switchedFromQuest = lastCheckpointsKeyRef.current !== '';
-        if (switchedFromQuest || !hasCenteredFreeWalkUserRef.current) {
-          lastCheckpointsKeyRef.current = '';
+        lastCheckpointsKeyRef.current = '';
+        if (safeUserLoc && (switchedFromQuest || !hasCenteredFreeWalkUserRef.current)) {
           hasCenteredFreeWalkUserRef.current = true;
           const fitPadding = computeRecordFitPadding(activeMap);
           activeMap.easeTo({
