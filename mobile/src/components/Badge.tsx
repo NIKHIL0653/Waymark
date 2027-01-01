@@ -9,6 +9,7 @@ import {
   ViewStyle,
 } from 'react-native';
 import { EASING_EMPHASIS, EASING_STANDARD, useReduceMotion } from '@/components/ui/MotionPrimitives';
+import { BadgeIcon } from '@/components/BadgeIcon';
 import { theme } from '@/theme/tokens';
 
 export type BadgeTier = 'bronze' | 'silver' | 'gold' | 'obsidian' | 'starter' | 'explorer' | 'summit' | 'monster';
@@ -24,14 +25,14 @@ export type BadgeState = 'earned' | 'locked' | 'unlocking';
 export type BadgeSize = 64 | 96 | 120;
 
 export const TIER_COLORS: Record<BadgeTier, string> = {
-  bronze: theme.colors.difficultyTier.easy,
-  silver: theme.colors.difficultyTier.moderate,
-  gold: theme.colors.difficultyTier.hard,
-  obsidian: theme.colors.difficultyTier.extreme,
-  starter: theme.colors.difficultyTier.easy,
-  explorer: theme.colors.difficultyTier.moderate,
-  summit: theme.colors.difficultyTier.hard,
-  monster: theme.colors.difficultyTier.extreme,
+  bronze: theme.colors.badge.bronze,
+  silver: theme.colors.badge.silver,
+  gold: theme.colors.badge.gold,
+  obsidian: theme.colors.badge.obsidian,
+  starter: theme.colors.badge.bronze,
+  explorer: theme.colors.badge.silver,
+  summit: theme.colors.badge.gold,
+  monster: theme.colors.badge.obsidian,
 };
 
 const BADGE_ARTWORK: Record<BadgeTier, number> = {
@@ -57,13 +58,8 @@ export function resolveBadgeEmblem(icon: string): BadgeEmblem {
   return 'footprint';
 }
 
-export function resolveBadgeTier(rarityOrTier: string, difficulty?: string): BadgeTier {
-  const diff = (difficulty ?? '').toLowerCase();
-  if (diff === 'extreme' || diff === 'challenging') return 'obsidian';
-  if (diff === 'hard') return 'gold';
-  if (diff === 'moderate') return 'silver';
-  if (diff === 'easy') return 'bronze';
-  const key = rarityOrTier.toLowerCase();
+export function resolveBadgeTier(tierOrRarity: string): BadgeTier {
+  const key = tierOrRarity.toLowerCase();
   if (key === 'bronze' || key === 'silver' || key === 'gold' || key === 'obsidian') {
     return key;
   }
@@ -89,6 +85,7 @@ export interface BadgeProps {
 export function Badge({
   name,
   tier,
+  emblem,
   assetKey,
   state,
   progress = 0,
@@ -209,6 +206,24 @@ export function Badge({
           resizeMode="contain"
         />
 
+        {!assetKey ? (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.emblemOverlay,
+              {
+                opacity: isLocked ? 0.45 : 1,
+              },
+            ]}
+          >
+            <BadgeIcon
+              name={emblem}
+              size={Math.round(size * 0.3)}
+              color={tier === 'obsidian' ? theme.colors.canvas : tierColor}
+            />
+          </View>
+        ) : null}
+
         {isLocked ? (
           <View style={styles.lockedPill}>
             <Text style={styles.lockedPillText}>{plateText}</Text>
@@ -252,6 +267,11 @@ const styles = StyleSheet.create({
     width: '92%',
     height: '86%',
     ...(Platform.OS === 'web' ? ({ filter: 'blur(14px)' } as unknown as ViewStyle) : {}),
+  },
+  emblemOverlay: {
+    position: 'absolute',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   captionName: {
     marginTop: 6,

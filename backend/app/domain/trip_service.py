@@ -5,15 +5,18 @@ from __future__ import annotations
 import base64
 import json
 import math
+import threading
+import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationDomainError
 from app.domain.models import (
     Badge,
+    PulsePost,
     Trip,
     TripCommentRecord,
     TripPoint,
@@ -21,9 +24,13 @@ from app.domain.models import (
     TripVisibility,
 )
 from app.domain.privacy import (
+    PUBLIC_PRIVACY_BUFFER_METERS,
     PrivacySanitizer,
+    _decode_encoded_polyline,
     bucket_relative_time,
+    get_symmetric_blocked_ids,
     haversine_meters,
+    trim_polyline_privacy_buffer,
 )
 from app.domain.quest_evaluation import Coordinate, EvaluationResult, QuestEvaluationService
 from app.infra.store import InMemoryStore
@@ -194,6 +201,7 @@ class TripRepository(Protocol):
         visibility: TripVisibility,
         started_at: datetime,
         client_trip_id: str | None = None,
+        share_to_stories: bool = False,
     ) -> Trip: ...
 
     def get_trip(self, trip_id: str) -> Trip | None: ...
@@ -203,7 +211,8 @@ class TripRepository(Protocol):
         *,
         trip_id: str,
         user_id: str,
-        visibility: TripVisibility,
+        visibility: TripVisibility | None = None,
+        share_to_stories: bool | None = None,
     ) -> Trip: ...
 
     def delete_trip(self, *, trip_id: str, user_id: str) -> None: ...
@@ -284,6 +293,52 @@ class TripRepository(Protocol):
         limit: int = 20,
     ) -> list[Trip]: ...
 
+    def list_stories(
+        self,
+        *,
+        viewer_id: str | None,
+        following_ids: set[str],
+        blocked_ids: set[str],
+        cutoff: datetime,
+    ) -> list[Trip]: ...
+
+    def get_user_trip_stats(
+        self,
+        *,
+        owner_id: str,
+        include_private: bool,
+        include_followers: bool,
+        viewer_id: str | None = None,
+    ) -> tuple[int, float]: ...
+
+    def get_media_assets_by_trips(
+        self,
+        *,
+        trip_ids: Sequence[str],
+        viewer_id: str | None = None,
+    ) -> dict[str, list[dict[str, Any]]]: ...
+
+    def upsert_trip_media_asset(
+        self,
+        *,
+        media_id: str,
+        trip_id: str,
+        owner_user_id: str,
+        spot_id: str | None = None,
+        thumb_url: str | None = None,
+        feed_url: str | None = None,
+        full_url: str | None = None,
+        status: str = "ready",
+        captured_at: datetime | None = None,
+    ) -> None: ...
+
+    def get_earned_badge_ids_by_trips(
+        self,
+        *,
+        trip_ids: Sequence[str],
+        viewer_id: str | None = None,
+    ) -> dict[str, list[str]]: ...
+
     def delete_user_account_data(self, *, user_id: str, deleted_at: datetime) -> None: ...
 
 
@@ -302,8 +357,10 @@ class InMemoryTripRepository:
         visibility: TripVisibility,
         started_at: datetime,
         client_trip_id: str | None = None,
+        share_to_stories: bool = False,
     ) -> Trip:
         normalized_client_id = (client_trip_id or "").strip() or None
+        effective_stories = bool(share_to_stories) and visibility != "private"
         with self._store.lock:
             if normalized_client_id:
                 for existing in self._store.trips.values():
@@ -319,6 +376,7 @@ class InMemoryTripRepository:
                 description=description.strip() if description else None,
                 client_trip_id=normalized_client_id,
                 visibility=visibility,
+                share_to_stories=effective_stories,
                 status="recording",
                 started_at=started_at,
             )
@@ -335,7 +393,8 @@ class InMemoryTripRepository:
         *,
         trip_id: str,
         user_id: str,
-        visibility: TripVisibility,
+        visibility: TripVisibility | None = None,
+        share_to_stories: bool | None = None,
     ) -> Trip:
         with self._store.lock:
             trip = self._store.trips.get(trip_id)
@@ -343,7 +402,15 @@ class InMemoryTripRepository:
                 raise NotFoundError("Trip not found.")
             if trip.user_id != user_id:
                 raise ForbiddenError("You do not have permission to update this trip.")
-            updated = trip.model_copy(update={"visibility": visibility})
+            next_vis = visibility if visibility is not None else trip.visibility
+            next_stories = (
+                trip.share_to_stories if share_to_stories is None else bool(share_to_stories)
+            )
+            if next_vis == "private":
+                next_stories = False
+            updated = trip.model_copy(
+                update={"visibility": next_vis, "share_to_stories": next_stories}
+            )
             self._store.trips[trip_id] = updated
             return updated
 
@@ -715,6 +782,146 @@ class InMemoryTripRepository:
         visible.sort(key=lambda t: (t.started_at, t.id), reverse=True)
         return visible[: max(1, min(limit, 50))]
 
+    def list_stories(
+        self,
+        *,
+        viewer_id: str | None,
+        following_ids: set[str],
+        blocked_ids: set[str],
+        cutoff: datetime,
+    ) -> list[Trip]:
+        with self._store.lock:
+            candidates = [
+                t
+                for t in self._store.trips.values()
+                if t.status == "published"
+                and t.share_to_stories
+                and t.visibility != "private"
+                and t.started_at >= cutoff
+                and t.user_id not in blocked_ids
+                and (
+                    t.visibility == "public"
+                    or (
+                        t.visibility == "followers"
+                        and viewer_id is not None
+                        and (t.user_id == viewer_id or t.user_id in following_ids)
+                    )
+                )
+            ]
+        candidates.sort(key=lambda t: (t.started_at, t.id), reverse=True)
+        latest_by_user: dict[str, Trip] = {}
+        for trip in candidates:
+            if trip.user_id not in latest_by_user:
+                latest_by_user[trip.user_id] = trip
+        return list(latest_by_user.values())
+
+    def get_user_trip_stats(
+        self,
+        *,
+        owner_id: str,
+        include_private: bool,
+        include_followers: bool,
+        viewer_id: str | None = None,
+    ) -> tuple[int, float]:
+        del viewer_id
+        with self._store.lock:
+            matching = [
+                t
+                for t in self._store.trips.values()
+                if t.user_id == owner_id
+                and t.status == "published"
+                and (
+                    include_private
+                    or t.visibility == "public"
+                    or (t.visibility == "followers" and include_followers)
+                )
+            ]
+        return len(matching), round(sum(float(t.distance_m or 0.0) for t in matching), 2)
+
+    def get_media_assets_by_trips(
+        self,
+        *,
+        trip_ids: Sequence[str],
+        viewer_id: str | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        del viewer_id
+        target_ids = set(trip_ids)
+        grouped: dict[str, list[Any]] = {}
+        if not target_ids:
+            return {}
+        with self._store.lock:
+            for asset in self._store.media_assets.values():
+                if asset.trip_id in target_ids and asset.status == "ready":
+                    grouped.setdefault(asset.trip_id, []).append(asset)
+        out: dict[str, list[dict[str, Any]]] = {}
+        for tid, assets in grouped.items():
+            assets.sort(key=lambda a: a.captured_at or a.created_at)
+            out[tid] = [
+                {
+                    "media_id": a.id,
+                    "thumb_url": a.variants.get("thumb"),
+                    "feed_url": a.variants.get("feed"),
+                    "full_url": a.variants.get("full"),
+                    "spot_id": a.spot_id,
+                    "captured_at_bucket": bucket_relative_time(a.captured_at or a.created_at),
+                }
+                for a in assets
+            ]
+        return out
+
+    def upsert_trip_media_asset(
+        self,
+        *,
+        media_id: str,
+        trip_id: str,
+        owner_user_id: str,
+        spot_id: str | None = None,
+        thumb_url: str | None = None,
+        feed_url: str | None = None,
+        full_url: str | None = None,
+        status: str = "ready",
+        captured_at: datetime | None = None,
+    ) -> None:
+        with self._store.lock:
+            trip = self._store.trips.get(trip_id)
+            if trip is None or trip.user_id != owner_user_id:
+                return
+            existing = self._store.media_assets.get(media_id)
+            if existing is None:
+                return
+            variants = {
+                **existing.variants,
+                **{k: v for k, v in (("thumb", thumb_url), ("feed", feed_url), ("full", full_url)) if v},
+            }
+            self._store.media_assets[media_id] = existing.model_copy(
+                update={
+                    "trip_id": trip_id,
+                    "spot_id": spot_id if spot_id is not None else existing.spot_id,
+                    "captured_at": captured_at if captured_at is not None else existing.captured_at,
+                    "status": status,
+                    "variants": variants,
+                    "updated_at": _utcnow(),
+                }
+            )
+
+    def get_earned_badge_ids_by_trips(
+        self,
+        *,
+        trip_ids: Sequence[str],
+        viewer_id: str | None = None,
+    ) -> dict[str, list[str]]:
+        del viewer_id
+        target_ids = set(trip_ids)
+        if not target_ids:
+            return {}
+        out: dict[str, list[str]] = {}
+        with self._store.lock:
+            for ub in self._store.user_badges:
+                tid = getattr(ub, "earned_via_trip_id", None)
+                if tid in target_ids:
+                    out.setdefault(str(tid), []).append(ub.badge.id)
+        return out
+
     def delete_user_account_data(self, *, user_id: str, deleted_at: datetime) -> None:
         # In-memory store cleanup is handled atomically inside ProfileService.delete_account.
         del user_id, deleted_at
@@ -735,6 +942,7 @@ class PostGISTripRepository:
         visibility: TripVisibility,
         started_at: datetime,
         client_trip_id: str | None = None,
+        share_to_stories: bool = False,
     ) -> Trip:
         from sqlalchemy import select
         from sqlalchemy.exc import IntegrityError
@@ -743,6 +951,7 @@ class PostGISTripRepository:
         from app.infra.db_models import TripRow
 
         normalized_client_id = (client_trip_id or "").strip() or None
+        effective_stories = bool(share_to_stories) and visibility != "private"
         user_uuid = uuid.UUID(user_id)
         trip_uuid = uuid.uuid4()
         try:
@@ -764,6 +973,7 @@ class PostGISTripRepository:
                     description=description.strip() if description else None,
                     client_trip_id=normalized_client_id,
                     visibility=visibility,
+                    share_to_stories=effective_stories,
                     status="recording",
                     started_at=started_at,
                 )
@@ -788,6 +998,7 @@ class PostGISTripRepository:
             description=description.strip() if description else None,
             client_trip_id=normalized_client_id,
             visibility=visibility,
+            share_to_stories=effective_stories,
             status="recording",
             started_at=started_at,
         )
@@ -811,7 +1022,8 @@ class PostGISTripRepository:
         *,
         trip_id: str,
         user_id: str,
-        visibility: TripVisibility,
+        visibility: TripVisibility | None = None,
+        share_to_stories: bool | None = None,
     ) -> Trip:
         from sqlalchemy import select
 
@@ -830,7 +1042,12 @@ class PostGISTripRepository:
                 raise NotFoundError("Trip not found.")
             if str(row.user_id) != user_id:
                 raise ForbiddenError("You do not have permission to update this trip.")
-            row.visibility = visibility
+            if visibility is not None:
+                row.visibility = visibility
+            if share_to_stories is not None:
+                row.share_to_stories = bool(share_to_stories)
+            if row.visibility == "private":
+                row.share_to_stories = False
             session.flush()
             return _row_to_trip(row)
 
@@ -1487,6 +1704,223 @@ class PostGISTripRepository:
             )
             return [_row_to_trip(r) for r in rows]
 
+    def list_stories(
+        self,
+        *,
+        viewer_id: str | None,
+        following_ids: set[str],
+        blocked_ids: set[str],
+        cutoff: datetime,
+    ) -> list[Trip]:
+        from sqlalchemy import and_, or_, select
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import TripRow
+
+        with session_scope(self._session_factory, actor_id=viewer_id) as session:
+            filters: list[Any] = [
+                TripRow.status == "published",
+                TripRow.share_to_stories.is_(True),
+                TripRow.visibility != "private",
+                TripRow.started_at >= cutoff,
+            ]
+            if blocked_ids:
+                filters.append(TripRow.user_id.notin_([uuid.UUID(b) for b in blocked_ids]))
+            vis_conds: list[Any] = [TripRow.visibility == "public"]
+            if viewer_id is not None:
+                allowed_owners = [uuid.UUID(viewer_id), *(uuid.UUID(f) for f in following_ids)]
+                vis_conds.append(
+                    and_(TripRow.visibility == "followers", TripRow.user_id.in_(allowed_owners))
+                )
+            filters.append(or_(*vis_conds))
+            rows = (
+                session.execute(
+                    select(TripRow)
+                    .where(*filters)
+                    .order_by(TripRow.started_at.desc(), TripRow.id.desc())
+                )
+                .scalars()
+                .all()
+            )
+            latest_by_user: dict[str, Trip] = {}
+            for r in rows:
+                uid = str(r.user_id)
+                if uid not in latest_by_user:
+                    latest_by_user[uid] = _row_to_trip(r)
+            return list(latest_by_user.values())
+
+    def get_user_trip_stats(
+        self,
+        *,
+        owner_id: str,
+        include_private: bool,
+        include_followers: bool,
+        viewer_id: str | None = None,
+    ) -> tuple[int, float]:
+        from sqlalchemy import func, or_, select
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import TripRow
+
+        try:
+            owner_uuid = uuid.UUID(owner_id)
+        except ValueError:
+            return 0, 0.0
+        with session_scope(
+            self._session_factory, actor_id=owner_id if include_private else viewer_id
+        ) as session:
+            filters: list[Any] = [TripRow.user_id == owner_uuid, TripRow.status == "published"]
+            if not include_private:
+                if include_followers:
+                    filters.append(
+                        or_(TripRow.visibility == "public", TripRow.visibility == "followers")
+                    )
+                else:
+                    filters.append(TripRow.visibility == "public")
+            row = session.execute(
+                select(
+                    func.count(TripRow.id),
+                    func.coalesce(func.sum(TripRow.distance_m), 0.0),
+                ).where(*filters)
+            ).one()
+            return int(row[0] or 0), round(float(row[1] or 0.0), 2)
+
+    def get_media_assets_by_trips(
+        self,
+        *,
+        trip_ids: Sequence[str],
+        viewer_id: str | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        from sqlalchemy import select
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import TripMediaAssetRow
+
+        trip_uuids: list[uuid.UUID] = []
+        for tid in trip_ids:
+            try:
+                trip_uuids.append(uuid.UUID(tid))
+            except ValueError:
+                continue
+        if not trip_uuids:
+            return {}
+        with session_scope(self._session_factory, actor_id=viewer_id) as session:
+            rows = (
+                session.execute(
+                    select(TripMediaAssetRow)
+                    .where(
+                        TripMediaAssetRow.trip_id.in_(trip_uuids),
+                        TripMediaAssetRow.status == "ready",
+                    )
+                    .order_by(
+                        TripMediaAssetRow.captured_at.asc().nulls_last(),
+                        TripMediaAssetRow.created_at.asc(),
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        out: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            tid = str(row.trip_id)
+            out.setdefault(tid, []).append(
+                {
+                    "media_id": row.media_id,
+                    "thumb_url": row.thumb_url,
+                    "feed_url": row.feed_url,
+                    "full_url": row.full_url,
+                    "spot_id": row.spot_id,
+                    "captured_at_bucket": bucket_relative_time(row.captured_at or row.created_at),
+                }
+            )
+        return out
+
+    def upsert_trip_media_asset(
+        self,
+        *,
+        media_id: str,
+        trip_id: str,
+        owner_user_id: str,
+        spot_id: str | None = None,
+        thumb_url: str | None = None,
+        feed_url: str | None = None,
+        full_url: str | None = None,
+        status: str = "ready",
+        captured_at: datetime | None = None,
+    ) -> None:
+        from sqlalchemy import select
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import TripMediaAssetRow, TripRow
+
+        try:
+            trip_uuid = uuid.UUID(trip_id)
+            owner_uuid = uuid.UUID(owner_user_id)
+        except ValueError:
+            return
+        with session_scope(self._session_factory, actor_id=owner_user_id) as session:
+            trip_owner = session.execute(
+                select(TripRow.user_id).where(TripRow.id == trip_uuid)
+            ).scalar_one_or_none()
+            if trip_owner != owner_uuid:
+                return
+            stmt = pg_insert(TripMediaAssetRow).values(
+                media_id=media_id,
+                trip_id=trip_uuid,
+                owner_user_id=owner_uuid,
+                spot_id=spot_id,
+                thumb_url=thumb_url,
+                feed_url=feed_url,
+                full_url=full_url,
+                status=status,
+                captured_at=captured_at,
+            )
+            stmt = stmt.on_conflict_do_update(
+                index_elements=["media_id"],
+                set_={
+                    "spot_id": spot_id,
+                    "thumb_url": thumb_url,
+                    "feed_url": feed_url,
+                    "full_url": full_url,
+                    "status": status,
+                    "captured_at": captured_at,
+                },
+                where=(TripMediaAssetRow.owner_user_id == owner_uuid),
+            )
+            session.execute(stmt)
+
+    def get_earned_badge_ids_by_trips(
+        self,
+        *,
+        trip_ids: Sequence[str],
+        viewer_id: str | None = None,
+    ) -> dict[str, list[str]]:
+        from sqlalchemy import select
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import UserBadgeRow
+
+        trip_uuids: list[uuid.UUID] = []
+        for tid in trip_ids:
+            try:
+                trip_uuids.append(uuid.UUID(tid))
+            except ValueError:
+                continue
+        if not trip_uuids:
+            return {}
+        with session_scope(self._session_factory, actor_id=viewer_id) as session:
+            rows = session.execute(
+                select(UserBadgeRow.earned_via_trip_id, UserBadgeRow.badge_id).where(
+                    UserBadgeRow.earned_via_trip_id.in_(trip_uuids)
+                )
+            ).all()
+        out: dict[str, list[str]] = {}
+        for earned_trip_id, badge_id in rows:
+            if earned_trip_id is not None:
+                out.setdefault(str(earned_trip_id), []).append(str(badge_id))
+        return out
+
     def delete_user_account_data(self, *, user_id: str, deleted_at: datetime) -> None:
         from sqlalchemy import delete, func, or_, select, update
 
@@ -1599,6 +2033,7 @@ def _row_to_trip(row: Any) -> Trip:
         description=row.description,
         client_trip_id=getattr(row, "client_trip_id", None),
         visibility=row.visibility,
+        share_to_stories=bool(getattr(row, "share_to_stories", False)),
         status=row.status,
         feed_polyline=row.feed_polyline,
         detail_polyline=row.detail_polyline,
@@ -1621,10 +2056,14 @@ class TripService:
         repository: TripRepository,
         store: InMemoryStore,
         quest_evaluation_service: QuestEvaluationService,
+        object_store: Any | None = None,
     ) -> None:
         self._repo = repository
         self._store = store
         self._quest_eval = quest_evaluation_service
+        self._object_store = object_store
+        self._signed_url_cache: dict[tuple[str, int], str] = {}
+        self._signed_url_lock = threading.Lock()
 
     def create_trip(
         self,
@@ -1633,6 +2072,7 @@ class TripService:
         title: str,
         description: str | None = None,
         visibility: TripVisibility = "private",
+        share_to_stories: bool = False,
         client_trip_id: str | None = None,
     ) -> dict[str, Any]:
         trip = self._repo.create_trip(
@@ -1640,6 +2080,7 @@ class TripService:
             title=title,
             description=description,
             visibility=visibility,
+            share_to_stories=share_to_stories,
             started_at=_utcnow(),
             client_trip_id=client_trip_id,
         )
@@ -1720,9 +2161,7 @@ class TripService:
             following_ids = (
                 set(self._store.follows_by_user.get(viewer_id, set())) if viewer_id else set()
             )
-            blocked_ids = (
-                set(self._store.blocks_by_user.get(viewer_id, set())) if viewer_id else set()
-            )
+            blocked_ids = get_symmetric_blocked_ids(self._store, viewer_id)
 
         effective_limit = max(1, min(limit, 50))
         if cursor is not None or scope == "following" or viewer_id is not None or page == 1:
@@ -1739,16 +2178,28 @@ class TripService:
             trips, total = self._repo.list_public_feed(page=page, page_size=page_size)
             has_next = page * page_size < total
 
+        trip_ids = [t.id for t in trips]
         liked_ids = (
             self._repo.get_liked_trip_ids(
                 user_id=viewer_id,
-                trip_ids=[t.id for t in trips],
+                trip_ids=trip_ids,
             )
             if viewer_id
             else set()
         )
+        media_by_trip = self._load_media_assets_by_trips(
+            trip_ids, viewer_id=viewer_id, include_full=False
+        )
+        badges_by_trip = self._load_earned_badges_by_trips(trip_ids, viewer_id=viewer_id)
         items = [
-            self._serialize_feed_item(t, viewer_has_liked=(t.id in liked_ids)) for t in trips
+            self._serialize_feed_item(
+                t,
+                viewer_id=viewer_id,
+                viewer_has_liked=(t.id in liked_ids),
+                media_assets=media_by_trip.get(t.id, []),
+                earned_badges=badges_by_trip.get(t.id, []),
+            )
+            for t in trips
         ]
         next_cursor = (
             _encode_cursor(trips[-1].started_at, trips[-1].id)
@@ -1811,9 +2262,7 @@ class TripService:
         if cursor:
             cursor_ts, cursor_id = _decode_cursor(cursor)
         with self._store.lock:
-            blocked_ids = (
-                set(self._store.blocks_by_user.get(viewer_id, set())) if viewer_id else set()
-            )
+            blocked_ids = get_symmetric_blocked_ids(self._store, viewer_id)
         effective_limit = max(1, min(limit, 50))
         records, has_next = self._repo.list_trip_comments(
             trip_id=trip_id,
@@ -1877,17 +2326,144 @@ class TripService:
             raise ForbiddenError("You do not have permission to view this trip.")
         return self._serialize_detail(trip, viewer_id=viewer_id)
 
+    def list_stories(
+        self,
+        *,
+        viewer_id: str | None,
+        max_age_hours: int = 24,
+    ) -> list[dict[str, Any]]:
+        cutoff = _utcnow() - timedelta(hours=max_age_hours)
+        with self._store.lock:
+            following_ids = (
+                set(self._store.follows_by_user.get(viewer_id, set())) if viewer_id else set()
+            )
+            blocked_ids = get_symmetric_blocked_ids(self._store, viewer_id)
+        trips = self._repo.list_stories(
+            viewer_id=viewer_id,
+            following_ids=following_ids,
+            blocked_ids=blocked_ids,
+            cutoff=cutoff,
+        )
+        trip_ids = [t.id for t in trips]
+        liked_ids = (
+            self._repo.get_liked_trip_ids(
+                user_id=viewer_id,
+                trip_ids=trip_ids,
+            )
+            if viewer_id
+            else set()
+        )
+        media_by_trip = self._load_media_assets_by_trips(
+            trip_ids, viewer_id=viewer_id, include_full=False
+        )
+        badges_by_trip = self._load_earned_badges_by_trips(trip_ids, viewer_id=viewer_id)
+        return [
+            self._serialize_feed_item(
+                t,
+                viewer_id=viewer_id,
+                viewer_has_liked=(t.id in liked_ids),
+                media_assets=media_by_trip.get(t.id, []),
+                earned_badges=badges_by_trip.get(t.id, []),
+            )
+            for t in trips
+        ]
+
+    def list_stories_as_pulse(
+        self,
+        *,
+        viewer_id: str | None,
+        max_age_hours: int = 24,
+    ) -> list[dict[str, Any]]:
+        """Project canonical 24h trip stories into the PulsePostModel contract."""
+        cutoff = _utcnow() - timedelta(hours=max_age_hours)
+        with self._store.lock:
+            following_ids = (
+                set(self._store.follows_by_user.get(viewer_id, set())) if viewer_id else set()
+            )
+            blocked_ids = get_symmetric_blocked_ids(self._store, viewer_id)
+        trips = self._repo.list_stories(
+            viewer_id=viewer_id,
+            following_ids=following_ids,
+            blocked_ids=blocked_ids,
+            cutoff=cutoff,
+        )
+        trip_ids = [t.id for t in trips]
+        liked_ids = (
+            self._repo.get_liked_trip_ids(user_id=viewer_id, trip_ids=trip_ids)
+            if viewer_id
+            else set()
+        )
+        media_by_trip = self._load_media_assets_by_trips(
+            trip_ids, viewer_id=viewer_id, include_full=False
+        )
+        badges_by_trip = self._load_earned_badges_by_trips(trip_ids, viewer_id=viewer_id)
+        results: list[dict[str, Any]] = []
+        for trip in trips:
+            handle, name, avatar = self._author_info(trip.user_id)
+            is_owner = viewer_id is not None and trip.user_id == viewer_id
+            canonical_polyline = trip.detail_polyline or trip.feed_polyline
+            exposed_polyline = (
+                canonical_polyline
+                if is_owner
+                else trim_polyline_privacy_buffer(
+                    canonical_polyline, buffer_meters=PUBLIC_PRIVACY_BUFFER_METERS
+                )
+            )
+            route_points = _decode_encoded_polyline(exposed_polyline) if exposed_polyline else []
+            assets = media_by_trip.get(trip.id, [])
+            first_image = (
+                (assets[0].get("feed_url") or assets[0].get("thumb_url") or assets[0].get("full_url"))
+                if assets
+                else None
+            )
+            earned = badges_by_trip.get(trip.id, [])
+            primary_badge = earned[0] if earned else None
+            post = PulsePost(
+                id=trip.id,
+                user_id=trip.user_id,
+                author_handle=handle or f"explorer_{trip.user_id[:8]}",
+                author_name=name,
+                author_avatar_preset=avatar,
+                quest_id=str(primary_badge["quest_id"]) if primary_badge else f"trip:{trip.id}",
+                quest_title=trip.title,
+                spot_name=trip.title,
+                region=f"{round(trip.distance_m / 1000.0, 1)} km",
+                badge_icon=str(primary_badge["icon"]) if primary_badge else "compass",
+                badge_name=str(primary_badge["name"]) if primary_badge else "",
+                points_awarded=0,
+                elevation_label=f"{round(trip.elevation_gain_m)} m",
+                quest_progress="1/1" if primary_badge else "",
+                visited_spots=[trip.title],
+                quest_completed=bool(primary_badge),
+                caption=trip.description or "",
+                image_url=str(first_image) if first_image else None,
+                route_points=route_points,
+                feed_scope="global" if trip.visibility == "public" else "following",
+                kudos_count=trip.like_count,
+                created_at=trip.started_at,
+            )
+            results.append(
+                PrivacySanitizer.sanitize_pulse_post(
+                    post,
+                    liked_by_me=(trip.id in liked_ids),
+                    bookmarked_by_me=False,
+                )
+            )
+        return results
+
     def update_trip_visibility(
         self,
         *,
         trip_id: str,
         user_id: str,
-        visibility: TripVisibility,
+        visibility: TripVisibility | None = None,
+        share_to_stories: bool | None = None,
     ) -> dict[str, Any]:
         updated = self._repo.update_trip_visibility(
             trip_id=trip_id,
             user_id=user_id,
             visibility=visibility,
+            share_to_stories=share_to_stories,
         )
         return self._serialize_detail(updated, viewer_id=user_id)
 
@@ -1921,8 +2497,98 @@ class TripService:
             return None, "Explorer", "pine_compass"
         return profile.handle, profile.display_name, profile.avatar_preset_id
 
+    def _sign_url(self, key: str | None) -> str | None:
+        if not key or key.startswith(("data:", "http://", "https://")) or self._object_store is None:
+            return key
+        ttl_bucket = int(time.time() // 600)
+        cache_key = (key, ttl_bucket)
+        with self._signed_url_lock:
+            cached = self._signed_url_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        signed_url = str(self._object_store.get_signed_read_url(key))
+        with self._signed_url_lock:
+            if len(self._signed_url_cache) >= 2048:
+                stale_keys = [k for k in self._signed_url_cache if k[1] < ttl_bucket]
+                for sk in stale_keys:
+                    self._signed_url_cache.pop(sk, None)
+                if len(self._signed_url_cache) >= 2048:
+                    self._signed_url_cache.clear()
+            self._signed_url_cache[cache_key] = signed_url
+        return signed_url
+
+    def _load_media_assets_by_trips(
+        self,
+        trip_ids: Sequence[str],
+        *,
+        viewer_id: str | None = None,
+        include_full: bool = False,
+    ) -> dict[str, list[dict[str, Any]]]:
+        if not trip_ids:
+            return {}
+        raw_by_trip = self._repo.get_media_assets_by_trips(
+            trip_ids=trip_ids, viewer_id=viewer_id
+        )
+        signed: dict[str, list[dict[str, Any]]] = {}
+        for tid, assets in raw_by_trip.items():
+            signed[tid] = [
+                {
+                    **asset,
+                    "thumb_url": self._sign_url(asset.get("thumb_url")),
+                    "feed_url": self._sign_url(asset.get("feed_url")),
+                    "full_url": self._sign_url(asset.get("full_url")) if include_full else None,
+                }
+                for asset in assets
+            ]
+        return signed
+
+    def _load_earned_badges_by_trips(
+        self,
+        trip_ids: Sequence[str],
+        *,
+        viewer_id: str | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        if not trip_ids:
+            return {}
+        badge_ids_by_trip = self._repo.get_earned_badge_ids_by_trips(
+            trip_ids=trip_ids, viewer_id=viewer_id
+        )
+        if not badge_ids_by_trip:
+            return {}
+        all_ids = list({bid for bids in badge_ids_by_trip.values() for bid in bids})
+        resolved_map = {b["id"]: b for b in self._resolve_badges(all_ids)}
+        return {
+            tid: [resolved_map[bid] for bid in bids if bid in resolved_map]
+            for tid, bids in badge_ids_by_trip.items()
+        }
+
+    def _trip_media_assets(
+        self,
+        trip_id: str,
+        *,
+        viewer_id: str | None = None,
+        include_full: bool = False,
+    ) -> list[dict[str, Any]]:
+        return self._load_media_assets_by_trips(
+            [trip_id], viewer_id=viewer_id, include_full=include_full
+        ).get(trip_id, [])
+
+    def _trip_earned_badges(
+        self,
+        trip: Trip,
+        *,
+        viewer_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        return self._load_earned_badges_by_trips([trip.id], viewer_id=viewer_id).get(trip.id, [])
+
     def _serialize_feed_item(
-        self, trip: Trip, *, viewer_has_liked: bool = False
+        self,
+        trip: Trip,
+        *,
+        viewer_id: str | None = None,
+        viewer_has_liked: bool = False,
+        media_assets: list[dict[str, Any]] | None = None,
+        earned_badges: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         handle, name, avatar = self._author_info(trip.user_id)
         return PrivacySanitizer.sanitize_trip_feed_item(
@@ -1931,6 +2597,17 @@ class TripService:
             author_name=name,
             author_avatar_preset=avatar,
             viewer_has_liked=viewer_has_liked,
+            is_owner=(viewer_id is not None and trip.user_id == viewer_id),
+            media_assets=(
+                media_assets
+                if media_assets is not None
+                else self._trip_media_assets(trip.id, viewer_id=viewer_id)
+            ),
+            earned_badges=(
+                earned_badges
+                if earned_badges is not None
+                else self._trip_earned_badges(trip, viewer_id=viewer_id)
+            ),
         )
 
     def _serialize_comment(self, record: TripCommentRecord) -> dict[str, Any]:
@@ -1958,6 +2635,8 @@ class TripService:
             author_name=name,
             author_avatar_preset=avatar,
             is_owner=(viewer_id is not None and trip.user_id == viewer_id),
+            media_assets=self._trip_media_assets(trip.id, viewer_id=viewer_id, include_full=True),
+            earned_badges=self._trip_earned_badges(trip, viewer_id=viewer_id),
         )
 
     def _resolve_badges(self, badge_ids: Sequence[str]) -> list[dict[str, Any]]:

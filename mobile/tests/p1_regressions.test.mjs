@@ -290,14 +290,15 @@ test('Review P1 #3 / P2 #4: 401 pauses auth immediately without retry loop and r
   );
 });
 
-// P1 #4: PostTripSheet removes unbacked Story toggle and aligns public visibility copy
-test('Review P1 #4: PostTripSheet removes unbacked shareAsStory switch and contradictory Stories copy', () => {
+// M7.5B: PostTripSheet restores backend-backed share_to_stories switch (default OFF, disabled when private)
+test('M7.5B: PostTripSheet wires backend-backed share_to_stories switch disabled when private', () => {
   const sheetSrc = readMobileFile('src/components/share/PostTripSheet.tsx');
 
-  assert.doesNotMatch(sheetSrc, /shareAsStory/);
-  assert.doesNotMatch(sheetSrc, /Share to Status \/ Stories/);
+  assert.match(sheetSrc, /Share to Status \/ Stories/);
+  assert.match(sheetSrc, /share_to_stories/);
+  assert.match(sheetSrc, /disabled=\{visibility === 'private'\}/);
+  assert.match(sheetSrc, /useState<boolean>\(false\)/);
   assert.doesNotMatch(sheetSrc, /requires a backend migration/);
-  assert.doesNotMatch(sheetSrc, /on Feed and Stories/);
 });
 
 // MapLibre + MapTiler migration regression checks
@@ -394,12 +395,39 @@ test('Audit fixes: Badge and QuestDetailModal use WebP assets and App uses Geist
 
   assert.match(badgeSrc, /badge-rookie\.webp/);
   assert.doesNotMatch(badgeSrc, /badge-.*\.png/);
-  assert.match(badgeSrc, /theme\.colors\.difficultyTier/);
+  assert.match(badgeSrc, /theme\.colors\.badge\./);
+  assert.doesNotMatch(badgeSrc, /theme\.colors\.difficultyTier/);
+  assert.match(badgeSrc, /function resolveBadgeTier\(tierOrRarity: string\)/);
+  assert.match(badgeSrc, /<BadgeIcon/);
   assert.match(questModalSrc, /triund-trail\.webp/);
   assert.match(questModalSrc, /group-trail\.webp/);
   assert.doesNotMatch(questModalSrc, /(triund|group)-trail\.png/);
   assert.match(appSrc, /@expo-google-fonts\/geist\/400Regular/);
   assert.doesNotMatch(appSrc, /from '@expo-google-fonts\/geist';/);
+});
+
+test('P1 #6: BoardScreen uses canonical nullable backend KPI counters without myPosts drift', () => {
+  const boardSrc = readMobileFile('src/screens/BoardScreen.tsx');
+  const appCtxSrc = readMobileFile('src/context/AppContext.tsx');
+
+  assert.match(appCtxSrc, /interface BoardResponse[\s\S]*?activity_count\?: number;/);
+  assert.match(appCtxSrc, /interface BoardResponse[\s\S]*?total_distance_m\?: number;/);
+  assert.match(boardSrc, /activityCount \?\? completedTrips\.length/);
+  assert.doesNotMatch(boardSrc, /activityCount > 0 \?/);
+  assert.doesNotMatch(boardSrc, /haversineKm\(/);
+});
+
+test('P1 #6 / #7: thumbnail grids prefer thumb_url and PulseScreen fallback tier is bronze', () => {
+  const boardSrc = readMobileFile('src/screens/BoardScreen.tsx');
+  const explorerSrc = readMobileFile('src/screens/ExplorerProfileModal.tsx');
+  const pulseSrc = readMobileFile('src/screens/PulseScreen.tsx');
+
+  assert.match(boardSrc, /asset\.thumb_url \?\? asset\.feed_url \?\? asset\.full_url/);
+  assert.doesNotMatch(boardSrc, /asset\.feed_url \?\? asset\.thumb_url \?\? asset\.full_url/);
+  assert.match(explorerSrc, /asset\.thumb_url \?\? asset\.feed_url \?\? asset\.full_url/);
+  assert.doesNotMatch(explorerSrc, /asset\.feed_url \?\? asset\.thumb_url \?\? asset\.full_url/);
+  assert.match(pulseSrc, /\? resolveBadgeTier\(questMatch\.badge\.tier \?\? questMatch\.badge\.rarity\)\s*: 'bronze'/);
+  assert.doesNotMatch(pulseSrc, /\? resolveBadgeTier\(questMatch\.badge\.tier \?\? questMatch\.badge\.rarity\)\s*: 'obsidian'/);
 });
 
 // --- M7.5A Regressions: IndexedDB, idempotency, unified presigned queue, sync order, single completion handoff ---

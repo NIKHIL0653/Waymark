@@ -63,6 +63,8 @@ function isJwtExpiringSoon(token: string, skewSeconds = 60): boolean {
 interface BoardResponse {
   profile: ProfilePublic;
   onboarding_completed: boolean;
+  activity_count?: number;
+  total_distance_m?: number;
   level_progress?: {
     explorer_level: number;
     xp_in_level: number;

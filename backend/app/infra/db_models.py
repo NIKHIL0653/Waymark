@@ -264,6 +264,7 @@ class TripRow(Base):
         CheckConstraint("comment_count >= 0", name="ck_trips_comment_count_nonneg"),
         Index("idx_trips_route_geom", "route_geom", postgresql_using="gist"),
         Index("idx_trips_feed", "visibility", "status", "started_at"),
+        Index("idx_trips_stories", "share_to_stories", "visibility", "status", "started_at"),
         Index(
             "uq_trips_user_client_trip_id",
             "user_id",
@@ -283,6 +284,9 @@ class TripRow(Base):
     client_trip_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     visibility: Mapped[str] = mapped_column(
         String(16), nullable=False, server_default="private", default="private"
+    )
+    share_to_stories: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="false", default=False
     )
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, server_default="recording", default="recording"
@@ -360,6 +364,33 @@ class TripPointBatchRow(Base):
     )
 
     trip: Mapped[TripRow] = relationship(back_populates="batches")
+
+
+class TripMediaAssetRow(Base):
+    """Media assets linked to canonical trips (`app.trip_media_assets`)."""
+
+    __tablename__ = "trip_media_assets"
+    __table_args__ = (
+        Index("idx_trip_media_assets_trip_captured", "trip_id", "captured_at", "created_at"),
+        {"schema": "app"},
+    )
+
+    media_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    trip_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("app.trips.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    owner_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("app.users_profile.id", ondelete="CASCADE"), nullable=False
+    )
+    spot_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    thumb_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    feed_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    full_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, server_default="ready", default="ready")
+    captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class FollowRow(Base):

@@ -446,7 +446,8 @@ def list_pulse_stories(
     request: Request,
     user_id: str | None = Depends(optional_user_id),
 ) -> ApiEnvelope:
-    return _ok(request, _pulse_service(request).list_stories(user_id=user_id, max_age_hours=24))
+    trip_stories = _trip_service(request).list_stories_as_pulse(viewer_id=user_id, max_age_hours=24)
+    return _ok(request, trip_stories)
 
 
 @router.post("/auth/refresh", response_model=ApiEnvelope)
@@ -819,6 +820,7 @@ def create_trip(
             title=body.title,
             description=body.description,
             visibility=body.visibility,
+            share_to_stories=body.share_to_stories,
             client_trip_id=body.client_trip_id,
         ),
     )
@@ -1011,6 +1013,7 @@ def update_trip_visibility(
             trip_id=trip_id,
             user_id=user_id,
             visibility=body.visibility,
+            share_to_stories=body.share_to_stories,
         ),
     )
 
@@ -1045,6 +1048,9 @@ def presign_media_upload(
         owner_user_id=user_id,
         content_type=body.content_type,
         size_bytes=body.size_bytes,
+        trip_id=body.trip_id,
+        spot_id=body.spot_id,
+        captured_at=body.captured_at,
     )
     return _ok(request, payload)
 

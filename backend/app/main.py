@@ -211,14 +211,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     has_persistent_store = db_store is not None or sqlite_store is not None
     app.state.object_store = object_store
-    app.state.media_processor = AsyncMediaProcessor(
-        store=store,
-        media_service=media,
-        object_store=object_store,
-        persist_lock=persist_lock,
-        persist_fn=_persist_store_sync if has_persistent_store else None,
-        reload_fn=_reload_store_sync if has_persistent_store else None,
-    )
     supabase_admin = None
     if cfg.env != "test" and cfg.supabase_url and cfg.supabase_service_role_key:
         from app.infra.supabase_admin import HttpSupabaseAdminClient
@@ -238,6 +230,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         quest_eval_repo = InMemoryQuestEvaluationRepository(store)
         trip_repo = InMemoryTripRepository(store)
         logger.info("trip_repositories_wired", backend="in_memory")
+    app.state.media_processor = AsyncMediaProcessor(
+        store=store,
+        media_service=media,
+        object_store=object_store,
+        persist_lock=persist_lock,
+        persist_fn=_persist_store_sync if has_persistent_store else None,
+        reload_fn=_reload_store_sync if has_persistent_store else None,
+        trip_repo=trip_repo,
+    )
     app.state.profile_service = ProfileService(
         store,
         cfg,
@@ -245,8 +246,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         object_store=object_store,
         supabase_admin=supabase_admin,
         trip_repo=trip_repo,
+        session_factory=db_session_factory,
     )
-    app.state.quest_service = QuestService(store)
+    app.state.quest_service = QuestService(store, session_factory=db_session_factory)
     logger.info(
         "quest_catalog_initialized",
         source="disk_catalog",
@@ -258,8 +260,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         trip_repo,
         store,
         app.state.quest_evaluation_service,
+        object_store=object_store,
     )
-    app.state.check_in_service = CheckInService(store, cfg, media, object_store=object_store)
+    app.state.check_in_service = CheckInService(
+        store,
+        cfg,
+        media,
+        object_store=object_store,
+        trip_repo=trip_repo,
+        session_factory=db_session_factory,
+    )
     app.state.pulse_service = PulseService(store, object_store=object_store)
     app.state.party_service = PartyService(store)
     app.state.mystery_service = MysteryBuddyService(store, cfg)

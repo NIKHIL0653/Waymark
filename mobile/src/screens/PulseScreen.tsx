@@ -323,8 +323,8 @@ export function PulseScreen({
                         name={displayBadgeName}
                         tier={
                           questMatch
-                            ? resolveBadgeTier(questMatch.badge.rarity, questMatch.difficulty)
-                            : 'summit'
+                            ? resolveBadgeTier(questMatch.badge.tier ?? questMatch.badge.rarity)
+                            : 'bronze'
                         }
                         emblem={resolveBadgeEmblem(
                           questMatch ? questMatch.badge.icon : post.badge_icon,

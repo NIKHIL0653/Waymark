@@ -54,7 +54,7 @@ export function QuestDetailModal({
   const insets = useSafeAreaInsets();
   if (!quest) return null;
 
-  const tier = resolveBadgeTier(quest.badge.tier ?? quest.badge.rarity, quest.difficulty);
+  const tier = resolveBadgeTier(quest.badge.tier ?? quest.badge.rarity);
   const emblem = resolveBadgeEmblem(quest.badge.emblem_key ?? quest.badge.icon);
   const required = quest.min_waypoints_required ?? quest.total_spots;
   const completed = required > 0 && quest.cleared_spots >= required;

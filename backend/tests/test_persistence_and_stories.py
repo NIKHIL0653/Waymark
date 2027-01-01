@@ -91,12 +91,35 @@ def test_cross_user_feed_and_24h_story_expiry() -> None:
     assert len(feed_b.json()["data"]) == 1
     assert feed_b.json()["data"][0]["author_handle"] == "alice_a"
 
+    # Canonical trip story opted-in for 24h expiry check
+    t_res = client.post(
+        "/v1/trips",
+        headers={"Authorization": f"Bearer {token_a}"},
+        json={"title": "Morning Story Walk", "visibility": "public", "share_to_stories": True},
+    )
+    assert t_res.status_code == 200
+    t_id = t_res.json()["data"]["id"]
+    now_ts = datetime.now(UTC)
+    client.post(
+        f"/v1/trips/{t_id}/points/batch",
+        headers={"Authorization": f"Bearer {token_a}"},
+        json={
+            "client_batch_id": f"story-b-{t_id}",
+            "points": [
+                {"seq": 0, "recorded_at": (now_ts - timedelta(minutes=2)).isoformat(), "lat": 38.71, "lng": -9.14},
+                {"seq": 1, "recorded_at": now_ts.isoformat(), "lat": 38.72, "lng": -9.14},
+            ],
+        },
+    )
+    client.post(f"/v1/trips/{t_id}/complete", headers={"Authorization": f"Bearer {token_a}"})
+
     stories_b = client.get("/v1/pulse/stories", headers={"Authorization": f"Bearer {token_b}"})
     assert stories_b.status_code == 200
     assert len(stories_b.json()["data"]) == 1
 
     old_time = datetime.now(UTC) - timedelta(hours=25)
     store.pulse_posts[0] = store.pulse_posts[0].model_copy(update={"created_at": old_time})
+    store.trips[t_id] = store.trips[t_id].model_copy(update={"started_at": old_time})
 
     expired_stories = client.get("/v1/pulse/stories", headers={"Authorization": f"Bearer {token_b}"})
     assert expired_stories.status_code == 200
@@ -202,6 +225,28 @@ def test_stories_hide_friends_only_from_anon_and_strangers() -> None:
         },
     )
     assert done.status_code == 200
+
+    # Also create a canonical followers-only story trip
+    t_res = client.post(
+        "/v1/trips",
+        headers={"Authorization": f"Bearer {token_owner}"},
+        json={"title": "Friends Only Story", "visibility": "followers", "share_to_stories": True},
+    )
+    assert t_res.status_code == 200
+    t_id = t_res.json()["data"]["id"]
+    now_ts = datetime.now(UTC)
+    client.post(
+        f"/v1/trips/{t_id}/points/batch",
+        headers={"Authorization": f"Bearer {token_owner}"},
+        json={
+            "client_batch_id": f"fo-story-{t_id}",
+            "points": [
+                {"seq": 0, "recorded_at": (now_ts - timedelta(minutes=2)).isoformat(), "lat": 38.71, "lng": -9.14},
+                {"seq": 1, "recorded_at": now_ts.isoformat(), "lat": 38.72, "lng": -9.14},
+            ],
+        },
+    )
+    client.post(f"/v1/trips/{t_id}/complete", headers={"Authorization": f"Bearer {token_owner}"})
 
     # Follower follows owner
     follow_res = client.post(

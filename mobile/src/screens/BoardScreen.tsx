@@ -30,7 +30,6 @@ import { EditProfileModal } from '@/screens/EditProfileModal';
 import { MysteryModal } from '@/screens/MysteryModal';
 import { SettingsModal } from '@/screens/SettingsModal';
 import { TripDetailModal } from '@/screens/TripDetailModal';
-import { haversineKm } from '@/screens/CheckInModal';
 import { triggerLightHaptic } from '@/services/shareStudio';
 import { theme } from '@/theme/tokens';
 import type { TripFeedItemDto, TripFeedResponseDto, UserProfileDetailDto } from '@/types/domain';
@@ -215,6 +214,8 @@ export function BoardScreen(): React.ReactElement {
   const [deleting, setDeleting] = useState(false);
   const [followersCount, setFollowersCount] = useState<number>(0);
   const [followingCount, setFollowingCount] = useState<number>(0);
+  const [activityCount, setActivityCount] = useState<number | null>(null);
+  const [totalDistanceM, setTotalDistanceM] = useState<number | null>(null);
   const [followingError, setFollowingError] = useState<string | null>(null);
   const [completedTrips, setCompletedTrips] = useState<TripFeedItemDto[]>([]);
   const [tripsError, setTripsError] = useState<string | null>(null);
@@ -244,6 +245,8 @@ export function BoardScreen(): React.ReactElement {
         profile404IdRef.current = null;
         setFollowersCount(detail.followers_count ?? 0);
         setFollowingCount(detail.following_count ?? 0);
+        setActivityCount(detail.activity_count ?? 0);
+        setTotalDistanceM(detail.total_distance_m ?? 0);
       })
       .catch((err) => {
         if (err instanceof ApiError && err.status === 404) {
@@ -270,21 +273,34 @@ export function BoardScreen(): React.ReactElement {
     [profile?.handle, pulse],
   );
 
-  // Derive real KPIs (zero dummy numbers)
+  // Derive real KPIs from canonical backend trip counters (zero client-filtered drift)
+  const displayActivityCount = activityCount ?? completedTrips.length;
   const totalKms = useMemo(() => {
+    if (totalDistanceM !== null) return totalDistanceM / 1000;
     let km = 0;
-    for (const post of myPosts) {
-      if (post.route_points && post.route_points.length >= 2) {
-        for (let i = 1; i < post.route_points.length; i += 1) {
-          km += haversineKm(
-            { lat: post.route_points[i - 1][0], lng: post.route_points[i - 1][1] },
-            { lat: post.route_points[i][0], lng: post.route_points[i][1] },
-          );
+    for (const trip of completedTrips) {
+      km += (trip.distance_m ?? 0) / 1000;
+    }
+    return km;
+  }, [completedTrips, totalDistanceM]);
+
+  const galleryItems = useMemo(() => {
+    const items: Array<{ id: string; uri: string }> = [];
+    for (const trip of completedTrips) {
+      for (const asset of trip.media_assets ?? []) {
+        const uri = asset.thumb_url ?? asset.feed_url ?? asset.full_url;
+        if (uri) {
+          items.push({ id: `media-${asset.media_id}`, uri });
         }
       }
     }
-    return km;
-  }, [myPosts]);
+    for (const snap of gallery) {
+      if (snap.image_data_url) {
+        items.push({ id: snap.id, uri: snap.image_data_url });
+      }
+    }
+    return items;
+  }, [completedTrips, gallery]);
 
   const completedQuestsCount = useMemo(
     () => quests.filter((q) => q.total_spots > 0 && q.cleared_spots >= q.total_spots).length,
@@ -403,7 +419,7 @@ export function BoardScreen(): React.ReactElement {
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={styles.displayName}>{profile.display_name}</Text>
               <Text style={styles.activitiesCount}>
-                {myPosts.length} {myPosts.length === 1 ? 'activity' : 'activities'}
+                {displayActivityCount} {displayActivityCount === 1 ? 'activity' : 'activities'}
               </Text>
             </View>
           </View>
@@ -686,7 +702,7 @@ export function BoardScreen(): React.ReactElement {
 
         {/* Tab 3: Gallery */}
         {subTab === 'gallery' ? (
-          gallery.length === 0 ? (
+          galleryItems.length === 0 ? (
             <View style={styles.emptyWrap}>
               <Text style={styles.emptyTitle}>No photos yet</Text>
               <Text style={styles.emptySub}>
@@ -695,10 +711,10 @@ export function BoardScreen(): React.ReactElement {
             </View>
           ) : (
             <View style={styles.galleryGrid}>
-              {gallery.map((snap) => (
+              {galleryItems.map((item) => (
                 <Image
-                  key={snap.id}
-                  source={{ uri: snap.image_data_url }}
+                  key={item.id}
+                  source={{ uri: item.uri }}
                   style={styles.galleryImg}
                   resizeMode="cover"
                 />

@@ -1266,7 +1266,7 @@ export interface components {
             caption: string;
             /**
              * Publish To Pulse
-             * @default true
+             * @default false
              */
             publish_to_pulse: boolean;
             /** Captured At */
@@ -1297,6 +1297,11 @@ export interface components {
              * @enum {string}
              */
             visibility: "private" | "followers" | "public";
+            /**
+             * Share To Stories
+             * @default false
+             */
+            share_to_stories: boolean;
             /** Client Trip Id */
             client_trip_id?: string | null;
         };
@@ -1360,6 +1365,12 @@ export interface components {
             content_type: "image/jpeg" | "image/png" | "image/webp";
             /** Size Bytes */
             size_bytes: number;
+            /** Trip Id */
+            trip_id?: string | null;
+            /** Spot Id */
+            spot_id?: string | null;
+            /** Captured At */
+            captured_at?: string | null;
         };
         /** MediaPresignResponse */
         MediaPresignResponse: {
@@ -1601,6 +1612,11 @@ export interface components {
              */
             visibility: "private" | "followers" | "public";
             /**
+             * Share To Stories
+             * @default false
+             */
+            share_to_stories: boolean;
+            /**
              * Status
              * @enum {string}
              */
@@ -1623,6 +1639,10 @@ export interface components {
             ended_bucket?: string | null;
             /** Duration Seconds */
             duration_seconds?: number | null;
+            /** Media Assets */
+            media_assets?: components["schemas"]["TripMediaAssetDto"][];
+            /** Earned Badges */
+            earned_badges?: components["schemas"]["BadgeDto"][];
         };
         /** TripFeedItemDto */
         TripFeedItemDto: {
@@ -1643,6 +1663,11 @@ export interface components {
              * @enum {string}
              */
             visibility: "private" | "followers" | "public";
+            /**
+             * Share To Stories
+             * @default false
+             */
+            share_to_stories: boolean;
             /**
              * Status
              * @enum {string}
@@ -1667,6 +1692,25 @@ export interface components {
             started_bucket: string;
             /** Ended Bucket */
             ended_bucket?: string | null;
+            /** Media Assets */
+            media_assets?: components["schemas"]["TripMediaAssetDto"][];
+            /** Earned Badges */
+            earned_badges?: components["schemas"]["BadgeDto"][];
+        };
+        /** TripMediaAssetDto */
+        TripMediaAssetDto: {
+            /** Media Id */
+            media_id: string;
+            /** Thumb Url */
+            thumb_url?: string | null;
+            /** Feed Url */
+            feed_url?: string | null;
+            /** Full Url */
+            full_url?: string | null;
+            /** Spot Id */
+            spot_id?: string | null;
+            /** Captured At Bucket */
+            captured_at_bucket?: string | null;
         };
         /** TripPointBatchRequest */
         TripPointBatchRequest: {
@@ -1717,11 +1761,10 @@ export interface components {
         };
         /** UpdateTripRequest */
         UpdateTripRequest: {
-            /**
-             * Visibility
-             * @enum {string}
-             */
-            visibility: "private" | "followers" | "public";
+            /** Visibility */
+            visibility?: ("private" | "followers" | "public") | null;
+            /** Share To Stories */
+            share_to_stories?: boolean | null;
         };
         /** UserProfileDetailDto */
         UserProfileDetailDto: {
@@ -1743,6 +1786,16 @@ export interface components {
              * @default 0
              */
             following_count: number;
+            /**
+             * Activity Count
+             * @default 0
+             */
+            activity_count: number;
+            /**
+             * Total Distance M
+             * @default 0
+             */
+            total_distance_m: number;
             /**
              * Is Following
              * @default false

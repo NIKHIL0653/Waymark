@@ -95,6 +95,8 @@ class UserProfileDetailDto(BaseModel):
     level_progress: dict[str, Any]
     followers_count: int = 0
     following_count: int = 0
+    activity_count: int = 0
+    total_distance_m: float = 0.0
     is_following: bool = False
     is_blocked: bool = False
     is_self: bool = False
@@ -151,7 +153,7 @@ class CompleteCheckInRequest(BaseModel):
     media_ids: list[str] = Field(default_factory=list, max_length=3)
     route_points: list[list[float]] = Field(default_factory=list, max_length=250)
     caption: str = Field(default="", max_length=200)
-    publish_to_pulse: bool = True
+    publish_to_pulse: bool = False
     captured_at: datetime | None = None
 
 
@@ -260,11 +262,13 @@ class CreateTripRequest(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=500)
     visibility: TripVisibility = "private"
+    share_to_stories: bool = False
     client_trip_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class UpdateTripRequest(BaseModel):
-    visibility: TripVisibility
+    visibility: TripVisibility | None = None
+    share_to_stories: bool | None = None
 
 
 class TripPointInput(BaseModel):
@@ -322,6 +326,15 @@ class PaginatedTripCommentsResponse(BaseModel):
     limit: int
 
 
+class TripMediaAssetDto(BaseModel):
+    media_id: str
+    thumb_url: str | None = None
+    feed_url: str | None = None
+    full_url: str | None = None
+    spot_id: str | None = None
+    captured_at_bucket: str | None = None
+
+
 class TripFeedItemDto(BaseModel):
     id: str
     author_handle: str | None = None
@@ -330,6 +343,7 @@ class TripFeedItemDto(BaseModel):
     title: str
     description: str | None = None
     visibility: TripVisibility
+    share_to_stories: bool = False
     status: TripStatus
     feed_polyline: str | None = None
     distance_m: float
@@ -339,6 +353,8 @@ class TripFeedItemDto(BaseModel):
     viewer_has_liked: bool = False
     started_bucket: str
     ended_bucket: str | None = None
+    media_assets: list[TripMediaAssetDto] = Field(default_factory=list)
+    earned_badges: list[BadgeDto] = Field(default_factory=list)
 
 
 class TripDetailDto(BaseModel):
@@ -349,6 +365,7 @@ class TripDetailDto(BaseModel):
     title: str
     description: str | None = None
     visibility: TripVisibility
+    share_to_stories: bool = False
     status: TripStatus
     detail_polyline: str | None = None
     feed_polyline: str | None = None
@@ -359,6 +376,8 @@ class TripDetailDto(BaseModel):
     started_bucket: str
     ended_bucket: str | None = None
     duration_seconds: int | None = None
+    media_assets: list[TripMediaAssetDto] = Field(default_factory=list)
+    earned_badges: list[BadgeDto] = Field(default_factory=list)
 
 
 class TripCompleteResponse(BaseModel):
@@ -382,6 +401,9 @@ class PaginatedTripsFeedResponse(BaseModel):
 class MediaPresignRequest(BaseModel):
     content_type: Literal["image/jpeg", "image/png", "image/webp"]
     size_bytes: int = Field(ge=1, le=15 * 1024 * 1024)
+    trip_id: str | None = Field(default=None, min_length=1, max_length=128)
+    spot_id: str | None = Field(default=None, min_length=1, max_length=64)
+    captured_at: datetime | None = None
 
 
 class MediaPresignResponse(BaseModel):

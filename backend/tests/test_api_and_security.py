@@ -574,11 +574,14 @@ def test_exact_route_preserved_on_out_and_back_loop() -> None:
         [22.5205, 88.3880],
         origin,
     ]
-    preserved = trim_route_privacy_buffer(loop_pts, buffer_meters=200.0)
+    preserved = trim_route_privacy_buffer(loop_pts, buffer_meters=0.0)
     assert preserved == loop_pts
     assert preserved[0] == origin
     assert preserved[7] == [22.5250, 88.3880]
     assert preserved[-1] == origin
+    trimmed = trim_route_privacy_buffer(loop_pts, buffer_meters=200.0)
+    assert len(trimmed) >= 2
+    assert origin not in trimmed
     # Invalid single-point input still returns empty list.
     assert trim_route_privacy_buffer([origin]) == []
 

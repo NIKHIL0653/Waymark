@@ -233,6 +233,8 @@ export interface UserProfileDetailDto {
   };
   followers_count: number;
   following_count: number;
+  activity_count?: number;
+  total_distance_m?: number;
   is_following: boolean;
   is_blocked: boolean;
   is_self: boolean;

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -178,6 +179,18 @@ export function ExplorerProfileModal({
 
               <View style={styles.countsRow}>
                 <AppText variant="body" color="primary" style={styles.tabular}>
+                  {data.activity_count ?? data.trips.length}{' '}
+                  <AppText variant="body" color="secondary">
+                    {(data.activity_count ?? data.trips.length) === 1 ? 'activity' : 'activities'}
+                  </AppText>
+                </AppText>
+                <AppText variant="body" color="primary" style={styles.tabular}>
+                  {((data.total_distance_m ?? 0) / 1000).toFixed(1)}{' '}
+                  <AppText variant="body" color="secondary">
+                    km
+                  </AppText>
+                </AppText>
+                <AppText variant="body" color="primary" style={styles.tabular}>
                   {data.followers_count}{' '}
                   <AppText variant="body" color="secondary">
                     followers
@@ -256,6 +269,26 @@ export function ExplorerProfileModal({
                               {(trip.distance_m / 1000).toFixed(2)} km · {Math.round(trip.elevation_gain_m)} m
                             </AppText>
                           </View>
+                          {trip.media_assets && trip.media_assets.length > 0 ? (
+                            <ScrollView
+                              horizontal
+                              showsHorizontalScrollIndicator={false}
+                              contentContainerStyle={styles.mediaStrip}
+                            >
+                              {trip.media_assets.map((asset) => {
+                                const uri = asset.thumb_url ?? asset.feed_url ?? asset.full_url;
+                                if (!uri) return null;
+                                return (
+                                  <Image
+                                    key={asset.media_id}
+                                    source={{ uri }}
+                                    style={styles.mediaThumb}
+                                    resizeMode="cover"
+                                  />
+                                );
+                              })}
+                            </ScrollView>
+                          ) : null}
                           {trip.feed_polyline ? (
                             <RouteMapPreview
                               encodedPolyline={trip.feed_polyline}
@@ -363,6 +396,16 @@ const styles = StyleSheet.create({
   flatTripCard: {
     gap: theme.space.sm,
     paddingTop: theme.space.xs,
+  },
+  mediaStrip: {
+    paddingHorizontal: theme.space.lg,
+    gap: theme.space.sm,
+  },
+  mediaThumb: {
+    width: 140,
+    height: 100,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.surfaceSubtle,
   },
   tripDivider: {
     height: 6,

@@ -193,6 +193,7 @@ class GallerySnap(BaseModel):
     badge_icon: str
     badge_name: str
     image_data_url: str
+    trip_id: str | None = None
     exif_stripped: bool = True
     captured_at_bucket: str
 
@@ -203,6 +204,9 @@ class MediaAsset(BaseModel):
     content_type: str
     size_bytes: int = Field(ge=1)
     raw_object_key: str
+    trip_id: str | None = None
+    spot_id: str | None = None
+    captured_at: datetime | None = None
     status: MediaStatus = "pending_upload"
     variants: dict[str, str] = Field(default_factory=dict)
     exif_stripped_at: datetime | None = None
@@ -377,6 +381,7 @@ class Trip(BaseModel):
     description: str | None = None
     client_trip_id: str | None = None
     visibility: TripVisibility = "private"
+    share_to_stories: bool = False
     status: TripStatus = "recording"
     feed_polyline: str | None = None
     detail_polyline: str | None = None

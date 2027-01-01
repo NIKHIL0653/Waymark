@@ -51,7 +51,12 @@ from app.domain.models import (
     UserBadge,
     UserProfile,
 )
-from app.domain.privacy import PrivacySanitizer, bucket_relative_time, sanitize_route_points
+from app.domain.privacy import (
+    PrivacySanitizer,
+    bucket_relative_time,
+    get_symmetric_blocked_ids,
+    sanitize_route_points,
+)
 from app.domain.privacy import haversine_meters as _haversine_meters
 from app.infra.store import InMemoryStore
 
@@ -596,6 +601,7 @@ class ProfileService:
         object_store: Any | None = None,
         supabase_admin: Any | None = None,
         trip_repo: Any | None = None,
+        session_factory: Any | None = None,
     ) -> None:
         self._store = store
         self._settings = settings
@@ -603,6 +609,56 @@ class ProfileService:
         self._object_store = object_store
         self._supabase_admin = supabase_admin
         self._trip_repo = trip_repo
+        self._session_factory = session_factory
+
+    def _load_db_badges(
+        self, user_id: str, *, actor_id: str | None = None
+    ) -> list[dict[str, Any]] | None:
+        if self._session_factory is None:
+            return None
+        from sqlalchemy import select
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import UserBadgeRow
+
+        try:
+            user_uuid = uuid.UUID(user_id)
+        except ValueError:
+            return []
+        with session_scope(self._session_factory, actor_id=actor_id or user_id) as session:
+            rows = (
+                session.execute(
+                    select(UserBadgeRow)
+                    .where(UserBadgeRow.user_id == user_uuid)
+                    .order_by(UserBadgeRow.created_at.desc())
+                )
+                .scalars()
+                .all()
+            )
+        results: list[dict[str, Any]] = []
+        with self._store.lock:
+            for row in rows:
+                badge = self._store.badges.get(str(row.badge_id))
+                if badge is None:
+                    continue
+                results.append(
+                    {
+                        "id": str(row.id),
+                        "user_id": user_id,
+                        "badge": {
+                            **badge.model_dump(),
+                            "description": badge.subtitle,
+                        },
+                        "quest_id": str(row.quest_id),
+                        "spot_id": str(row.spot_id or ""),
+                        "earned_at_bucket": str(row.earned_at_bucket or "Recently"),
+                        "points_awarded": int(row.points_awarded or 0),
+                        "earned_via_trip_id": (
+                            str(row.earned_via_trip_id) if row.earned_via_trip_id else None
+                        ),
+                    }
+                )
+        return results
 
     def validate_handle(self, raw_handle: str) -> str:
         handle = raw_handle.strip().lower().lstrip("@")
@@ -709,32 +765,54 @@ class ProfileService:
             return updated
 
     def get_board_payload(self, user_id: str) -> dict[str, Any]:
+        db_badges = self._load_db_badges(user_id)
+        if self._trip_repo is not None:
+            activity_count, total_distance_m = self._trip_repo.get_user_trip_stats(
+                owner_id=user_id,
+                include_private=True,
+                include_followers=True,
+            )
+        else:
+            with self._store.lock:
+                my_trips = [
+                    t
+                    for t in self._store.trips.values()
+                    if t.user_id == user_id and t.status == "published"
+                ]
+            activity_count = len(my_trips)
+            total_distance_m = round(sum(float(t.distance_m or 0.0) for t in my_trips), 2)
+
         with self._store.lock:
             profile = self.get_me(user_id)
-            # Backfill missing quest completion badge for any quest already fully cleared.
-            user_cleared = {c.spot_id for c in self._store.check_ins if c.user_id == user_id}
-            owned_badge_ids = {b.badge.id for b in self._store.user_badges if b.user_id == user_id}
-            for quest in self._store.quests.values():
-                if (
-                    quest.spots
-                    and all(s.id in user_cleared for s in quest.spots)
-                    and quest.badge_id not in owned_badge_ids
-                ):
-                    q_badge = self._store.badges[quest.badge_id]
-                    self._store.user_badges.insert(
-                        0,
-                        UserBadge(
-                            id=str(uuid.uuid4()),
-                            user_id=user_id,
-                            badge=q_badge,
-                            quest_id=quest.id,
-                            spot_id=quest.spots[-1].id,
-                            earned_at_bucket=bucket_relative_time(_utcnow()),
-                            points_awarded=0,
-                        ),
-                    )
-                    owned_badge_ids.add(quest.badge_id)
-            badges = [b.model_dump() for b in self._store.user_badges if b.user_id == user_id]
+            if db_badges is not None:
+                badges = db_badges
+            else:
+                # Backfill missing quest completion badge for any quest already fully cleared.
+                user_cleared = {c.spot_id for c in self._store.check_ins if c.user_id == user_id}
+                owned_badge_ids = {
+                    b.badge.id for b in self._store.user_badges if b.user_id == user_id
+                }
+                for quest in self._store.quests.values():
+                    if (
+                        quest.spots
+                        and all(s.id in user_cleared for s in quest.spots)
+                        and quest.badge_id not in owned_badge_ids
+                    ):
+                        q_badge = self._store.badges[quest.badge_id]
+                        self._store.user_badges.insert(
+                            0,
+                            UserBadge(
+                                id=str(uuid.uuid4()),
+                                user_id=user_id,
+                                badge=q_badge,
+                                quest_id=quest.id,
+                                spot_id=quest.spots[-1].id,
+                                earned_at_bucket=bucket_relative_time(_utcnow()),
+                                points_awarded=0,
+                            ),
+                        )
+                        owned_badge_ids.add(quest.badge_id)
+                badges = [b.model_dump() for b in self._store.user_badges if b.user_id == user_id]
             snaps = [
                 PrivacySanitizer.sanitize_gallery_snap(
                     {
@@ -754,6 +832,8 @@ class ProfileService:
                 "profile": PrivacySanitizer.sanitize_profile_public(profile),
                 "onboarding_completed": profile.onboarding_completed_at is not None,
                 "level_progress": compute_level_progress(profile.total_points),
+                "activity_count": activity_count,
+                "total_distance_m": total_distance_m,
                 "badges": badges,
                 "gallery": snaps,
                 "activity": activity,
@@ -918,8 +998,65 @@ class ProfileService:
                 include_followers=is_following,
                 limit=20,
             )
+            activity_count, total_distance_m = self._trip_repo.get_user_trip_stats(
+                owner_id=owner_id,
+                include_private=is_self,
+                include_followers=is_following,
+                viewer_id=viewer_id,
+            )
         else:
             visible_trips = fallback_trips
+            published_fallback = [t for t in fallback_trips if t.status == "published"]
+            activity_count = len(published_fallback)
+            total_distance_m = round(
+                sum(float(t.distance_m or 0.0) for t in published_fallback), 2
+            )
+
+        db_badges = (
+            None
+            if is_blocked
+            else self._load_db_badges(owner_id, actor_id=viewer_id or owner_id)
+        )
+        if db_badges is not None:
+            badges = db_badges
+
+        media_by_trip: dict[str, list[dict[str, Any]]] = {}
+        badges_by_trip: dict[str, list[dict[str, Any]]] = {}
+        if not is_blocked and self._trip_repo is not None and visible_trips:
+            trip_ids = [t.id for t in visible_trips]
+            raw_media = self._trip_repo.get_media_assets_by_trips(
+                trip_ids=trip_ids, viewer_id=viewer_id
+            )
+            if isinstance(raw_media, dict):
+                for tid, assets in raw_media.items():
+                    media_by_trip[tid] = [
+                        {
+                            **asset,
+                            "thumb_url": _resolve_media_url(
+                                asset.get("thumb_url"), self._object_store
+                            ),
+                            "feed_url": _resolve_media_url(
+                                asset.get("feed_url"), self._object_store
+                            ),
+                            "full_url": None,
+                        }
+                        for asset in assets
+                    ]
+            raw_badge_ids = self._trip_repo.get_earned_badge_ids_by_trips(
+                trip_ids=trip_ids, viewer_id=viewer_id
+            )
+            if isinstance(raw_badge_ids, dict) and raw_badge_ids:
+                with self._store.lock:
+                    for tid, bids in raw_badge_ids.items():
+                        resolved_list: list[dict[str, Any]] = []
+                        for bid in bids:
+                            badge = self._store.badges.get(bid)
+                            if badge is not None:
+                                resolved_list.append(
+                                    {**badge.model_dump(), "description": badge.subtitle}
+                                )
+                        if resolved_list:
+                            badges_by_trip[tid] = resolved_list
 
         trips = [
             PrivacySanitizer.sanitize_trip_feed_item(
@@ -927,6 +1064,9 @@ class ProfileService:
                 author_handle=profile.handle,
                 author_name=profile.display_name,
                 author_avatar_preset=profile.avatar_preset_id,
+                is_owner=is_self,
+                media_assets=media_by_trip.get(t.id, []),
+                earned_badges=badges_by_trip.get(t.id, []),
             )
             for t in visible_trips
         ]
@@ -935,6 +1075,8 @@ class ProfileService:
             "level_progress": compute_level_progress(profile.total_points),
             "followers_count": followers_count,
             "following_count": following_count,
+            "activity_count": activity_count,
+            "total_distance_m": total_distance_m,
             "is_following": is_following,
             "is_blocked": is_blocked,
             "is_self": is_self,
@@ -1084,8 +1226,39 @@ class ProfileService:
 
 
 class QuestService:
-    def __init__(self, store: InMemoryStore) -> None:
+    def __init__(self, store: InMemoryStore, *, session_factory: Any | None = None) -> None:
         self._store = store
+        self._session_factory = session_factory
+
+    def _load_db_cleared_spot_ids(self, user_id: str | None) -> set[str] | None:
+        if self._session_factory is None or not user_id:
+            return None
+        from sqlalchemy import select
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import QuestWaypointRow, UserWaypointCompletionRow
+
+        try:
+            user_uuid = uuid.UUID(user_id)
+        except ValueError:
+            return set()
+        with session_scope(self._session_factory, actor_id=user_id) as session:
+            rows = session.execute(
+                select(QuestWaypointRow.quest_id, QuestWaypointRow.order_index).join(
+                    UserWaypointCompletionRow,
+                    UserWaypointCompletionRow.waypoint_id == QuestWaypointRow.id,
+                ).where(UserWaypointCompletionRow.user_id == user_uuid)
+            ).all()
+        cleared: set[str] = set()
+        with self._store.lock:
+            for quest_id, order_index in rows:
+                quest = self._store.quests.get(str(quest_id))
+                if quest is None:
+                    continue
+                for spot in quest.spots:
+                    if spot.order_index == int(order_index):
+                        cleared.add(spot.id)
+        return cleared
 
     def list_quests(
         self,
@@ -1096,10 +1269,17 @@ class QuestService:
         lng: float | None = None,
         radius_km: float | None = None,
     ) -> list[dict[str, Any]]:
+        db_cleared = self._load_db_cleared_spot_ids(user_id)
         with self._store.lock:
-            cleared_spot_ids = {
-                c.spot_id for c in self._store.check_ins if user_id is not None and c.user_id == user_id
-            }
+            cleared_spot_ids = (
+                db_cleared
+                if db_cleared is not None
+                else {
+                    c.spot_id
+                    for c in self._store.check_ins
+                    if user_id is not None and c.user_id == user_id
+                }
+            )
             bookmarked = self._store.bookmarks_by_user.get(user_id, set()) if user_id else set()
             origin_lat, origin_lng = lat, lng
             if (origin_lat is None or origin_lng is None) and user_id is not None:
@@ -1220,6 +1400,50 @@ class QuestService:
         return match
 
     def list_user_badges(self, user_id: str) -> list[dict[str, Any]]:
+        if self._session_factory is not None:
+            from sqlalchemy import select
+
+            from app.infra.database import session_scope
+            from app.infra.db_models import UserBadgeRow
+
+            try:
+                user_uuid = uuid.UUID(user_id)
+            except ValueError:
+                return []
+            with session_scope(self._session_factory, actor_id=user_id) as session:
+                rows = (
+                    session.execute(
+                        select(UserBadgeRow)
+                        .where(UserBadgeRow.user_id == user_uuid)
+                        .order_by(UserBadgeRow.created_at.desc())
+                    )
+                    .scalars()
+                    .all()
+                )
+            results: list[dict[str, Any]] = []
+            with self._store.lock:
+                for row in rows:
+                    badge = self._store.badges.get(str(row.badge_id))
+                    if badge is None:
+                        continue
+                    results.append(
+                        {
+                            "id": str(row.id),
+                            "user_id": user_id,
+                            "badge": {
+                                **badge.model_dump(),
+                                "description": badge.subtitle,
+                            },
+                            "quest_id": str(row.quest_id),
+                            "spot_id": str(row.spot_id or ""),
+                            "earned_at_bucket": str(row.earned_at_bucket or "Recently"),
+                            "points_awarded": int(row.points_awarded or 0),
+                            "earned_via_trip_id": (
+                                str(row.earned_via_trip_id) if row.earned_via_trip_id else None
+                            ),
+                        }
+                    )
+            return results
         with self._store.lock:
             return [
                 {
@@ -1244,6 +1468,7 @@ class CheckInService:
         object_store: Any | None = None,
         supabase_admin: Any | None = None,
         trip_repo: Any | None = None,
+        session_factory: Any | None = None,
     ) -> None:
         self._store = store
         self._settings = settings
@@ -1251,6 +1476,7 @@ class CheckInService:
         self._object_store = object_store
         self._supabase_admin = supabase_admin
         self._trip_repo = trip_repo
+        self._session_factory = session_factory
 
     def create_intent(self, user_id: str, quest_id: str, spot_id: str) -> CheckInNonce:
         now = _utcnow()
@@ -1721,7 +1947,7 @@ class PulseService:
         with self._store.lock:
             liked = self._store.kudos_by_user.get(user_id, set()) if user_id else set()
             bookmarked = self._store.bookmarks_by_user.get(user_id, set()) if user_id else set()
-            viewer_blocks = self._store.blocks_by_user.get(user_id, set()) if user_id else set()
+            viewer_blocks = get_symmetric_blocked_ids(self._store, user_id)
             following = self._store.follows_by_user.get(user_id, set()) if user_id else set()
             posts = [
                 p
@@ -1755,7 +1981,7 @@ class PulseService:
         with self._store.lock:
             liked = self._store.kudos_by_user.get(user_id, set()) if user_id else set()
             bookmarked = self._store.bookmarks_by_user.get(user_id, set()) if user_id else set()
-            viewer_blocks = self._store.blocks_by_user.get(user_id, set()) if user_id else set()
+            viewer_blocks = get_symmetric_blocked_ids(self._store, user_id)
             following = self._store.follows_by_user.get(user_id, set()) if user_id else set()
             latest_by_user: dict[str, PulsePost] = {}
             for post in self._store.pulse_posts:

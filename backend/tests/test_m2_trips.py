@@ -216,11 +216,12 @@ def test_polyline_simplification_length_and_elevation_threshold() -> None:
     assert "duration_seconds" in trip
     assert trip["duration_seconds"] is None or trip["duration_seconds"] % 60 == 0
 
-    # List feed returns the exact same full polyline as detail
+    # List feed (non-owner) returns a privacy-trimmed polyline; owner detail stays exact.
     feed = client.get("/v1/trips/feed?scope=discover")
     assert feed.status_code == 200
     feed_item = next(item for item in feed.json()["data"]["items"] if item["id"] == trip_id)
-    assert feed_item["feed_polyline"] == trip["detail_polyline"]
+    assert feed_item["feed_polyline"]
+    assert feed_item["feed_polyline"] != trip["detail_polyline"]
 
 
 def test_complete_triggers_quest_badge_idempotently() -> None:
@@ -808,7 +809,7 @@ def test_legacy_simplified_feed_polyline_prefers_full_detail_polyline() -> None:
     )
 
     feed_item = PrivacySanitizer.sanitize_trip_feed_item(
-        trip, author_handle="runner", author_name="Runner"
+        trip, author_handle="runner", author_name="Runner", is_owner=True
     )
     assert feed_item["feed_polyline"] == "full_accurate_recorded_path"
     assert "detail_polyline" not in feed_item

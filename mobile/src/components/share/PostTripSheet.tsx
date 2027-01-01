@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Award, CheckCircle2, Globe, Lock, Share2, Users, X } from 'lucide-react-native';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
@@ -54,12 +54,14 @@ export function PostTripSheet({
   const [visibility, setVisibility] = useState<TripVisibility>(
     tripResult?.trip.visibility ?? 'private',
   );
+  const [shareToStories, setShareToStories] = useState<boolean>(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!visible || !tripResult) return;
     setVisibility(tripResult.trip.visibility ?? 'private');
+    setShareToStories(Boolean(tripResult.trip.share_to_stories) && tripResult.trip.visibility !== 'private');
     setSaveError(null);
   }, [tripResult, visible]);
 
@@ -80,7 +82,10 @@ export function PostTripSheet({
       await apiRequest<TripDetailDto>(`/v1/trips/${encodeURIComponent(trip.id)}`, {
         method: 'PATCH',
         token,
-        body: { visibility },
+        body: {
+          visibility,
+          share_to_stories: visibility === 'private' ? false : shareToStories,
+        },
       });
       void refreshFeed();
       showToast({
@@ -197,6 +202,9 @@ export function PostTripSheet({
                       onPress={() => {
                         void triggerLightHaptic();
                         setVisibility(opt.value);
+                        if (opt.value === 'private') {
+                          setShareToStories(false);
+                        }
                       }}
                       style={[
                         styles.visibilityOption,
@@ -234,6 +242,29 @@ export function PostTripSheet({
           </ScrollView>
 
           <View style={styles.actions}>
+            <View style={styles.storiesRow}>
+              <View style={styles.storiesTextWrap}>
+                <AppText variant="body" color={visibility === 'private' ? 'muted' : 'primary'}>
+                  Share to Status / Stories
+                </AppText>
+                <AppText variant="caption" color="secondary">
+                  {visibility === 'private'
+                    ? 'Select Followers or Everyone to enable Stories.'
+                    : 'Appears in the 24h status strip.'}
+                </AppText>
+              </View>
+              <Switch
+                value={visibility === 'private' ? false : shareToStories}
+                disabled={visibility === 'private'}
+                onValueChange={(val) => {
+                  void triggerLightHaptic();
+                  setShareToStories(val);
+                }}
+                trackColor={{ false: theme.colors.border, true: theme.colors.accent }}
+                thumbColor={theme.colors.canvas}
+                accessibilityLabel="Share to Status / Stories"
+              />
+            </View>
             <AppButton
               label={visibility === 'private' ? 'Save Privately' : 'Post to Feed'}
               variant="primary"
@@ -377,6 +408,22 @@ const styles = StyleSheet.create({
   },
   actions: {
     gap: theme.spacing[2],
+  },
+  storiesRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing[3],
+    paddingVertical: theme.spacing[2],
+    paddingHorizontal: theme.spacing[3],
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  storiesTextWrap: {
+    flex: 1,
+    gap: 2,
   },
   secondaryActionsRow: {
     flexDirection: 'row',

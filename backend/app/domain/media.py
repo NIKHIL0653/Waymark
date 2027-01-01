@@ -175,6 +175,9 @@ class MediaService:
         owner_user_id: str,
         content_type: str,
         size_bytes: int,
+        trip_id: str | None = None,
+        spot_id: str | None = None,
+        captured_at: datetime | None = None,
     ) -> dict[str, Any]:
         if object_store is None:
             raise DomainError(
@@ -199,6 +202,9 @@ class MediaService:
             content_type=normalized_ct,
             size_bytes=size_bytes,
             raw_object_key=object_key,
+            trip_id=(trip_id.strip() if trip_id else None) or None,
+            spot_id=(spot_id.strip() if spot_id else None) or None,
+            captured_at=captured_at,
             status="pending_upload",
             created_at=now,
             updated_at=now,
@@ -302,6 +308,7 @@ class AsyncMediaProcessor:
         persist_lock: asyncio.Lock | None = None,
         persist_fn: Callable[[], None] | None = None,
         reload_fn: Callable[[], None] | None = None,
+        trip_repo: Any | None = None,
     ) -> None:
         self._store = store
         self._media = media_service
@@ -309,6 +316,7 @@ class AsyncMediaProcessor:
         self._persist_lock = persist_lock
         self._persist_fn = persist_fn
         self._reload_fn = reload_fn
+        self._trip_repo = trip_repo
         self._logger = get_logger("media_processor")
 
     async def _commit_status(
@@ -449,6 +457,22 @@ class AsyncMediaProcessor:
             )
             if not persisted:
                 return
+            if self._trip_repo is not None:
+                with self._store.lock:
+                    ready_asset = self._store.media_assets.get(media_id)
+                if ready_asset is not None and ready_asset.trip_id:
+                    await asyncio.to_thread(
+                        self._trip_repo.upsert_trip_media_asset,
+                        media_id=ready_asset.id,
+                        trip_id=ready_asset.trip_id,
+                        owner_user_id=ready_asset.owner_user_id,
+                        spot_id=ready_asset.spot_id,
+                        thumb_url=uploaded_keys.get("thumb"),
+                        feed_url=uploaded_keys.get("feed"),
+                        full_url=uploaded_keys.get("full"),
+                        status="ready",
+                        captured_at=ready_asset.captured_at,
+                    )
             # Delete raw unstripped file only after ready variant keys are durably persisted.
             await asyncio.to_thread(self._best_effort_delete_raw, raw_key, media_id, request_id)
             self._logger.info(

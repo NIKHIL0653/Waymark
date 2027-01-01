@@ -9,7 +9,11 @@ from typing import Any
 from app.core.errors import ForbiddenError, NotFoundError, ValidationDomainError
 from app.core.logging import get_logger
 from app.domain.models import CommentRecord, NotificationRecord, ReportRecord
-from app.domain.privacy import PrivacySanitizer, bucket_relative_time
+from app.domain.privacy import (
+    PrivacySanitizer,
+    bucket_relative_time,
+    get_symmetric_blocked_ids,
+)
 from app.infra.push import NoOpPushNotifier, PushNotifier
 from app.infra.store import InMemoryStore
 
@@ -417,6 +421,11 @@ class SocialService:
             target_id = self._resolve_user_by_id_or_handle(raw_handle)
             if actor_id == target_id:
                 raise ValidationDomainError("You cannot follow yourself.")
+            if target_id in get_symmetric_blocked_ids(self._store, actor_id):
+                raise ForbiddenError(
+                    "You cannot follow this explorer.",
+                    code="user_blocked",
+                )
             following = self._store.follows_by_user.setdefault(actor_id, set())
             added = target_id not in following
             following.add(target_id)
@@ -468,7 +477,7 @@ class SocialService:
         if len(needle) < 1:
             return []
         with self._store.lock:
-            blocked = self._store.blocks_by_user.get(actor_id, set()) if actor_id else set()
+            blocked = get_symmetric_blocked_ids(self._store, actor_id)
             results: list[dict[str, Any]] = []
             for p in self._store.profiles_by_id.values():
                 if p.deleted_at is not None or not p.handle:
@@ -535,7 +544,7 @@ class SocialService:
 
     def list_comments(self, post_id: str, actor_id: str | None = None) -> list[dict[str, Any]]:
         with self._store.lock:
-            blocked = self._store.blocks_by_user.get(actor_id, set()) if actor_id else set()
+            blocked = get_symmetric_blocked_ids(self._store, actor_id)
             items = self._store.comments_by_post.get(post_id, [])
             return [
                 PrivacySanitizer.sanitize_comment(

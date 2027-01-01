@@ -282,6 +282,7 @@ def test_profile_detail_and_delete_account_use_trip_repo() -> None:
     )
     mock_repo = MagicMock()
     mock_repo.list_user_trips.return_value = [pg_only_trip]
+    mock_repo.get_user_trip_stats.return_value = (1, 4200.0)
     app.state.profile_service._trip_repo = mock_repo
 
     prof_res = client.get(f"/v1/users/{uid_a}/profile", headers=ha)
