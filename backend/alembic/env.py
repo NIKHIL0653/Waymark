@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from logging.config import fileConfig
 
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import engine_from_config, pool, text
 
 from alembic import context
 from app.core.config import get_settings
@@ -53,6 +53,7 @@ def run_migrations_online() -> None:
             version_table_schema="app",
         )
         with context.begin_transaction():
+            connection.execute(text("CREATE SCHEMA IF NOT EXISTS app"))
             context.run_migrations()
 
 
