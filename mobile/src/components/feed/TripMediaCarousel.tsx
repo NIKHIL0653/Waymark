@@ -78,7 +78,8 @@ export function TripMediaCarousel({
     );
   }, [encodedPolyline, points]);
 
-  const hasRoute = decodedCoords.length >= 2;
+  const hasSnapshot = typeof mapSnapshotUrl === 'string' && mapSnapshotUrl.trim().length > 0;
+  const hasRoute = decodedCoords.length >= 2 || hasSnapshot;
 
   const photoSlides = useMemo(() => {
     const items: Array<{ id: string; feedUri: string; fullUri: string }> = [];

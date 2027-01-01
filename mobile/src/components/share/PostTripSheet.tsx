@@ -138,6 +138,7 @@ export function PostTripSheet({
               <RouteMapPreview
                 encodedPolyline={polyline}
                 points={!polyline ? fallbackPoints : undefined}
+                mapSnapshotUrl={trip.map_snapshot_url}
                 height={200}
                 strokeColor={theme.colors.accent}
                 strokeWidth={3.5}
@@ -304,6 +305,7 @@ export function PostTripSheet({
         badgeLabel={primaryBadge}
         encodedPolyline={polyline}
         points={!polyline ? fallbackPoints : undefined}
+        mapSnapshotUrl={trip.map_snapshot_url}
         onClose={() => setShareOpen(false)}
       />
     </Modal>

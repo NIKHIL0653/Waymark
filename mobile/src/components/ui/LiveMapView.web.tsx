@@ -303,6 +303,7 @@ export function LiveMapView({
   const fitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSelectedKeyRef = useRef<string>('');
   const lastCheckpointsKeyRef = useRef<string>('');
+  const hasCenteredFreeWalkUserRef = useRef<boolean>(false);
   const errorCountRef = useRef(0);
 
   const [mapFailed, setMapFailed] = useState(false);
@@ -658,10 +659,28 @@ export function LiveMapView({
 
       if (interactive && checkpointsKey && checkpointsKey !== lastCheckpointsKeyRef.current) {
         lastCheckpointsKeyRef.current = checkpointsKey;
+        hasCenteredFreeWalkUserRef.current = false;
         // Always frame ALL quest checkpoints (including geofence radius) centered above the sheet.
         fitCheckpointsInView(activeMap, safeCheckpoints, payload.maxZoom, true);
         hasFittedRef.current = true;
         return;
+      }
+
+      if (interactive && !checkpointsKey && safeUserLoc) {
+        const switchedFromQuest = lastCheckpointsKeyRef.current !== '';
+        if (switchedFromQuest || !hasCenteredFreeWalkUserRef.current) {
+          lastCheckpointsKeyRef.current = '';
+          hasCenteredFreeWalkUserRef.current = true;
+          const fitPadding = computeRecordFitPadding(activeMap);
+          activeMap.easeTo({
+            center: [safeUserLoc.lng, safeUserLoc.lat],
+            zoom: Math.min(16, payload.maxZoom),
+            padding: fitPadding,
+            duration: 450,
+          });
+          hasFittedRef.current = true;
+          return;
+        }
       }
 
       if (!hasFittedRef.current) {

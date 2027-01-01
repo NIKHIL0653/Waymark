@@ -13,6 +13,8 @@ export interface ShareCardExportPayload {
   badgeLabel?: string | null;
   encodedPolyline?: string | null;
   points?: ReadonlyArray<readonly [number, number]> | null;
+  /** Server-generated signed static map snapshot URL (private GCS WebP). */
+  mapSnapshotUrl?: string | null;
   /** When true (square/story only), draw a CORS-safe map basemap behind the route. */
   showMap?: boolean;
   viewRef: RefObject<View | null>;

@@ -311,7 +311,7 @@ export function ExplorerProfileModal({
                               })}
                             </ScrollView>
                           ) : null}
-                          {trip.feed_polyline ? (
+                          {trip.feed_polyline || trip.map_snapshot_url ? (
                             <RouteMapPreview
                               encodedPolyline={trip.feed_polyline}
                               mapSnapshotUrl={trip.map_snapshot_url}

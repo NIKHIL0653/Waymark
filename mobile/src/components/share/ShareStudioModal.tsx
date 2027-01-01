@@ -38,6 +38,7 @@ export interface ShareStudioModalProps {
   badgeLabel?: string | null;
   encodedPolyline?: string | null;
   points?: ReadonlyArray<readonly [number, number]> | null;
+  mapSnapshotUrl?: string | null;
   onClose: () => void;
 }
 
@@ -51,6 +52,7 @@ export function ShareStudioModal({
   badgeLabel,
   encodedPolyline,
   points,
+  mapSnapshotUrl = null,
   onClose,
 }: ShareStudioModalProps): React.ReactElement {
   const { showToast } = useToast();
@@ -101,6 +103,7 @@ export function ShareStudioModal({
         badgeLabel,
         encodedPolyline,
         points,
+        mapSnapshotUrl,
         showMap: template !== 'sticker' && showMap,
         viewRef: cardRef,
       });
@@ -229,6 +232,7 @@ export function ShareStudioModal({
               badgeLabel={badgeLabel}
               encodedPolyline={encodedPolyline}
               points={points}
+              mapSnapshotUrl={mapSnapshotUrl}
               showMap={showMap}
               animated={false}
             />

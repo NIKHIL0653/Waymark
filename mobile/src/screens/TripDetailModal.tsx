@@ -493,6 +493,7 @@ export function TripDetailModal({
             elevationLabel={elevationLabel}
             durationLabel={durationLabel}
             encodedPolyline={polyline}
+            mapSnapshotUrl={trip.map_snapshot_url}
             onClose={() => setShareOpen(false)}
           />
         ) : null}

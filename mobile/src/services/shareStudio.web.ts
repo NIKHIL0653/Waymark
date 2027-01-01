@@ -142,6 +142,40 @@ function drawRouteOnCanvas(
   ctx.restore();
 }
 
+function loadCorsImage(url: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+function drawCoverImage(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): void {
+  const imgRatio = img.naturalWidth / Math.max(img.naturalHeight, 1);
+  const boxRatio = w / Math.max(h, 1);
+  let sx = 0;
+  let sy = 0;
+  let sw = img.naturalWidth;
+  let sh = img.naturalHeight;
+  if (imgRatio > boxRatio) {
+    sw = img.naturalHeight * boxRatio;
+    sx = (img.naturalWidth - sw) / 2;
+  } else {
+    sh = img.naturalWidth / boxRatio;
+    sy = (img.naturalHeight - sh) / 2;
+  }
+  ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
+}
+
 async function renderCardToPngBlob(
   payload: ShareCardExportPayload,
   includeMap: boolean,
@@ -207,7 +241,19 @@ async function renderCardToPngBlob(
 
   const coords = resolveCoords(payload);
   let mapFallback = false;
-  if (coords.length >= 2) {
+  let drewSnapshot = false;
+  if (!isSticker && includeMap && payload.mapSnapshotUrl && payload.mapSnapshotUrl.trim().length > 0) {
+    const snapshotImg = await loadCorsImage(payload.mapSnapshotUrl.trim());
+    if (snapshotImg) {
+      ctx.save();
+      roundRect(ctx, pad, stageTop, stageW, stageH, 32);
+      ctx.clip();
+      drawCoverImage(ctx, snapshotImg, pad, stageTop, stageW, stageH);
+      ctx.restore();
+      drewSnapshot = true;
+    }
+  }
+  if (!drewSnapshot && coords.length >= 2) {
     const { project } = projectToBox(
       coords,
       pad,

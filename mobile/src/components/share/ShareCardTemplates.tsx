@@ -21,6 +21,8 @@ export interface ShareCardTemplateProps {
   badgeLabel?: string | null;
   encodedPolyline?: string | null;
   points?: ReadonlyArray<readonly [number, number]> | null;
+  /** Server-generated signed static map snapshot URL (private GCS WebP). */
+  mapSnapshotUrl?: string | null;
   /** Show map basemap behind square/story cards (ignored on transparent stickers). */
   showMap?: boolean;
   /** Disabled automatically during capture so screenshots never catch a mid-draw stroke. */
@@ -39,6 +41,7 @@ export const ShareCardTemplate = React.forwardRef<View, ShareCardTemplateProps>(
       badgeLabel,
       encodedPolyline,
       points,
+      mapSnapshotUrl = null,
       showMap = true,
       animated = false,
     },
@@ -95,6 +98,7 @@ export const ShareCardTemplate = React.forwardRef<View, ShareCardTemplateProps>(
             <RouteMapPreview
               encodedPolyline={encodedPolyline}
               points={points}
+              mapSnapshotUrl={mapSnapshotUrl}
               height={routeHeight}
               strokeColor={theme.colors.accent}
               strokeWidth={3.5}

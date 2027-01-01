@@ -78,7 +78,10 @@ const TripFeedCard = React.memo(function TripFeedCard({
 }): React.ReactElement {
   const authorHandle = trip.author_handle ?? '';
   const firstBadge = trip.earned_badges && trip.earned_badges.length > 0 ? trip.earned_badges[0] : null;
-  const hasMedia = Boolean(trip.feed_polyline) || (trip.media_assets && trip.media_assets.length > 0);
+  const hasMedia =
+    Boolean(trip.feed_polyline) ||
+    Boolean(trip.map_snapshot_url) ||
+    (trip.media_assets && trip.media_assets.length > 0);
   const authorTarget = authorHandle || trip.author_id;
 
   return (

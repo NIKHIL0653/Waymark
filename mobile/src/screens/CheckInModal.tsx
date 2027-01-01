@@ -294,6 +294,7 @@ export function CheckInModal({
   const pulseOpacity = useRef(new Animated.Value(0)).current;
   const handledReviewTripIdRef = useRef<string | null>(null);
   const activeReviewTripIdRef = useRef<string | null>(null);
+  const wasVisibleRef = useRef<boolean>(false);
 
   useEffect(() => {
     const unsub = subscribeTripSyncStatus(setSyncSnapshot);
@@ -345,75 +346,78 @@ export function CheckInModal({
   }, [activeLocalTripId, onSetRoutePoints, recording, visible]);
 
   useEffect(() => {
-    if (visible) {
+    if (!visible) {
+      wasVisibleRef.current = false;
+      return;
+    }
+    if (wasVisibleRef.current) {
+      return;
+    }
+    wasVisibleRef.current = true;
+
+    if (!recording) {
       if (initialQuestId) {
+        setIsFreeWalk(false);
         setQuestId(initialQuestId);
-        setQuestPickerOpen(false);
-      } else if (!recording) {
-        setQuestPickerOpen(true);
+      } else {
+        setIsFreeWalk(true);
       }
-      if (initialSpotId) setSpotId(initialSpotId);
-      setExitPromptOpen(false);
-      setStep('record');
-
-      // Immediately fetch user's real GPS position on open so the map centers on THEM
-      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.geolocation) {
-        setGpsStatus('searching');
-        navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            setLastCoords({
-              lat: pos.coords.latitude,
-              lng: pos.coords.longitude,
-              accuracyMeters: pos.coords.accuracy ?? 15,
-              isMockLocation: false,
-              heading:
-                typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading)
-                  ? pos.coords.heading
-                  : null,
-            });
-            setGpsStatus('locked');
-          },
-          () => setGpsStatus('unavailable'),
-          { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 },
-        );
-      } else if (Platform.OS !== 'web') {
-        setGpsStatus('searching');
-        Location.requestForegroundPermissionsAsync()
-          .then(({ status }) => {
-            if (status !== 'granted') {
-              setGpsStatus('unavailable');
-              return null;
-            }
-            return Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-          })
-          .then((loc) => {
-            if (!loc) return;
-            setLastCoords({
-              lat: loc.coords.latitude,
-              lng: loc.coords.longitude,
-              accuracyMeters: loc.coords.accuracy ?? 15,
-              isMockLocation: Boolean(loc.mocked),
-              heading:
-                typeof loc.coords.heading === 'number' && Number.isFinite(loc.coords.heading)
-                  ? loc.coords.heading
-                  : null,
-            });
-            setGpsStatus('locked');
-          })
-          .catch(() => setGpsStatus('unavailable'));
+      if (initialSpotId) {
+        setSpotId(initialSpotId);
       }
     }
-  }, [initialQuestId, initialSpotId, recording, visible]);
+    // Keep the quest picker collapsed by default so the live map is always visible
+    // consistently whether opened from the Record button or from Explore.
+    setQuestPickerOpen(false);
+    setExitPromptOpen(false);
+    setStep('record');
 
-  useEffect(() => {
-    if (!visible) return;
-    if (initialQuestId) {
-      setIsFreeWalk(false);
-      setQuestId(initialQuestId);
-    } else if (!recording) {
-      setIsFreeWalk(true);
+    // Immediately fetch user's real GPS position on open so the map centers on THEM
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.geolocation) {
+      setGpsStatus('searching');
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setLastCoords({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accuracyMeters: pos.coords.accuracy ?? 15,
+            isMockLocation: false,
+            heading:
+              typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading)
+                ? pos.coords.heading
+                : null,
+          });
+          setGpsStatus('locked');
+        },
+        () => setGpsStatus('unavailable'),
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 },
+      );
+    } else if (Platform.OS !== 'web') {
+      setGpsStatus('searching');
+      Location.requestForegroundPermissionsAsync()
+        .then(({ status }) => {
+          if (status !== 'granted') {
+            setGpsStatus('unavailable');
+            return null;
+          }
+          return Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        })
+        .then((loc) => {
+          if (!loc) return;
+          setLastCoords({
+            lat: loc.coords.latitude,
+            lng: loc.coords.longitude,
+            accuracyMeters: loc.coords.accuracy ?? 15,
+            isMockLocation: Boolean(loc.mocked),
+            heading:
+              typeof loc.coords.heading === 'number' && Number.isFinite(loc.coords.heading)
+                ? loc.coords.heading
+                : null,
+          });
+          setGpsStatus('locked');
+        })
+        .catch(() => setGpsStatus('unavailable'));
     }
-    if (initialSpotId) setSpotId(initialSpotId);
   }, [initialQuestId, initialSpotId, recording, visible]);
 
   const activeQuest = isFreeWalk ? null : (quests.find((q) => q.id === questId) ?? quests[0] ?? null);

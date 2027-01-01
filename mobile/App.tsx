@@ -181,12 +181,18 @@ function Shell(): React.ReactElement {
   const openCheckIn = (questId: string | null = null, spotId: string | null = null) => {
     if (questId || spotId) {
       setSelectedSpot({ questId, spotId });
+    } else if (!isRecording) {
+      setSelectedSpot({ questId: null, spotId: null });
     }
     setCheckInOpen(true);
   };
 
-  const activeQuest = quests.find((q) => q.id === selectedSpot.questId) ?? quests[0];
-  const activeSpot = activeQuest?.spots.find((s) => s.id === selectedSpot.spotId) ?? activeQuest?.spots[0];
+  const activeQuest = selectedSpot.questId
+    ? (quests.find((q) => q.id === selectedSpot.questId) ?? null)
+    : null;
+  const activeSpot = activeQuest
+    ? (activeQuest.spots.find((s) => s.id === selectedSpot.spotId) ?? activeQuest.spots[0] ?? null)
+    : null;
 
   return (
     <View style={styles.root}>
@@ -219,7 +225,7 @@ function Shell(): React.ReactElement {
         >
           <View style={styles.liveDot} />
           <Text style={styles.liveSpot} numberOfLines={1}>
-            Recording · {activeSpot?.name ?? 'Active Quest'}
+            Recording · {activeSpot?.name ?? (activeQuest?.title ?? 'Free Walk')}
           </Text>
           <Text style={styles.liveTimer}>{formatDuration(elapsedSeconds)}</Text>
         </Pressable>

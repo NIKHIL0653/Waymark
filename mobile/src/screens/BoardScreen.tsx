@@ -656,7 +656,7 @@ export function BoardScreen(): React.ReactElement {
                         </View>
                       </View>
                     </View>
-                    {trip.feed_polyline ? (
+                    {trip.feed_polyline || trip.map_snapshot_url ? (
                       <RouteMapPreview
                         encodedPolyline={trip.feed_polyline}
                         mapSnapshotUrl={trip.map_snapshot_url}
@@ -996,6 +996,7 @@ export function BoardScreen(): React.ReactElement {
         durationLabel={`${displayStreakWeeks}w streak`}
         badgeLabel={latestBadge?.name ?? null}
         encodedPolyline={completedTrips[0]?.feed_polyline ?? null}
+        mapSnapshotUrl={completedTrips[0]?.map_snapshot_url ?? null}
         onClose={() => setShareOpen(false)}
       />
       <PhotoLightboxModal
