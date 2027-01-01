@@ -872,16 +872,16 @@ export function CheckInModal({
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={handleRequestClose}>
       <View style={styles.root}>
+        {/* Keep FullBleedMap permanently mounted beneath overlay sheets so tiles & WebGL context persist mid-trek */}
+        <FullBleedMap
+          points={routePoints}
+          userLocation={userLocation}
+          checkpoints={checkpoints}
+          recording={recording}
+        />
+
         {step === 'record' ? (
           <>
-            <FullBleedMap
-              points={routePoints}
-              userLocation={userLocation}
-              userHeading={lastCoords?.heading ?? null}
-              checkpoints={checkpoints}
-              recording={recording}
-            />
-
             {/* Top Floating Bar: Minimize (keep recording), Status Pill, Close (Exit Quest?) */}
             <View style={styles.topOverlay}>
               <View style={styles.topLeftGroup}>

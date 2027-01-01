@@ -1596,6 +1596,8 @@ export interface components {
         TripDetailDto: {
             /** Id */
             id: string;
+            /** Author Id */
+            author_id?: string | null;
             /** Author Handle */
             author_handle?: string | null;
             /** Author Name */
@@ -1648,6 +1650,8 @@ export interface components {
         TripFeedItemDto: {
             /** Id */
             id: string;
+            /** Author Id */
+            author_id?: string | null;
             /** Author Handle */
             author_handle?: string | null;
             /** Author Name */

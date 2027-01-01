@@ -12,11 +12,14 @@ export type { LiveMapViewProps, MapCheckpoint, MapPoint } from './LiveMapView.ty
  * Uses the lightweight SVG RoutePolyline fallback so Expo Go works with zero
  * custom native dependencies or rebuilds. When cutting a custom native dev build
  * with `@maplibre/maplibre-react-native`, swap this implementation per docs/MAP_SETUP.md.
+ * Projects userLocation directly into the RoutePolyline SVG coordinate space so
+ * the 2D diamond user-location marker reflects actual lat/lng relative to the route bounds.
  */
 export function LiveMapView({
   points,
+  userLocation = null,
   checkpoints = [],
-  strokeColor = theme.colors.purple500,
+  strokeColor = theme.colors.accent,
   height = '100%',
   accessibilityLabel = 'Live route map preview',
 }: LiveMapViewProps): React.ReactElement {
@@ -36,11 +39,23 @@ export function LiveMapView({
     [checkpoints],
   );
 
+  const userPt = useMemo<readonly [number, number] | null>(
+    () =>
+      userLocation &&
+      Number.isFinite(userLocation.lat) &&
+      Number.isFinite(userLocation.lng) &&
+      !(userLocation.lat === 0 && userLocation.lng === 0)
+        ? [userLocation.lat, userLocation.lng]
+        : null,
+    [userLocation],
+  );
+
   return (
     <View style={[styles.wrap, height === '100%' ? StyleSheet.absoluteFill : { height }]}>
       <RoutePolyline
         points={rawPts}
         waypoints={cpPts}
+        userLocation={userPt}
         strokeColor={strokeColor}
         height={typeof height === 'number' ? height : 360}
         showBorder={false}

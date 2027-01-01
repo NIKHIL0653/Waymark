@@ -1,19 +1,23 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Globe, Lock, MoreVertical, Share2, Trash2, Users, X } from 'lucide-react-native';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
+import { LiveMapView } from '@/components/ui/LiveMapView';
 import { ReportBlockMenu } from '@/components/ui/ReportBlockMenu';
-import { RouteMapPreview } from '@/components/ui/RouteMapPreview';
+import { decodePolyline } from '@/components/ui/RoutePolyline';
 import { ErrorBanner } from '@/components/ui/StateViews';
 import { ShareStudioModal } from '@/components/share/ShareStudioModal';
+import { PhotoLightboxModal, type LightboxPhoto } from '@/components/feed/PhotoLightboxModal';
 import { ExplorerProfileModal } from '@/screens/ExplorerProfileModal';
 import { useToast } from '@/components/ui/ToastProvider';
 import { useApp } from '@/context/AppContext';
@@ -69,6 +73,7 @@ export function TripDetailModal({
   onDeleted,
   onClose,
 }: TripDetailModalProps): React.ReactElement {
+  const insets = useSafeAreaInsets();
   const { token, profile, refreshFeed } = useApp();
   const { showToast } = useToast();
   const [trip, setTrip] = useState<TripDetailDto | TripFeedItemDto | null>(initialTrip);
@@ -81,13 +86,14 @@ export function TripDetailModal({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [authorProfileHandle, setAuthorProfileHandle] = useState<string | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
   const isOwner = Boolean(
     trip &&
       profile &&
-      trip.author_handle &&
-      profile.handle &&
-      trip.author_handle === profile.handle,
+      (trip.author_id && profile.id
+        ? trip.author_id === profile.id
+        : Boolean(trip.author_handle && profile.handle && trip.author_handle === profile.handle)),
   );
 
   const handleDeleteTrip = async () => {
@@ -192,20 +198,46 @@ export function TripDetailModal({
       ? trip.detail_polyline
       : (trip?.feed_polyline ?? null);
 
+  const mapPoints = useMemo(() => {
+    if (!polyline) return [];
+    return decodePolyline(polyline)
+      .filter(([lat, lng]) => Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0))
+      .map(([lat, lng]) => ({ lat, lng }));
+  }, [polyline]);
+
+  const renderableMedia = useMemo(() => {
+    const items: Array<{ mediaId: string; thumbUri: string; fullUri: string }> = [];
+    for (const asset of trip?.media_assets ?? []) {
+      const thumbUri = asset.thumb_url ?? asset.feed_url ?? asset.full_url ?? null;
+      const fullUri = asset.full_url ?? asset.feed_url ?? asset.thumb_url ?? null;
+      if (thumbUri && fullUri) {
+        items.push({ mediaId: asset.media_id, thumbUri, fullUri });
+      }
+    }
+    return items;
+  }, [trip?.media_assets]);
+
+  const lightboxPhotos = useMemo<LightboxPhoto[]>(
+    () => renderableMedia.map((item) => ({ id: item.mediaId, uri: item.fullUri })),
+    [renderableMedia],
+  );
+
+  const topInset = Math.max(theme.spacing[4], insets.top + theme.spacing[2]);
+  const bottomInset = Math.max(theme.spacing[6], insets.bottom + theme.spacing[3]);
+
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.root}>
-        {/* Full-screen Map Hero */}
+        {/* Interactive Map Hero (fills remaining space above the sheet with zero dead gap) */}
         <View style={styles.fullMapWrap}>
           {trip ? (
-            <RouteMapPreview
-              encodedPolyline={polyline}
-              height={460}
+            <LiveMapView
+              points={mapPoints}
               strokeColor={theme.colors.accent}
-              strokeWidth={3.5}
-              animated
-              showBorder={false}
+              interactive
+              showFinishPin
               showAttribution={false}
+              height="100%"
               accessibilityLabel={`Route map for ${trip.title}`}
             />
           ) : loading ? (
@@ -213,66 +245,69 @@ export function TripDetailModal({
               <ActivityIndicator color={theme.colors.accent} />
             </View>
           ) : null}
-        </View>
 
-        {/* Top Floating Bar: Back/Close + Title + 3-dots Owner Delete / Report menu */}
-        <View style={styles.header}>
-          <Pressable
-            onPress={onClose}
-            style={styles.closeBtn}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Close trip detail"
-          >
-            <X size={18} color={theme.colors.textPrimary} strokeWidth={2} />
-          </Pressable>
-          <View style={styles.headerActions}>
-            {trip && isOwner ? (
-              <Pressable
-                onPress={() => setOwnerMenuOpen((v) => !v)}
-                style={styles.closeBtn}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel="Activity options"
-              >
-                <MoreVertical size={18} color={theme.colors.textPrimary} strokeWidth={2} />
-              </Pressable>
-            ) : trip && trip.author_handle && trip.author_handle !== profile?.handle ? (
-              <ReportBlockMenu
-                targetKind="trip"
-                targetId={trip.id}
-                targetUserIdentifier={trip.author_handle}
-                targetLabel={trip.title}
-                onBlocked={onClose}
-              />
-            ) : null}
-          </View>
-        </View>
-
-        {/* Owner 3-dots Dropdown Menu */}
-        {ownerMenuOpen && trip && isOwner ? (
-          <View style={styles.ownerMenuCard}>
+          {/* Top Floating Bar: Back/Close + 3-dots Owner Delete / Report menu */}
+          <View style={[styles.header, { top: topInset }]}>
             <Pressable
-              onPress={() => {
-                setOwnerMenuOpen(false);
-                setConfirmDeleteOpen(true);
-              }}
-              style={({ pressed }) => [styles.ownerMenuItem, pressed && { opacity: 0.72 }]}
+              onPress={onClose}
+              style={styles.closeBtn}
+              hitSlop={8}
               accessibilityRole="button"
-              accessibilityLabel="Delete activity"
+              accessibilityLabel="Close trip detail"
             >
-              <Trash2 size={16} color={theme.colors.danger} strokeWidth={2} />
-              <AppText variant="body" style={styles.deleteMenuLabel}>
-                Delete post
-              </AppText>
+              <X size={18} color={theme.colors.textPrimary} strokeWidth={2} />
             </Pressable>
+            <View style={styles.headerActions}>
+              {trip && isOwner ? (
+                <Pressable
+                  onPress={() => setOwnerMenuOpen((v) => !v)}
+                  style={styles.closeBtn}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Activity options"
+                >
+                  <MoreVertical size={18} color={theme.colors.textPrimary} strokeWidth={2} />
+                </Pressable>
+              ) : trip && !isOwner && trip.author_handle ? (
+                <ReportBlockMenu
+                  targetKind="trip"
+                  targetId={trip.id}
+                  targetUserIdentifier={trip.author_handle}
+                  targetLabel={trip.title}
+                  onBlocked={onClose}
+                />
+              ) : null}
+            </View>
           </View>
-        ) : null}
+
+          {/* Owner 3-dots Dropdown Menu */}
+          {ownerMenuOpen && trip && isOwner ? (
+            <View style={[styles.ownerMenuCard, { top: topInset + 46 }]}>
+              <Pressable
+                onPress={() => {
+                  setOwnerMenuOpen(false);
+                  setConfirmDeleteOpen(true);
+                }}
+                style={({ pressed }) => [styles.ownerMenuItem, pressed && { opacity: 0.72 }]}
+                accessibilityRole="button"
+                accessibilityLabel="Delete activity"
+              >
+                <Trash2 size={16} color={theme.colors.danger} strokeWidth={2} />
+                <AppText variant="body" style={styles.deleteMenuLabel}>
+                  Delete post
+                </AppText>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
 
         {/* Bottom Trip Details Sheet */}
         <View style={styles.bottomSheet}>
           <View style={styles.sheetGrabber} />
-          <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+          <ScrollView
+            contentContainerStyle={[styles.scroll, { paddingBottom: bottomInset }]}
+            showsVerticalScrollIndicator={false}
+          >
             {error ? <ErrorBanner message={error} onRetry={() => void loadDetail()} /> : null}
 
             {trip ? (
@@ -328,6 +363,34 @@ export function TripDetailModal({
                   <AppText variant="body" color="primary">
                     {trip.description}
                   </AppText>
+                ) : null}
+
+                {lightboxPhotos.length > 0 ? (
+                  <View style={styles.photosSection}>
+                    <AppText variant="caption" color="muted" style={styles.eyebrow}>
+                      PHOTOS
+                    </AppText>
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.photosRow}
+                    >
+                      {renderableMedia.map((item, idx) => (
+                        <Pressable
+                          key={item.mediaId}
+                          onPress={() => setLightboxIndex(idx)}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Open photo ${idx + 1} fullscreen`}
+                        >
+                          <Image
+                            source={{ uri: item.thumbUri }}
+                            style={styles.photoThumb}
+                            resizeMode="cover"
+                          />
+                        </Pressable>
+                      ))}
+                    </ScrollView>
+                  </View>
                 ) : null}
 
                 {isOwner ? (
@@ -438,6 +501,12 @@ export function TripDetailModal({
           onClose={() => setAuthorProfileHandle(null)}
           onBlocked={onClose}
         />
+        <PhotoLightboxModal
+          visible={lightboxIndex !== null}
+          photos={lightboxPhotos}
+          initialIndex={lightboxIndex ?? 0}
+          onClose={() => setLightboxIndex(null)}
+        />
       </View>
     </Modal>
   );
@@ -449,12 +518,13 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.mapLand,
   },
   fullMapWrap: {
-    ...StyleSheet.absoluteFillObject,
+    flex: 1,
+    minHeight: 240,
     backgroundColor: theme.colors.mapLand,
+    position: 'relative',
   },
   header: {
     position: 'absolute',
-    top: theme.spacing[10],
     left: theme.spacing[4],
     right: theme.spacing[4],
     flexDirection: 'row',
@@ -486,7 +556,6 @@ const styles = StyleSheet.create({
   },
   ownerMenuCard: {
     position: 'absolute',
-    top: theme.spacing[10] + 46,
     right: theme.spacing[4],
     minWidth: 168,
     backgroundColor: theme.colors.canvas,
@@ -510,18 +579,31 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   bottomSheet: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
+    flexShrink: 0,
     maxHeight: '58%',
+    marginTop: -theme.radius.xxl,
     backgroundColor: theme.colors.canvas,
     borderTopLeftRadius: theme.radius.xxl,
     borderTopRightRadius: theme.radius.xxl,
     borderTopWidth: 1,
     borderColor: theme.colors.border,
     paddingTop: theme.spacing[2],
+    zIndex: 10,
     ...theme.shadow.float,
+  },
+  photosSection: {
+    gap: theme.spacing[2],
+  },
+  photosRow: {
+    gap: theme.spacing[2],
+  },
+  photoThumb: {
+    width: 84,
+    height: 84,
+    borderRadius: theme.radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surfaceMuted,
   },
   sheetGrabber: {
     alignSelf: 'center',

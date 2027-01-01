@@ -64,19 +64,18 @@ function fitCheckpointsInView(
   }
 }
 
-function createGpsArrowElement(): HTMLDivElement {
+function createUserDiamondElement(): HTMLDivElement {
   const wrap = document.createElement('div');
-  wrap.style.width = '34px';
-  wrap.style.height = '34px';
+  wrap.setAttribute('data-marker', 'user-diamond');
+  wrap.style.width = '36px';
+  wrap.style.height = '36px';
   wrap.style.display = 'flex';
   wrap.style.alignItems = 'center';
   wrap.style.justifyContent = 'center';
   wrap.style.pointerEvents = 'none';
   wrap.innerHTML =
-    `<div style="position:absolute;width:32px;height:32px;border-radius:999px;background:rgba(88,72,204,0.16);border:1.5px solid rgba(88,72,204,0.28);"></div>` +
-    `<svg width="24" height="24" viewBox="0 0 24 24" style="position:relative;display:block;filter:drop-shadow(0 1px 3px rgba(17,24,39,0.35));" aria-hidden="true">` +
-    `<path d="M12 2.5L20 20.5L12 16.5L4 20.5L12 2.5Z" fill="${theme.colors.purple500}" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/>` +
-    `</svg>`;
+    `<div style="position:absolute;width:34px;height:34px;border-radius:999px;background:rgba(88,72,204,0.16);border:1.5px solid rgba(88,72,204,0.28);"></div>` +
+    `<div style="position:relative;width:14px;height:14px;background:${theme.colors.accent};border:2.5px solid ${theme.colors.canvas};border-radius:2px;transform:rotate(45deg);box-shadow:0 1px 4px rgba(17,24,39,0.28);"></div>`;
   return wrap;
 }
 
@@ -359,13 +358,32 @@ export function LiveMapView({
     let disposed = false;
     let map: maplibregl.Map | null = null;
     let canvas: HTMLCanvasElement | null = null;
+    let resizeObserver: ResizeObserver | null = null;
+    let contextLostTimer: ReturnType<typeof setTimeout> | null = null;
     errorCountRef.current = 0;
     hasFittedRef.current = false;
 
     const onContextLost = (event: Event) => {
       event.preventDefault();
-      if (!disposed) {
-        setMapFailed(true);
+      if (contextLostTimer) {
+        clearTimeout(contextLostTimer);
+      }
+      // Give the browser a moment to restore WebGL context before falling back.
+      contextLostTimer = setTimeout(() => {
+        if (!disposed) {
+          setMapFailed(true);
+        }
+      }, 1500);
+    };
+
+    const onContextRestored = () => {
+      if (contextLostTimer) {
+        clearTimeout(contextLostTimer);
+        contextLostTimer = null;
+      }
+      if (!disposed && map) {
+        map.resize();
+        applyPayloadToMap(map, latestPayloadRef.current);
       }
     };
 
@@ -395,6 +413,16 @@ export function LiveMapView({
 
       canvas = map.getCanvas();
       canvas.addEventListener('webglcontextlost', onContextLost, false);
+      canvas.addEventListener('webglcontextrestored', onContextRestored, false);
+
+      if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
+        resizeObserver = new ResizeObserver(() => {
+          if (!disposed && mapRef.current) {
+            mapRef.current.resize();
+          }
+        });
+        resizeObserver.observe(containerRef.current);
+      }
 
       map.on('error', () => {
         if (disposed) return;
@@ -491,25 +519,21 @@ export function LiveMapView({
             'circle-stroke-width': 2.5,
           },
         });
-        // User location is rendered as a GPS arrow marker (distinct from circular checkpoints).
+        // User location is rendered as a crisp static 2D diamond marker with translucent halo.
         readyRef.current = true;
         applyPayloadToMap(map, latestPayloadRef.current);
 
         if (latestPayloadRef.current.userLocation) {
-          const arrowEl = createGpsArrowElement();
+          const diamondEl = createUserDiamondElement();
           const marker = new maplibregl.Marker({
-            element: arrowEl,
+            element: diamondEl,
             anchor: 'center',
-            rotationAlignment: 'map',
           })
             .setLngLat([
               latestPayloadRef.current.userLocation.lng,
               latestPayloadRef.current.userLocation.lat,
             ])
             .addTo(map);
-          if (typeof userHeading === 'number' && Number.isFinite(userHeading)) {
-            marker.setRotation(userHeading);
-          }
           userMarkerRef.current = marker;
         }
 
@@ -554,8 +578,17 @@ export function LiveMapView({
         clearTimeout(fitTimerRef.current);
         fitTimerRef.current = null;
       }
+      if (contextLostTimer) {
+        clearTimeout(contextLostTimer);
+        contextLostTimer = null;
+      }
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+        resizeObserver = null;
+      }
       if (canvas) {
         canvas.removeEventListener('webglcontextlost', onContextLost, false);
+        canvas.removeEventListener('webglcontextrestored', onContextRestored, false);
       }
       if (userMarkerRef.current) {
         userMarkerRef.current.remove();
@@ -576,22 +609,18 @@ export function LiveMapView({
     const payload = latestPayloadRef.current;
     applyPayloadToMap(map, payload);
 
-    // Sync GPS arrow marker position & optional heading.
+    // Sync static 2D diamond user-location marker position.
     if (safeUserLoc) {
       if (!userMarkerRef.current) {
-        const arrowEl = createGpsArrowElement();
+        const diamondEl = createUserDiamondElement();
         userMarkerRef.current = new maplibregl.Marker({
-          element: arrowEl,
+          element: diamondEl,
           anchor: 'center',
-          rotationAlignment: 'map',
         })
           .setLngLat([safeUserLoc.lng, safeUserLoc.lat])
           .addTo(map);
       } else {
         userMarkerRef.current.setLngLat([safeUserLoc.lng, safeUserLoc.lat]);
-      }
-      if (typeof userHeading === 'number' && Number.isFinite(userHeading)) {
-        userMarkerRef.current.setRotation(userHeading);
       }
     } else if (userMarkerRef.current) {
       userMarkerRef.current.remove();

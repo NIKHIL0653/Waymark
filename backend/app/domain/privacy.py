@@ -311,6 +311,7 @@ class PrivacySanitizer:
         )
         payload: dict[str, Any] = {
             "id": trip.id,
+            "author_id": trip.user_id,
             "author_handle": author_handle,
             "author_name": author_name,
             "author_avatar_preset": author_avatar_preset,
@@ -359,6 +360,7 @@ class PrivacySanitizer:
         )
         payload: dict[str, Any] = {
             "id": trip.id,
+            "author_id": trip.user_id,
             "author_handle": author_handle,
             "author_name": author_name,
             "author_avatar_preset": author_avatar_preset,
