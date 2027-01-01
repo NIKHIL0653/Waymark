@@ -320,3 +320,32 @@ def test_settings_ignores_env_file_when_env_is_test() -> None:
 
         importlib.reload(config_mod)
         assert config_mod.Settings.model_config.get("env_file") is None
+
+
+def test_unhandled_500_includes_cors_headers_for_allowed_origin() -> None:
+    allowed_origin = "https://nikhil0653.github.io"
+    cfg = Settings(
+        env="test",
+        database_url="",
+        sqlite_path="",
+        app_secret_key="test-secret-key-at-least-32-chars-long!",
+        log_hash_secret="test-log-hash-secret-at-least-32-chars!",
+        cors_origins=allowed_origin,
+    )
+    app = create_app(cfg)
+
+    @app.get("/_test_boom")
+    def _boom() -> dict[str, str]:
+        raise RuntimeError("boom")
+
+    client = TestClient(app, raise_server_exceptions=False)
+    res = client.get("/_test_boom", headers={"Origin": allowed_origin})
+    assert res.status_code == 500
+    assert res.headers.get("access-control-allow-origin") == allowed_origin
+    body = res.json()
+    assert body["ok"] is False
+    assert body["error"]["code"] == "internal_error"
+
+    disallowed = client.get("/_test_boom", headers={"Origin": "https://evil.example"})
+    assert disallowed.status_code == 500
+    assert "access-control-allow-origin" not in disallowed.headers

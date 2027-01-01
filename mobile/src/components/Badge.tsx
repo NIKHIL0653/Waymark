@@ -165,6 +165,9 @@ export function Badge({
     ...(Platform.OS === 'web' ? ({ '--tier': tierColor } as unknown as ViewStyle) : {}),
   };
 
+  const customImageSource = assetKey ? { uri: assetKey } : BADGE_ARTWORK[tier];
+  const hasCustomImage = Boolean(customImageSource);
+
   return (
     <View
       style={[rootStyle, style]}
@@ -197,7 +200,7 @@ export function Badge({
         ) : null}
 
         <Image
-          source={assetKey ? { uri: assetKey } : BADGE_ARTWORK[tier]}
+          source={customImageSource}
           style={{
             width: Math.round(size * 1.18),
             height: Math.round(size * 1.18),
@@ -206,7 +209,7 @@ export function Badge({
           resizeMode="contain"
         />
 
-        {!assetKey ? (
+        {!hasCustomImage ? (
           <View
             pointerEvents="none"
             style={[

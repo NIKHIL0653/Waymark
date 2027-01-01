@@ -127,3 +127,11 @@ test('ShareCardModal is deleted and unreferenced anywhere in mobile/src', () => 
     );
   }
 });
+
+test('Badge suppresses BadgeIcon overlay when custom raster artwork is rendered', () => {
+  const source = readSrc('components/Badge.tsx');
+  assert.match(source, /const customImageSource = assetKey \? \{ uri: assetKey \} : BADGE_ARTWORK\[tier\];/);
+  assert.match(source, /const hasCustomImage = Boolean\(customImageSource\);/);
+  assert.match(source, /\{!hasCustomImage \? \(/);
+  assert.doesNotMatch(source, /\{!assetKey \? \(/);
+});

@@ -662,3 +662,34 @@ def test_profile_detail_attaches_media_and_trip_service_caches_signed_urls() -> 
     assert len(prof_trips[0]["media_assets"]) == 1
     assert prof_trips[0]["media_assets"][0]["media_id"] == "m-cache-1"
     assert prof_trips[0]["media_assets"][0]["full_url"] is None
+
+
+def test_short_public_walk_privacy_trim_retains_at_least_four_interior_points() -> None:
+    # ~300m walk with 8 points: fixed 200m trim would collapse it completely.
+    short_walk = [
+        [37.7700, -122.4200],
+        [37.7704, -122.4200],
+        [37.7708, -122.4200],
+        [37.7712, -122.4200],
+        [37.7716, -122.4200],
+        [37.7720, -122.4200],
+        [37.7724, -122.4200],
+        [37.7728, -122.4200],
+    ]
+    owner_pts = trim_route_privacy_buffer(short_walk, buffer_meters=0.0)
+    assert owner_pts == short_walk
+
+    public_pts = trim_route_privacy_buffer(short_walk, buffer_meters=200.0)
+    assert len(public_pts) >= 4
+    assert short_walk[0] not in public_pts
+    assert short_walk[-1] not in public_pts
+
+    # 4-point walk still retains 4 points rather than collapsing to a 2-point line.
+    four_pt_walk = [
+        [37.7700, -122.4200],
+        [37.7705, -122.4200],
+        [37.7710, -122.4200],
+        [37.7715, -122.4200],
+    ]
+    trimmed_four = trim_route_privacy_buffer(four_pt_walk, buffer_meters=200.0)
+    assert len(trimmed_four) == 4

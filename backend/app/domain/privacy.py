@@ -138,16 +138,22 @@ def trim_route_privacy_buffer(
     route_points: list[list[float]],
     buffer_meters: float = PUBLIC_PRIVACY_BUFFER_METERS,
 ) -> list[list[float]]:
-    """Trim route points within buffer_meters of start and end endpoints.
+    """Trim route points within a capped radial buffer of start and end endpoints.
 
     When buffer_meters <= 0 (e.g. owner view), returns validated points verbatim.
-    For short public walks where trimming both ends leaves fewer than 2 points,
-    returns a coarsened center segment (3-decimal precision, ~110m) without leaking
-    exact start/end coordinates.
+    Caps the trim distance per end to min(buffer_meters, total_distance_m * 0.15)
+    so short public walks do not collapse to a straight line, and retains at least
+    4 interior points whenever the original route has 4 or more points.
     """
     pts = sanitize_route_points(route_points)
     if not pts or buffer_meters <= 0.0:
         return pts
+
+    total_distance_m = sum(
+        haversine_meters(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1])
+        for i in range(len(pts) - 1)
+    )
+    effective_buffer = min(buffer_meters, total_distance_m * 0.15)
 
     start_lat, start_lng = pts[0]
     end_lat, end_lng = pts[-1]
@@ -156,7 +162,7 @@ def trim_route_privacy_buffer(
     while (
         first_idx < len(pts)
         and haversine_meters(start_lat, start_lng, pts[first_idx][0], pts[first_idx][1])
-        < buffer_meters
+        < effective_buffer
     ):
         first_idx += 1
 
@@ -164,15 +170,26 @@ def trim_route_privacy_buffer(
     while (
         last_idx >= first_idx
         and haversine_meters(end_lat, end_lng, pts[last_idx][0], pts[last_idx][1])
-        < buffer_meters
+        < effective_buffer
     ):
         last_idx -= 1
 
     trimmed = pts[first_idx : last_idx + 1]
+    if len(trimmed) >= 4 or (effective_buffer >= buffer_meters and len(trimmed) >= 2):
+        return trimmed
+
+    if len(pts) >= 4:
+        if len(pts) >= 6:
+            interior = pts[1:-1]
+            mid_start = (len(interior) - 4) // 2
+            return interior[mid_start : mid_start + 4]
+        mid_start = (len(pts) - 4) // 2
+        return pts[mid_start : mid_start + 4]
+
     if len(trimmed) >= 2:
         return trimmed
 
-    # Short walk fallback: coarsen interior/midpoint so home endpoints are never leaked.
+    # Short walk fallback (<4 points): coarsen interior/midpoint so home endpoints are never leaked.
     # Never emit a degenerate single-point line segment.
     if len(pts) < 3:
         return []

@@ -297,14 +297,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.state.quest_evaluation_service.register_hook(_BadgeNotificationHook())
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=cfg.cors_origin_list,
-        allow_credentials=False,
-        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
-    )
-
     def _security_headers(req_id: str) -> dict[str, str]:
         headers = {
             "X-Request-ID": req_id,
@@ -444,6 +436,42 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             user_id_hash=hash_user_id(user_id, cfg.log_hash_secret) if user_id else "",
         )
         return response
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cfg.cors_origin_list,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+    )
+
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        req_id = getattr(request.state, "request_id", "") or uuid.uuid4().hex[:12]
+        logger.error(
+            "unhandled_exception",
+            request_id=req_id,
+            method=request.method,
+            path=request.url.path,
+            status_code=500,
+            error_code="internal_error",
+            detail=type(exc).__name__,
+        )
+        headers = _security_headers(req_id)
+        origin = request.headers.get("origin")
+        if origin and origin in cfg.cors_origin_list:
+            headers["Access-Control-Allow-Origin"] = origin
+            headers["Vary"] = "Origin"
+        return JSONResponse(
+            status_code=500,
+            content={
+                "ok": False,
+                "data": None,
+                "error": {"code": "internal_error", "message": "An unexpected server error occurred."},
+                "request_id": req_id,
+            },
+            headers=headers,
+        )
 
     @app.exception_handler(DomainError)
     async def domain_error_handler(request: Request, exc: DomainError) -> JSONResponse:
