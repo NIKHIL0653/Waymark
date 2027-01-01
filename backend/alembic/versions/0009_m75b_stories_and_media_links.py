@@ -1,6 +1,6 @@
 """Add share_to_stories column and index to app.trips.
 
-Revision ID: 0009_m75b_stories_and_media_links
+Revision ID: 0009_m75b_stories_media
 Revises: 0008_trip_client_trip_id
 Create Date: 2027-01-01
 """
@@ -11,7 +11,7 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0009_m75b_stories_and_media_links"
+revision: str = "0009_m75b_stories_media"
 down_revision: str | None = "0008_trip_client_trip_id"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
