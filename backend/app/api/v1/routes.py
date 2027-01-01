@@ -290,6 +290,16 @@ def check_handle(
     return _ok(request, {"handle": normalized, "available": available})
 
 
+@router.get("/users/username-available", response_model=ApiEnvelope)
+def check_username_available(
+    request: Request,
+    username: str = Query(min_length=1, max_length=24),
+    user_id: str | None = Depends(optional_user_id),
+) -> ApiEnvelope:
+    available, normalized = _profile_service(request).is_handle_available(username, for_user_id=user_id)
+    return _ok(request, {"username": normalized, "available": available})
+
+
 @router.post("/profiles/onboarding", response_model=ApiEnvelope)
 async def complete_onboarding(
     body: OnboardingRequest,

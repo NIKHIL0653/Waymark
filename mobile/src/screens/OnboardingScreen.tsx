@@ -13,6 +13,7 @@ import {
   Sunrise,
   Waves,
 } from 'lucide-react-native';
+import * as Location from 'expo-location';
 import { useAuth } from '@/context/AuthContext';
 import { apiRequest } from '@/services/api';
 import { StepProgressBar } from '@/components/ui/MagicUI';
@@ -100,6 +101,7 @@ export function OnboardingScreen(): React.ReactElement {
   const [explorerTypeKey, setExplorerTypeKey] = useState<string>('all_terrain');
   const [defaultAvatarId, setDefaultAvatarId] = useState<string>(DEFAULT_AVATAR_PRESET_ID);
   const [saving, setSaving] = useState(false);
+  const [locationStatus, setLocationStatus] = useState<'idle' | 'granted' | 'denied' | 'skipped'>('idle');
   const [handleState, setHandleState] = useState<'idle' | 'checking' | 'available' | 'taken' | 'error'>('idle');
 
   const slideAnim = useRef(new Animated.Value(0)).current;
@@ -167,11 +169,25 @@ export function OnboardingScreen(): React.ReactElement {
     return EXPLORER_TYPES.find((t) => t.key === explorerTypeKey)?.terrain ?? 'both';
   };
 
+  const dobDate = new Date(birthYear, birthMonth, birthDay);
+  const isDobValid = !Number.isNaN(dobDate.getTime()) && dobDate <= new Date();
+
   const canAdvanceStep0 =
     firstName.trim().length >= 1 &&
+    lastName.trim().length >= 1 &&
+    isDobValid &&
     handleValid &&
     handleState !== 'taken' &&
     handleState !== 'checking';
+
+  const requestOptionalLocation = async () => {
+    try {
+      const result = await Location.requestForegroundPermissionsAsync();
+      setLocationStatus(result.granted ? 'granted' : 'denied');
+    } catch {
+      setLocationStatus('denied');
+    }
+  };
 
   const submit = async () => {
     if (!canAdvanceStep0) return;
@@ -188,8 +204,12 @@ export function OnboardingScreen(): React.ReactElement {
         bio: '',
         pulse_visibility: 'private',
       });
-    } catch {
-      // Toast surfaced
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      if (status === 409) {
+        setHandleState('taken');
+        goTo(0);
+      }
     } finally {
       setSaving(false);
     }
@@ -409,6 +429,29 @@ export function OnboardingScreen(): React.ReactElement {
                     </Pressable>
                   );
                 })}
+              </View>
+              <View style={styles.noteBox}>
+                <View style={{ flex: 1, gap: 8 }}>
+                  <Text style={styles.selectTitle}>Location access (optional)</Text>
+                  <Text style={styles.noteText}>
+                    Allow location to record walks and verify nearby quests. You can skip this and enable it anytime later.
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <Button
+                      label={locationStatus === 'granted' ? 'Location enabled' : 'Allow location'}
+                      variant="secondary"
+                      onPress={() => void requestOptionalLocation()}
+                      disabled={locationStatus === 'granted'}
+                      style={{ flex: 1 }}
+                    />
+                    <Button
+                      label={locationStatus === 'skipped' ? 'Skipped' : 'Not now'}
+                      variant="ghost"
+                      onPress={() => setLocationStatus('skipped')}
+                      style={{ flex: 1 }}
+                    />
+                  </View>
+                </View>
               </View>
             </>
           ) : null}

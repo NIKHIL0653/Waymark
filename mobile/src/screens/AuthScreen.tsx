@@ -513,11 +513,40 @@ export function AuthScreen({
                 }
                 hintTone="danger"
               />
+              {mode === 'signup' ? (
+                <View style={styles.pwChecklist}>
+                  <Text
+                    style={[
+                      styles.pwCheckItem,
+                      password.length >= 8 && styles.pwCheckItemPass,
+                    ]}
+                  >
+                    {password.length >= 8 ? '\u2713' : '\u2022'} At least 8 characters
+                  </Text>
+                  <Text
+                    style={[
+                      styles.pwCheckItem,
+                      /[A-Z]/.test(password) && styles.pwCheckItemPass,
+                    ]}
+                  >
+                    {/[A-Z]/.test(password) ? '\u2713' : '\u2022'} 1 uppercase letter
+                  </Text>
+                  <Text
+                    style={[
+                      styles.pwCheckItem,
+                      /[^A-Za-z0-9]/.test(password) && styles.pwCheckItemPass,
+                    ]}
+                  >
+                    {/[^A-Za-z0-9]/.test(password) ? '\u2713' : '\u2022'} 1 symbol (e.g. ! @ # $)
+                  </Text>
+                </View>
+              ) : null}
               <Button
                 label={mode === 'signup' ? 'Sign Up' : 'Log In'}
                 variant="accent"
                 onPress={() => void handleSubmit()}
                 loading={loading}
+                disabled={mode === 'signup' && getPasswordValidationError(password) !== null}
                 style={{ marginTop: 6 }}
               />
               {mode === 'login' ? (
@@ -649,6 +678,20 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '400',
     lineHeight: 24,
+  },
+  pwChecklist: {
+    gap: 3,
+    marginTop: -6,
+  },
+  pwCheckItem: {
+    fontFamily: theme.font.family,
+    fontSize: 12,
+    lineHeight: 16,
+    color: theme.colors.textMuted,
+  },
+  pwCheckItemPass: {
+    color: theme.colors.positive,
+    fontWeight: '600',
   },
   socialGroup: {
     gap: 12,

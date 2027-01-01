@@ -679,6 +679,10 @@ class AuthService:
             raise ValidationDomainError("Please provide a valid email address (e.g. name@example.com).")
         if len(password) < 8:
             raise ValidationDomainError("Password must be at least 8 characters.")
+        if not re.search(r"[A-Z]", password):
+            raise ValidationDomainError("Password must include at least 1 uppercase letter.")
+        if not re.search(r"[^A-Za-z0-9]", password):
+            raise ValidationDomainError("Password must include at least 1 symbol.")
         if not (1 <= len(clean_name) <= 40):
             raise ValidationDomainError("Display name must be between 1 and 40 characters.")
 
