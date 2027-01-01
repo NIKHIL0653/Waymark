@@ -1,0 +1,17 @@
+{
+  "name": "Waymark",
+  "short_name": "Waymark",
+  "description": "Track your walks, discover local quests, and share your routes.",
+  "start_url": "/Waymark/",
+  "scope": "/Waymark/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#5848CC",
+  "icons": [
+    {
+      "src": "/Waymark/apple-touch-icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png"
+    }
+  ]
+}

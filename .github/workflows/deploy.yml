@@ -224,6 +224,9 @@ jobs:
         run: |
           node -e "const fs=require('fs');const p='app.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.expo.experiments={...(c.expo.experiments||{}),baseUrl:'/Waymark'};fs.writeFileSync(p,JSON.stringify(c,null,2));"
           npx expo export --platform web --output-dir dist
+          cp assets/icon.png dist/apple-touch-icon.png
+          cp public/manifest.json dist/manifest.json
+          node -e "const fs=require('fs');const p='dist/index.html';let h=fs.readFileSync(p,'utf8');const tags='<link rel=\"manifest\" href=\"/Waymark/manifest.json\"/><link rel=\"apple-touch-icon\" href=\"/Waymark/apple-touch-icon.png\"/><meta name=\"theme-color\" content=\"#5848CC\"/><meta name=\"apple-mobile-web-app-capable\" content=\"yes\"/><meta name=\"apple-mobile-web-app-title\" content=\"Waymark\"/>';if(!h.includes('rel=\"manifest\"')){h=h.replace('</head>',tags+'</head>');fs.writeFileSync(p,h);}"
           cp dist/index.html dist/404.html
           touch dist/.nojekyll
       - uses: actions/configure-pages@v5
