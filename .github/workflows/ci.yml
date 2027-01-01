@@ -42,8 +42,8 @@ jobs:
         env:
           DATABASE_URL: postgresql://waymark:waymark_ci_password@localhost:5432/waymark_test
         run: |
-          uv run alembic upgrade head
-          uv run alembic upgrade head
+          uv run --extra gcp alembic upgrade head
+          uv run --extra gcp alembic upgrade head
       - name: Lint (ruff)
         run: uv run --extra dev ruff check .
       - name: Typecheck (mypy)
