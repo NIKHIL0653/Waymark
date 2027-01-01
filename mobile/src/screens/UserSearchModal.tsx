@@ -22,13 +22,9 @@ import { theme } from '@/theme/tokens';
 
 export function UserSearchModal({
   visible,
-  followedHandles,
-  onToggleFollow,
   onClose,
 }: {
   visible: boolean;
-  followedHandles: string[];
-  onToggleFollow: (handle: string) => void | Promise<void>;
   onClose: () => void;
 }): React.ReactElement {
   const insets = useSafeAreaInsets();
@@ -148,7 +144,6 @@ export function UserSearchModal({
               results.map((user) => {
                 const handle = user.handle ?? '';
                 const isMe = handle === profile?.handle;
-                const isFollowing = followedHandles.includes(handle);
                 return (
                   <View key={user.id} style={styles.row}>
                     <Pressable
@@ -170,14 +165,6 @@ export function UserSearchModal({
                     </Pressable>
                     {!isMe && handle ? (
                       <View style={styles.actions}>
-                        <Pressable
-                          onPress={() => void onToggleFollow(handle)}
-                          style={[styles.followBtn, isFollowing && styles.followingBtn]}
-                        >
-                          <Text style={[styles.followText, isFollowing && styles.followingText]}>
-                            {isFollowing ? 'Following' : 'Follow'}
-                          </Text>
-                        </Pressable>
                         <Pressable
                           onPress={() => void handleReport(handle)}
                           hitSlop={6}
@@ -312,23 +299,5 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  followBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.accent,
-  },
-  followingBtn: {
-    backgroundColor: theme.colors.surfaceRaised,
-    borderWidth: 1,
-    borderColor: theme.colors.glassBorder,
-  },
-  followText: {
-    fontFamily: theme.font.family,
-    color: theme.colors.textOnAccent,
-    fontSize: 11,
-    fontWeight: '500',
-  },
-  followingText: { color: theme.colors.textSecondary },
   subtleIcon: { padding: 4 },
 });

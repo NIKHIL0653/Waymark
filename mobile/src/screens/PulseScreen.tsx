@@ -32,8 +32,9 @@ import { CommentsSheet } from '@/screens/CommentsSheet';
 import { ExplorerProfileModal } from '@/screens/ExplorerProfileModal';
 import { NotificationsScreen } from '@/screens/NotificationsScreen';
 import { StoryViewerModal } from '@/screens/StoryViewerModal';
+import { TripDetailModal } from '@/screens/TripDetailModal';
 import { UserSearchModal } from '@/screens/UserSearchModal';
-import { PulsePostModel } from '@/types/domain';
+import { PulsePostModel, TripFeedItemDto } from '@/types/domain';
 import { theme } from '@/theme/tokens';
 
 function isRealPhoto(url: string | null): url is string {
@@ -52,7 +53,18 @@ export function PulseScreen({
   onPressProfile?: () => void;
 }): React.ReactElement {
   const insets = useSafeAreaInsets();
-  const { profile, pulse, stories, quests, token, demoMode, hydrating, toggleKudos, refreshFeed } = useApp();
+  const {
+    profile,
+    pulse,
+    stories,
+    tripFeed,
+    quests,
+    token,
+    demoMode,
+    hydrating,
+    toggleKudos,
+    refreshFeed,
+  } = useApp();
   const { showToast } = useToast();
   const [refreshing, setRefreshing] = useState(false);
   const [storyViewerOpen, setStoryViewerOpen] = useState(false);
@@ -76,6 +88,7 @@ export function PulseScreen({
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [selectedAuthorHandle, setSelectedAuthorHandle] = useState<string | null>(null);
+  const [selectedTrip, setSelectedTrip] = useState<TripFeedItemDto | null>(null);
   const [lightboxState, setLightboxState] = useState<{
     photos: LightboxPhoto[];
     initialIndex: number;
@@ -211,7 +224,7 @@ export function PulseScreen({
         <View style={styles.sectionDivider} />
 
         {/* Loading skeleton */}
-        {refreshing && pulse.length === 0 ? (
+        {refreshing && tripFeed.length === 0 && pulse.length === 0 ? (
           <View style={styles.flatPost}>
             <View style={styles.padX}>
               <SkeletonShimmer height={18} width="55%" />
@@ -222,7 +235,7 @@ export function PulseScreen({
         ) : null}
 
         {/* Empty State */}
-        {!refreshing && pulse.length === 0 ? (
+        {!refreshing && tripFeed.length === 0 && pulse.length === 0 ? (
           <View style={styles.emptyWrap}>
             <Text style={styles.emptyTitle}>No activity yet</Text>
             <Text style={styles.emptySub}>
@@ -231,8 +244,153 @@ export function PulseScreen({
           </View>
         ) : null}
 
-        {/* Flat, Card-Free Posts (Strava Style) */}
-        {pulse.map((post, idx) => {
+        {/* Canonical Recorded Trips (accurate feed_polyline + static street map + attached media) */}
+        {tripFeed.map((trip, idx) => {
+          const authorHandle = trip.author_handle ?? '';
+          const isMine = trip.author_id === profile?.id || (authorHandle !== '' && authorHandle === profile?.handle);
+          const isFollowing = authorHandle !== '' && followedHandles.includes(authorHandle);
+          const firstBadge = trip.earned_badges && trip.earned_badges.length > 0 ? trip.earned_badges[0] : null;
+          const hasMedia = Boolean(trip.feed_polyline) || (trip.media_assets && trip.media_assets.length > 0);
+          return (
+            <View key={`trip-${trip.id}`}>
+              <View style={styles.flatPost}>
+                <View style={[styles.postHeader, styles.padX]}>
+                  <Pressable
+                    onPress={() => {
+                      const target = authorHandle || trip.author_id;
+                      if (target) setSelectedAuthorHandle(target);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`View ${trip.author_name}'s profile`}
+                  >
+                    <Avatar name={trip.author_name} size={42} />
+                  </Pressable>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <View style={styles.authorLine}>
+                      <Pressable
+                        onPress={() => {
+                          const target = authorHandle || trip.author_id;
+                          if (target) setSelectedAuthorHandle(target);
+                        }}
+                      >
+                        <Text style={styles.authorName}>{trip.author_name}</Text>
+                      </Pressable>
+                      {!isMine && authorHandle ? (
+                        <Pressable onPress={() => void toggleFollow(authorHandle)} hitSlop={6}>
+                          <Text
+                            style={[
+                              styles.followText,
+                              isFollowing && { color: theme.colors.ink400 },
+                            ]}
+                          >
+                            {isFollowing ? 'Following' : 'Follow'}
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                    <View style={styles.metaLine}>
+                      <Text style={styles.authorMeta} numberOfLines={1}>
+                        {trip.started_bucket}
+                      </Text>
+                    </View>
+                  </View>
+                  {!isMine ? (
+                    <ReportBlockMenu
+                      targetKind="post"
+                      targetId={trip.id}
+                      targetUserIdentifier={trip.author_id}
+                      targetLabel={trip.title}
+                      iconSize={20}
+                      iconColor={theme.colors.ink400}
+                      onBlocked={() => {
+                        void refreshFeed();
+                      }}
+                    />
+                  ) : null}
+                </View>
+
+                <Pressable
+                  onPress={() => setSelectedTrip(trip)}
+                  style={({ pressed }) => [styles.titleRow, styles.padX, pressed && { opacity: 0.78 }]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open trip details for ${trip.title}`}
+                >
+                  <View style={styles.titleBlock}>
+                    <Text style={[styles.postTitle, firstBadge && styles.postTitleHighlight]} numberOfLines={2}>
+                      {trip.title}
+                    </Text>
+                    {trip.description ? (
+                      <Text style={styles.caption} numberOfLines={3}>
+                        {trip.description}
+                      </Text>
+                    ) : null}
+                  </View>
+                  {firstBadge ? (
+                    <View style={styles.earnedBadgeWrap}>
+                      <Badge
+                        name={String(firstBadge.name ?? 'Badge')}
+                        tier={resolveBadgeTier(String(firstBadge.tier ?? 'bronze'))}
+                        emblem={resolveBadgeEmblem(String(firstBadge.emblem_key ?? firstBadge.icon ?? 'footprint'))}
+                        assetKey={typeof firstBadge.asset_key === 'string' ? firstBadge.asset_key : null}
+                        state="earned"
+                        size={64}
+                        showLabel={false}
+                      />
+                    </View>
+                  ) : null}
+                </Pressable>
+
+                <View style={[styles.statsRow, styles.padX]}>
+                  <View style={styles.statCol}>
+                    <Text style={styles.statLabel}>Distance</Text>
+                    <Text style={styles.statVal}>{(trip.distance_m / 1000).toFixed(2)} km</Text>
+                  </View>
+                  <View style={styles.statCol}>
+                    <Text style={styles.statLabel}>Elevation</Text>
+                    <Text style={styles.statVal}>{Math.round(trip.elevation_gain_m)} m</Text>
+                  </View>
+                  {firstBadge ? (
+                    <View style={[styles.statCol, styles.achievementCol]}>
+                      <Text style={styles.statLabel}>Badge</Text>
+                      <Text style={styles.achievementVal} numberOfLines={1}>
+                        Earned
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+
+                {hasMedia ? (
+                  <TripMediaCarousel
+                    encodedPolyline={trip.feed_polyline}
+                    mediaAssets={trip.media_assets}
+                    height={250}
+                    accessibilityLabel={`Route preview for ${trip.title}`}
+                    onPressPhoto={(photos, initialIndex) =>
+                      setLightboxState({ photos, initialIndex })
+                    }
+                  />
+                ) : null}
+
+                <View style={[styles.kudosRow, styles.padX]}>
+                  <View style={styles.kudosDots}>
+                    <View style={[styles.kudosDot, { backgroundColor: '#DDD6FE' }]} />
+                    <View style={[styles.kudosDot, { backgroundColor: '#E4E2EA', marginLeft: -6 }]} />
+                    <View style={[styles.kudosDot, { backgroundColor: '#C4B5FD', marginLeft: -6 }]} />
+                  </View>
+                  <Text style={styles.kudosText}>
+                    {trip.like_count === 0 ? 'Be first to give kudos' : `${trip.like_count} gave kudos`}
+                  </Text>
+                </View>
+              </View>
+              {idx < tripFeed.length - 1 || pulse.length > 0 ? <View style={styles.sectionDivider} /> : null}
+            </View>
+          );
+        })}
+
+        {/* Flat, Card-Free Posts (Strava Style — legacy Pulse posts not duplicated by canonical Trips) */}
+        {pulse
+          .filter((post) => !tripFeed.some((t) => t.id === post.id))
+          .map((post, idx) => {
           const photoUrl = isRealPhoto(post.image_url) ? post.image_url : null;
           const cleanProgress = post.quest_progress.replace(' cleared', '');
           const [clearedNum, totalNum] = cleanProgress.split('/').map((n) => Number(n.trim()));
@@ -494,8 +652,6 @@ export function PulseScreen({
       />
       <UserSearchModal
         visible={searchOpen}
-        followedHandles={followedHandles}
-        onToggleFollow={toggleFollow}
         onClose={() => setSearchOpen(false)}
       />
       <ExplorerProfileModal
@@ -511,6 +667,12 @@ export function PulseScreen({
         photos={lightboxState?.photos ?? []}
         initialIndex={lightboxState?.initialIndex ?? 0}
         onClose={() => setLightboxState(null)}
+      />
+      <TripDetailModal
+        visible={selectedTrip !== null}
+        tripId={selectedTrip?.id ?? null}
+        initialTrip={selectedTrip}
+        onClose={() => setSelectedTrip(null)}
       />
     </View>
   );

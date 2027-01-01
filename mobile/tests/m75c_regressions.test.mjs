@@ -135,3 +135,22 @@ test('Badge suppresses BadgeIcon overlay when custom raster artwork is rendered'
   assert.match(source, /\{!hasCustomImage \? \(/);
   assert.doesNotMatch(source, /\{!assetKey \? \(/);
 });
+
+test('RouteMapPreview layers static MapTiler raster beneath Mercator-aligned SVG RoutePolyline with zero WebGL', () => {
+  const mapCfg = readSrc('config/mapConfig.ts');
+  assert.match(mapCfg, /export function computeMercatorView\(/);
+  assert.match(mapCfg, /export function buildStaticMapUrl\(/);
+  assert.match(mapCfg, /EXPO_PUBLIC_MAPTILER_KEY/);
+
+  const preview = readSrc('components/ui/RouteMapPreview.tsx');
+  assert.match(preview, /buildStaticMapUrl/);
+  assert.match(preview, /computeMercatorView/);
+  assert.match(preview, /mercatorView=\{staticMapUrl \? mercatorView : null\}/);
+  assert.doesNotMatch(preview, /import[^\n]*LiveMapView/);
+  assert.doesNotMatch(preview, /<LiveMapView/);
+  assert.doesNotMatch(preview, /maplibre-gl/);
+
+  const pulse = readSrc('screens/PulseScreen.tsx');
+  assert.match(pulse, /encodedPolyline=\{trip\.feed_polyline\}/);
+  assert.match(pulse, /<TripDetailModal/);
+});

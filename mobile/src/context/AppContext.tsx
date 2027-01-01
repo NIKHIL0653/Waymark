@@ -44,6 +44,8 @@ import {
   ProfilePublic,
   PulsePostModel,
   QuestModel,
+  TripFeedItemDto,
+  TripFeedResponseDto,
   UserBadgeModel,
 } from '@/types/domain';
 
@@ -106,6 +108,7 @@ interface PersistedState {
   quests: QuestModel[];
   pulse: PulsePostModel[];
   stories: PulsePostModel[];
+  tripFeed: TripFeedItemDto[];
   parties: PartyQuestModel[];
   badges: UserBadgeModel[];
   gallery: GallerySnapModel[];
@@ -184,6 +187,7 @@ const DEFAULT_STATE: PersistedState = {
   quests: [],
   pulse: [],
   stories: [],
+  tripFeed: [],
   parties: [],
   badges: [],
   gallery: [],
@@ -356,7 +360,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
                   throw refreshErr;
                 }
               }
-              const [board, nearbyQuests, myBadges, pulse, stories] = await Promise.all([
+              const [board, nearbyQuests, myBadges, pulse, stories, tripsFeedResp] = await Promise.all([
                 apiRequest<BoardResponse>('/v1/me/board', { token: sessionToken }),
                 apiRequest<PaginatedQuestsResponse>('/v1/quests/nearby?page=1&page_size=50', {
                   token: sessionToken,
@@ -364,6 +368,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
                 apiRequest<UserBadgeModel[]>('/v1/users/me/badges', { token: sessionToken }),
                 apiRequest<PulsePostModel[]>('/v1/pulse', { token: sessionToken }),
                 apiRequest<PulsePostModel[]>('/v1/pulse/stories', { token: sessionToken }),
+                apiRequest<TripFeedResponseDto>('/v1/trips/feed?scope=discover&limit=20', {
+                  token: sessionToken,
+                }),
               ]);
               if (active) {
                 const pendingCps = await loadOfflineQueue(board.profile.id);
@@ -383,6 +390,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
                   ),
                   pulse,
                   stories,
+                  tripFeed: tripsFeedResp.items ?? [],
                 }));
               }
             } catch (err) {
@@ -408,13 +416,14 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const refreshFromBackend = useCallback(
     async (token: string, fallbackState: PersistedState) => {
-      const [board, nearbyQuests, myBadges, pulse, stories, parties] = await Promise.all([
+      const [board, nearbyQuests, myBadges, pulse, stories, parties, tripsFeedResp] = await Promise.all([
         apiRequest<BoardResponse>('/v1/me/board', { token }),
         apiRequest<PaginatedQuestsResponse>('/v1/quests/nearby?page=1&page_size=50', { token }),
         apiRequest<UserBadgeModel[]>('/v1/users/me/badges', { token }),
         apiRequest<PulsePostModel[]>('/v1/pulse', { token }),
         apiRequest<PulsePostModel[]>('/v1/pulse/stories', { token }),
         apiRequest<PartyQuestModel[]>('/v1/parties', { token }),
+        apiRequest<TripFeedResponseDto>('/v1/trips/feed?scope=discover&limit=20', { token }),
       ]);
       const pendingCps = await loadOfflineQueue(board.profile.id);
       setPendingOfflineCount(pendingCps.length);
@@ -435,6 +444,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         ),
         pulse,
         stories,
+        tripFeed: tripsFeedResp.items ?? [],
         parties,
       });
     },
@@ -1047,11 +1057,19 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     const activeToken = stateRef.current.token;
     if (!activeToken || stateRef.current.demoMode) return;
     try {
-      const [pulse, stories] = await Promise.all([
+      const [pulse, stories, tripsFeedResp] = await Promise.all([
         apiRequest<PulsePostModel[]>('/v1/pulse', { token: activeToken }),
         apiRequest<PulsePostModel[]>('/v1/pulse/stories', { token: activeToken }),
+        apiRequest<TripFeedResponseDto>('/v1/trips/feed?scope=discover&limit=20', {
+          token: activeToken,
+        }),
       ]);
-      setState((prev) => ({ ...prev, pulse, stories }));
+      setState((prev) => ({
+        ...prev,
+        pulse,
+        stories,
+        tripFeed: tripsFeedResp.items ?? [],
+      }));
     } catch {
       // Non-blocking refresh failure
     }

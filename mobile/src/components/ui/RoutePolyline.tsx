@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
 import Svg, { Circle, Polyline, Rect } from 'react-native-svg';
 import { EASING_STANDARD, useReduceMotion } from '@/components/ui/MotionPrimitives';
+import type { MercatorView } from '@/config/mapConfig';
 import { theme } from '@/theme/tokens';
 
 const AnimatedPolyline = Animated.createAnimatedComponent(Polyline);
@@ -29,6 +30,8 @@ export interface RoutePolylineProps {
   viewWidth?: number;
   viewHeight?: number;
   padding?: number;
+  /** Optional Web Mercator view (512 px base) to align SVG route onto a static map raster. */
+  mercatorView?: MercatorView | null;
   accessibilityLabel?: string;
 }
 
@@ -86,6 +89,7 @@ export function RoutePolyline({
   viewWidth = DEFAULT_VIEW_W,
   viewHeight = DEFAULT_VIEW_H,
   padding = DEFAULT_PAD,
+  mercatorView = null,
   accessibilityLabel = 'Route preview',
 }: RoutePolylineProps): React.ReactElement | null {
   const reduced = useReduceMotion();
@@ -135,18 +139,34 @@ export function RoutePolyline({
       if (validUser[1] > maxLng) maxLng = validUser[1];
     }
 
-    const latSpan = Math.max(maxLat - minLat, 0.0001);
-    const lngSpan = Math.max(maxLng - minLng, 0.0001);
-    const availW = Math.max(viewWidth - padding * 2, 10);
-    const availH = Math.max(viewHeight - padding * 2, 10);
-    const scale = Math.min(availW / lngSpan, availH / latSpan);
-    const offsetX = (viewWidth - lngSpan * scale) / 2;
-    const offsetY = (viewHeight - latSpan * scale) / 2;
-
-    const project = ([lat, lng]: readonly [number, number]): [number, number] => [
-      offsetX + (lng - minLng) * scale,
-      viewHeight - (offsetY + (lat - minLat) * scale),
-    ];
+    let project: (pt: readonly [number, number]) => [number, number];
+    if (mercatorView) {
+      const worldSize = 512 * Math.pow(2, mercatorView.zoom);
+      const toX = (lng: number) => ((lng + 180) / 360) * worldSize;
+      const toY = (lat: number) => {
+        const sin = Math.sin((lat * Math.PI) / 180);
+        const clamped = Math.max(-0.9999, Math.min(0.9999, sin));
+        return (0.5 - Math.log((1 + clamped) / (1 - clamped)) / (4 * Math.PI)) * worldSize;
+      };
+      const cx = toX(mercatorView.centerLng);
+      const cy = toY(mercatorView.centerLat);
+      project = ([lat, lng]: readonly [number, number]): [number, number] => [
+        viewWidth / 2 + (toX(lng) - cx),
+        viewHeight / 2 + (toY(lat) - cy),
+      ];
+    } else {
+      const latSpan = Math.max(maxLat - minLat, 0.0001);
+      const lngSpan = Math.max(maxLng - minLng, 0.0001);
+      const availW = Math.max(viewWidth - padding * 2, 10);
+      const availH = Math.max(viewHeight - padding * 2, 10);
+      const scale = Math.min(availW / lngSpan, availH / latSpan);
+      const offsetX = (viewWidth - lngSpan * scale) / 2;
+      const offsetY = (viewHeight - latSpan * scale) / 2;
+      project = ([lat, lng]: readonly [number, number]): [number, number] => [
+        offsetX + (lng - minLng) * scale,
+        viewHeight - (offsetY + (lat - minLat) * scale),
+      ];
+    }
 
     const xy = raw.map(project);
     let totalLength = 0;
@@ -164,7 +184,7 @@ export function RoutePolyline({
       userXY: validUser ? project(validUser) : null,
       totalLength: Math.max(totalLength, 1),
     };
-  }, [encodedPolyline, padding, points, userLocation, viewHeight, viewWidth, waypoints]);
+  }, [encodedPolyline, mercatorView, padding, points, userLocation, viewHeight, viewWidth, waypoints]);
 
   useEffect(() => {
     if (!projected || !animated || reduced) {
