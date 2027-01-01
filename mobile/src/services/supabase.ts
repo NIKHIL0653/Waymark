@@ -99,10 +99,26 @@ export function supabaseSignIn(email: string, password: string): Promise<Supabas
   });
 }
 
-export function supabaseRefresh(refreshToken: string): Promise<SupabaseAuthSession> {
-  return authFetch<SupabaseAuthSession>('/auth/v1/token?grant_type=refresh_token', {
-    refresh_token: refreshToken,
-  });
+export async function supabaseRefresh(refreshToken: string): Promise<SupabaseAuthSession> {
+  try {
+    return await authFetch<SupabaseAuthSession>('/auth/v1/token?grant_type=refresh_token', {
+      refresh_token: refreshToken,
+    });
+  } catch (err) {
+    // Supabase returns HTTP 400 when a refresh token is expired, rotated, or not found.
+    // Normalize explicit refresh-token revocation to 401 so AuthContext clears the dead session.
+    if (err instanceof SupabaseAuthError && err.status === 400) {
+      const lower = err.message.toLowerCase();
+      if (
+        lower.includes('invalid refresh token') ||
+        lower.includes('refresh token not found') ||
+        lower.includes('refresh token already used')
+      ) {
+        throw new SupabaseAuthError(err.message, 401);
+      }
+    }
+    throw err;
+  }
 }
 
 export async function supabaseSignOut(accessToken: string): Promise<void> {
