@@ -65,8 +65,22 @@ def test_alembic_m1_migration_roundtrip() -> None:
     ]
 
     with psycopg.connect(DATABASE_URL, autocommit=True) as conn, conn.cursor() as cur:
-        for name in sql_files:
-            cur.execute((migrations_dir / name).read_text(encoding="utf-8"))
+        cur.execute(
+            """
+            SELECT EXISTS (
+                SELECT 1
+                FROM information_schema.columns
+                WHERE table_schema = 'app'
+                  AND table_name = 'badges'
+                  AND column_name = 'slug'
+            )
+            """
+        )
+        row = cur.fetchone()
+        has_alembic_m1_schema = bool(row and row[0])
+        if not has_alembic_m1_schema:
+            for name in sql_files:
+                cur.execute((migrations_dir / name).read_text(encoding="utf-8"))
 
     alembic_cfg = Config(str(backend_dir / "alembic.ini"))
     alembic_cfg.set_main_option("script_location", str(backend_dir / "alembic"))
@@ -81,22 +95,23 @@ def test_alembic_m1_migration_roundtrip() -> None:
         cur.execute("SELECT has_table_privilege('app_user', 'app.quest_waypoints', 'SELECT')")
         assert cur.fetchone() == (True,)
 
-        # P1 backfill checks for legacy 002_seed_catalog.sql rows
-        cur.execute(
-            "SELECT min_waypoints_required, xp_reward FROM app.quests WHERE id = 'q_himachal_ridge'"
-        )
-        assert cur.fetchone() == (3, 150)
-        cur.execute(
-            "SELECT id, tier FROM app.badges "
-            "WHERE id IN ('bdg_golden_cafe', 'bdg_pine_pass', 'bdg_triund', 'bdg_solstice')"
-        )
-        tier_map = dict(cur.fetchall())
-        assert tier_map == {
-            "bdg_golden_cafe": "bronze",
-            "bdg_pine_pass": "silver",
-            "bdg_triund": "gold",
-            "bdg_solstice": "obsidian",
-        }
+        if not has_alembic_m1_schema:
+            # P1 backfill checks for legacy 002_seed_catalog.sql rows
+            cur.execute(
+                "SELECT min_waypoints_required, xp_reward FROM app.quests WHERE id = 'q_himachal_ridge'"
+            )
+            assert cur.fetchone() == (3, 150)
+            cur.execute(
+                "SELECT id, tier FROM app.badges "
+                "WHERE id IN ('bdg_golden_cafe', 'bdg_pine_pass', 'bdg_triund', 'bdg_solstice')"
+            )
+            tier_map = dict(cur.fetchall())
+            assert tier_map == {
+                "bdg_golden_cafe": "bronze",
+                "bdg_pine_pass": "silver",
+                "bdg_triund": "gold",
+                "bdg_solstice": "obsidian",
+            }
 
     # P0 seeder idempotency check (must run cleanly twice with VARCHAR(64) IDs and 001 NOT NULL cols)
     packs = load_quest_packs(packs_dir)

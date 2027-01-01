@@ -562,7 +562,13 @@ def test_profile_endpoint_returns_map_snapshot_url_parity() -> None:
     from app.domain.models import Trip
     from app.domain.trip_service import encode_polyline
 
-    app = create_app()
+    settings = Settings(
+        env="test",
+        app_secret_key="test-secret-key-for-waymark-unit-tests-1234",
+        log_hash_secret="test-log-hash-secret-for-waymark-1234",
+        database_url="",
+    )
+    app = create_app(settings)
     client = TestClient(app)
     token = _signup_and_onboard(client, "map_parity@example.com", "map_profile_parity")
     headers = {"Authorization": f"Bearer {token}"}
