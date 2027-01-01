@@ -5,9 +5,10 @@ from __future__ import annotations
 import io
 from collections.abc import Sequence
 from typing import Literal
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
+from urllib.request import urlopen
 
-import httpx
 from PIL import Image, UnidentifiedImageError
 
 from app.core.logging import get_logger
@@ -129,8 +130,20 @@ def generate_and_store_map_snapshot(
         return None
 
     try:
-        resp = httpx.get(url, timeout=MAPTILER_TIMEOUT_SECONDS)
-    except httpx.HTTPError as exc:
+        with urlopen(url, timeout=MAPTILER_TIMEOUT_SECONDS) as resp:
+            status_code = int(getattr(resp, "status", 200))
+            content_type = str(resp.headers.get("content-type", "")).lower()
+            raw_bytes = resp.read()
+    except HTTPError as exc:
+        _logger.warning(
+            "map_snapshot_non_200",
+            trip_id=trip.id,
+            scope=scope,
+            status_code=exc.code,
+            error_code="maptiler_bad_response",
+        )
+        return None
+    except (URLError, TimeoutError, OSError) as exc:
         _logger.warning(
             "map_snapshot_request_failed",
             trip_id=trip.id,
@@ -140,19 +153,18 @@ def generate_and_store_map_snapshot(
         )
         return None
 
-    content_type = resp.headers.get("content-type", "").lower()
-    if resp.status_code != 200 or not content_type.startswith("image/"):
+    if status_code != 200 or not content_type.startswith("image/"):
         _logger.warning(
             "map_snapshot_non_200",
             trip_id=trip.id,
             scope=scope,
-            status_code=resp.status_code,
+            status_code=status_code,
             error_code="maptiler_bad_response",
         )
         return None
 
     try:
-        webp_bytes = _encode_png_to_webp(resp.content)
+        webp_bytes = _encode_png_to_webp(raw_bytes)
     except (UnidentifiedImageError, OSError, ValueError) as exc:
         _logger.warning(
             "map_snapshot_decode_failed",

@@ -53,26 +53,33 @@ def _make_sample_trip() -> Trip:
     )
 
 
+def _fake_urlopen_response(status: int, content_type: str, content: bytes) -> MagicMock:
+    resp = MagicMock()
+    resp.status = status
+    resp.headers = {"content-type": content_type}
+    resp.read.return_value = content
+    resp.__enter__.return_value = resp
+    resp.__exit__.return_value = False
+    return resp
+
+
 def test_map_snapshot_skipped_when_api_key_unset() -> None:
     trip = _make_sample_trip()
     store = MagicMock()
-    with patch("app.domain.map_snapshot.httpx.get") as mock_get:
+    with patch("app.domain.map_snapshot.urlopen") as mock_open:
         key = generate_and_store_map_snapshot(
             trip, scope="owner", api_key="", object_store=store
         )
     assert key is None
-    mock_get.assert_not_called()
+    mock_open.assert_not_called()
     store.upload_webp.assert_not_called()
 
 
 def test_map_snapshot_non_200_does_not_upload_error_image() -> None:
     trip = _make_sample_trip()
     store = MagicMock()
-    fake_resp = MagicMock()
-    fake_resp.status_code = 403
-    fake_resp.headers = {"content-type": "image/png"}
-    fake_resp.content = _make_png_bytes()
-    with patch("app.domain.map_snapshot.httpx.get", return_value=fake_resp):
+    fake_resp = _fake_urlopen_response(403, "image/png", _make_png_bytes())
+    with patch("app.domain.map_snapshot.urlopen", return_value=fake_resp):
         key = generate_and_store_map_snapshot(
             trip, scope="public", api_key="bad-key", object_store=store
         )
@@ -91,12 +98,9 @@ def test_map_snapshot_separates_owner_exact_and_public_trimmed_keys() -> None:
     uploaded: dict[str, bytes] = {}
     store = MagicMock()
     store.upload_webp.side_effect = lambda k, data: uploaded.__setitem__(k, data) or k
-    fake_resp = MagicMock()
-    fake_resp.status_code = 200
-    fake_resp.headers = {"content-type": "image/png"}
-    fake_resp.content = _make_png_bytes()
+    fake_resp = _fake_urlopen_response(200, "image/png", _make_png_bytes())
 
-    with patch("app.domain.map_snapshot.httpx.get", return_value=fake_resp) as mock_get:
+    with patch("app.domain.map_snapshot.urlopen", return_value=fake_resp) as mock_open:
         owner_key = generate_and_store_map_snapshot(
             trip, scope="owner", api_key="valid-test-key", object_store=store
         )
@@ -109,5 +113,5 @@ def test_map_snapshot_separates_owner_exact_and_public_trimmed_keys() -> None:
     assert owner_key != public_key
     assert owner_key in uploaded
     assert public_key in uploaded
-    assert mock_get.call_count == 2
-    assert mock_get.call_args_list[0].args[0] != mock_get.call_args_list[1].args[0]
+    assert mock_open.call_count == 2
+    assert mock_open.call_args_list[0].args[0] != mock_open.call_args_list[1].args[0]
