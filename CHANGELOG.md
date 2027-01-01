@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (M7.7B — Native Vector MapLibre SDK Parity)
+- Installed `@maplibre/maplibre-react-native` (`10.4.2`, React 18 / Expo SDK 52 compatible) and `expo-constants` in `mobile/package.json` and registered the `@maplibre/maplibre-react-native` plugin in `mobile/app.json` for EAS dev/production builds.
+- Upgraded `mobile/src/components/ui/LiveMapView.native.tsx` with a guarded lazy `require` that falls back to SVG `RoutePolyline` only when running inside Expo Go (`ExecutionEnvironment.StoreClient` / `appOwnership === 'expo'`) or when `EXPO_PUBLIC_MAPTILER_KEY` is unset (or if style loading fails).
+- Implemented full visual and layer parity with `LiveMapView.web.tsx`: MapTiler light vector style, geodesic waypoint geofence circle polygons (`wm-cp-ring-fill` / `wm-cp-ring-line` dashed), checkpoint dots, recorded route `LineLayer` (`wm-route-line`), start/finish pins (`wm-endpoint-dot`), selected location halo/pin, 2D `#5848CC` diamond user marker + accuracy halo (`MarkerView`), and debounced camera framing.
+
 ### Changed (M7.7A — Native Navigation Stack & Deep Linking)
 - Installed `@react-navigation/native`, `@react-navigation/native-stack`, `@react-navigation/bottom-tabs`, and `react-native-screens` compatible with Expo SDK 52 (without adding native MapLibre or TanStack Query).
 - Added typed route definitions (`mobile/src/navigation/types.ts`), deep-linking config (`mobile/src/navigation/linking.ts`) for `/trips/:tripId`, `/quests/:slug`, `/users/:handle`, and `/join/:code`, and stack screen adapters (`mobile/src/navigation/routeScreens.tsx`).

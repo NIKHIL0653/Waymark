@@ -73,7 +73,8 @@
         }
       ],
       "expo-apple-authentication",
-      "expo-sqlite"
+      "expo-sqlite",
+      "@maplibre/maplibre-react-native"
     ],
     "extra": {
       "eas": {

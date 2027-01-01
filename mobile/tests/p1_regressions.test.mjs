@@ -608,3 +608,29 @@ test('M7.5D: supabase.ts detects fake-200 duplicate signup and 429 rate-limit er
   assert.match(authSrc, /status === 409/);
   assert.match(authSrc, /status === 429/);
 });
+
+test('M7.7B: LiveMapView.native.tsx guards MapLibre behind Expo Go & MapTiler key checks with layer parity', () => {
+  const nativeSrc = readMobileFile('src/components/ui/LiveMapView.native.tsx');
+  const appJson = JSON.parse(readMobileFile('app.json'));
+  const pkgJson = JSON.parse(readMobileFile('package.json'));
+
+  assert.ok(pkgJson.dependencies['@maplibre/maplibre-react-native']);
+  assert.ok(pkgJson.dependencies['expo-constants']);
+  assert.ok(appJson.expo.plugins.includes('@maplibre/maplibre-react-native'));
+
+  // No runtime top-level import of @maplibre/maplibre-react-native (type-only import allowed)
+  assert.doesNotMatch(nativeSrc, /^import\s+(?!type\b).*@maplibre\/maplibre-react-native/m);
+  // Explicit runtime guards for Expo Go and missing EXPO_PUBLIC_MAPTILER_KEY
+  assert.match(nativeSrc, /ExecutionEnvironment\.StoreClient/);
+  assert.match(nativeSrc, /getMapProviderConfig\(\)\.hasKey/);
+  assert.match(nativeSrc, /require\('@maplibre\/maplibre-react-native'\)/);
+  assert.match(nativeSrc, /onDidFailLoadingMap=\{\(\) => setMapFailed\(true\)\}/);
+  // Layer parity with LiveMapView.web.tsx
+  assert.match(nativeSrc, /id="wm-cp-ring-fill"/);
+  assert.match(nativeSrc, /id="wm-cp-ring-line"/);
+  assert.match(nativeSrc, /id="wm-route-line"/);
+  assert.match(nativeSrc, /id="wm-cp-dot"/);
+  assert.match(nativeSrc, /id="wm-endpoint-dot"/);
+  assert.match(nativeSrc, /id="wm-user-diamond"/);
+  assert.match(nativeSrc, /<RoutePolyline/);
+});
