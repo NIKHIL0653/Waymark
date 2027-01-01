@@ -14,7 +14,8 @@ from sqlalchemy import or_, select
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
-from app.domain.map_snapshot import (
+from app.domain.maps import (
+    GeoapifySnapshotProvider,
     generate_and_store_map_snapshot,
     map_snapshot_object_key,
 )
@@ -40,8 +41,8 @@ def run_backfill(*, limit: int = 100, dry_run: bool = False) -> BackfillSummary:
 
     if not cfg.database_url:
         raise RuntimeError("DATABASE_URL must be configured to run map snapshot backfill.")
-    if not dry_run and not cfg.maptiler_api_key:
-        raise RuntimeError("MAPTILER_API_KEY must be configured to run map snapshot backfill.")
+    if not dry_run and not cfg.geoapify_api_key:
+        raise RuntimeError("GEOAPIFY_API_KEY must be configured to run map snapshot backfill.")
     if not dry_run and not cfg.gcs_bucket_name:
         raise RuntimeError("GCS_BUCKET_NAME must be configured to run map snapshot backfill.")
 
@@ -87,7 +88,7 @@ def run_backfill(*, limit: int = 100, dry_run: bool = False) -> BackfillSummary:
             else:
                 created_key = generate_and_store_map_snapshot(
                     trip,
-                    api_key=cfg.maptiler_api_key,
+                    provider=GeoapifySnapshotProvider(cfg.geoapify_api_key),
                     object_store=object_store,
                 )
 

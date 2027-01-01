@@ -27,6 +27,7 @@ from app.core.http_cache import (
     is_private_no_store_path,
 )
 from app.core.logging import configure_logging, get_logger, hash_user_id
+from app.domain.maps import GeoapifySnapshotProvider
 from app.domain.media import AsyncMediaProcessor, MediaService
 from app.domain.phase2_services import (
     LeagueService,
@@ -245,12 +246,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         badges_loaded=len(store.badges),
     )
     app.state.quest_evaluation_service = QuestEvaluationService(quest_eval_repo)
+    snapshot_provider = GeoapifySnapshotProvider(cfg.geoapify_api_key)
     app.state.trip_service = TripService(
         trip_repo,
         store,
         app.state.quest_evaluation_service,
         object_store=object_store,
-        maptiler_api_key=cfg.maptiler_api_key,
+        snapshot_provider=snapshot_provider,
     )
     app.state.profile_service._map_snapshot_url_resolver = (
         lambda trip: app.state.trip_service.resolve_map_snapshot_url(trip)

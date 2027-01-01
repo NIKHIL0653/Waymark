@@ -11,7 +11,6 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol
@@ -19,11 +18,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationDomainError
 from app.core.logging import get_logger
-from app.domain.map_snapshot import (
-    generate_and_store_map_snapshot,
+from app.domain.maps import (
+    MAP_SNAPSHOT_RETRY_TTL_SECONDS,
+    GeoapifySnapshotProvider,
+    MapSnapshotWorker,
+    SnapshotProvider,
 )
 from app.domain.models import (
-    Badge,
     MapSnapshotStatus,
     PulsePost,
     Trip,
@@ -40,6 +41,13 @@ from app.domain.privacy import (
     haversine_meters,
 )
 from app.domain.quest_evaluation import Coordinate, EvaluationResult, QuestEvaluationService
+from app.domain.trips.projection import (
+    project_trip_comment,
+    project_trip_detail,
+    project_trip_feed_item,
+    resolve_author_info,
+    resolve_badges_from_store,
+)
 from app.infra.store import InMemoryStore
 
 FEED_SIMPLIFY_TOLERANCE_DEG = 0.0005
@@ -47,7 +55,6 @@ DETAIL_SIMPLIFY_TOLERANCE_DEG = 0.00005
 ELEVATION_HYSTERESIS_M = 3.0
 POLYLINE_PRECISION = 5
 QUEST_EVAL_LEASE_SECONDS = 60
-MAP_SNAPSHOT_RETRY_TTL_SECONDS = 300.0
 
 _trip_logger = get_logger("trip_service")
 
@@ -2535,19 +2542,28 @@ class TripService:
         quest_evaluation_service: QuestEvaluationService,
         object_store: Any | None = None,
         maptiler_api_key: str = "",
+        snapshot_provider: SnapshotProvider | None = None,
     ) -> None:
         self._repo = repository
         self._store = store
         self._quest_eval = quest_evaluation_service
         self._object_store = object_store
+        self._snapshot_provider: SnapshotProvider = snapshot_provider or GeoapifySnapshotProvider(
+            maptiler_api_key
+        )
         self._maptiler_api_key = maptiler_api_key.strip()
         self._signed_url_cache: dict[tuple[str, int], str] = {}
         self._signed_url_lock = threading.Lock()
-        self._map_snapshot_retry_after: dict[str, float] = {}
-        self._map_snapshot_lock = threading.Lock()
-        self._snapshot_executor = ThreadPoolExecutor(
-            max_workers=2, thread_name_prefix="map-snapshot"
+        self._snapshot_worker = MapSnapshotWorker(
+            repository,
+            provider=self._snapshot_provider,
+            object_store=object_store,
+            sign_url_fn=self._sign_url,
+            retry_ttl_seconds=MAP_SNAPSHOT_RETRY_TTL_SECONDS,
         )
+        self._map_snapshot_retry_after = self._snapshot_worker._retry_after
+        self._map_snapshot_lock = self._snapshot_worker._lock
+        self._snapshot_executor = self._snapshot_worker._executor
 
     def create_trip(
         self,
@@ -2618,7 +2634,7 @@ class TripService:
                 trip_id=trip_id, evaluated_at=evaluated_at, claimed_at=claimed_at
             )
         newly_awarded_badges = self._resolve_badges(eval_result.newly_awarded_badge_ids)
-        if not finalized.already_published and self._maptiler_api_key and self._object_store is not None:
+        if not finalized.already_published and self._snapshot_worker.is_enabled:
             self._enqueue_map_snapshot_generation(finalized.trip)
         return {
             "trip": self._serialize_detail(finalized.trip, viewer_id=user_id),
@@ -2991,11 +3007,7 @@ class TripService:
         return False
 
     def _author_info(self, user_id: str) -> tuple[str | None, str, str]:
-        with self._store.lock:
-            profile = self._store.profiles_by_id.get(user_id)
-        if profile is None:
-            return None, "Explorer", "pine_compass"
-        return profile.handle, profile.display_name, profile.avatar_preset_id
+        return resolve_author_info(self._store, user_id)
 
     def _sign_url(self, key: str | None) -> str | None:
         if not key or key.startswith(("data:", "http://", "https://")) or self._object_store is None:
@@ -3082,89 +3094,16 @@ class TripService:
         return self._load_earned_badges_by_trips([trip.id], viewer_id=viewer_id).get(trip.id, [])
 
     def _run_map_snapshot_generation(self, trip: Trip) -> None:
-        try:
-            created_key = generate_and_store_map_snapshot(
-                trip,
-                api_key=self._maptiler_api_key,
-                object_store=self._object_store,
-            )
-            if created_key:
-                self._repo.update_map_snapshot_state(
-                    trip_id=trip.id, key=created_key, status="ready"
-                )
-                with self._map_snapshot_lock:
-                    self._map_snapshot_retry_after.pop(trip.id, None)
-            else:
-                self._repo.update_map_snapshot_state(
-                    trip_id=trip.id, key=None, status="failed"
-                )
-                with self._map_snapshot_lock:
-                    if len(self._map_snapshot_retry_after) > 2048:
-                        self._map_snapshot_retry_after.clear()
-                    self._map_snapshot_retry_after[trip.id] = (
-                        time.monotonic() + MAP_SNAPSHOT_RETRY_TTL_SECONDS
-                    )
-        except Exception as exc:  # noqa: BLE001 - background worker must never crash
-            _trip_logger.warning(
-                "map_snapshot_worker_failed",
-                trip_id=trip.id,
-                error_code="map_snapshot_worker_error",
-                detail=type(exc).__name__,
-            )
-            try:
-                self._repo.update_map_snapshot_state(
-                    trip_id=trip.id, key=None, status="failed"
-                )
-            except Exception as status_exc:  # noqa: BLE001 - best-effort status release
-                _trip_logger.warning(
-                    "map_snapshot_status_release_failed",
-                    trip_id=trip.id,
-                    error_code="map_snapshot_status_update_failed",
-                    detail=type(status_exc).__name__,
-                )
-            with self._map_snapshot_lock:
-                self._map_snapshot_retry_after[trip.id] = (
-                    time.monotonic() + MAP_SNAPSHOT_RETRY_TTL_SECONDS
-                )
+        self._snapshot_worker.run_generation(trip)
 
     def _enqueue_map_snapshot_generation(
         self, trip: Trip, *, allow_retry_failed: bool = False
     ) -> bool:
-        if not self._maptiler_api_key or self._object_store is None:
-            return False
-        if not (trip.detail_polyline or trip.feed_polyline):
-            return False
-        now = time.monotonic()
-        with self._map_snapshot_lock:
-            retry_after = self._map_snapshot_retry_after.get(trip.id)
-            if retry_after is not None and retry_after > now:
-                return False
-        claimed = self._repo.claim_map_snapshot_generation(
-            trip_id=trip.id, allow_retry_failed=allow_retry_failed
-        )
-        if not claimed:
-            return False
-        self._snapshot_executor.submit(self._run_map_snapshot_generation, trip)
-        return True
+        return self._snapshot_worker.enqueue(trip, allow_retry_failed=allow_retry_failed)
 
     def resolve_map_snapshot_url(self, trip: Trip) -> str | None:
         """Return signed GCS URL if snapshot is ready, or enqueue async generation lazily."""
-        if self._object_store is None:
-            return None
-        if trip.map_snapshot_status == "ready" and trip.map_snapshot_key:
-            try:
-                return self._sign_url(trip.map_snapshot_key)
-            except Exception:  # noqa: BLE001 - fall back cleanly to vector RoutePolyline
-                return None
-        if not self._maptiler_api_key:
-            return None
-        if trip.map_snapshot_status == "pending" and not trip.map_snapshot_key:
-            self._enqueue_map_snapshot_generation(trip, allow_retry_failed=False)
-            return None
-        if trip.map_snapshot_status == "failed" and not trip.map_snapshot_key:
-            self._enqueue_map_snapshot_generation(trip, allow_retry_failed=True)
-            return None
-        return None
+        return self._snapshot_worker.resolve_url(trip)
 
     def _resolve_map_snapshot_url(self, trip: Trip) -> str | None:
         return self.resolve_map_snapshot_url(trip)
@@ -3180,7 +3119,7 @@ class TripService:
     ) -> dict[str, Any]:
         handle, name, avatar = self._author_info(trip.user_id)
         is_owner = viewer_id is not None and trip.user_id == viewer_id
-        return PrivacySanitizer.sanitize_trip_feed_item(
+        return project_trip_feed_item(
             trip,
             author_handle=handle,
             author_name=name,
@@ -3201,26 +3140,12 @@ class TripService:
         )
 
     def _serialize_comment(self, record: TripCommentRecord) -> dict[str, Any]:
-        handle = record.author_handle
-        name = record.author_name
-        if handle is None and name == "Explorer":
-            handle, name, _ = self._author_info(record.user_id)
-        return PrivacySanitizer.sanitize_comment(
-            {
-                "id": record.id,
-                "trip_id": record.trip_id,
-                "user_id": record.user_id,
-                "author_handle": handle,
-                "author_name": name,
-                "body": record.body,
-                "time_bucket": bucket_relative_time(record.created_at),
-            }
-        )
+        return project_trip_comment(self._store, record)
 
     def _serialize_detail(self, trip: Trip, *, viewer_id: str | None) -> dict[str, Any]:
         handle, name, avatar = self._author_info(trip.user_id)
         is_owner = viewer_id is not None and trip.user_id == viewer_id
-        return PrivacySanitizer.sanitize_trip_detail(
+        return project_trip_detail(
             trip,
             author_handle=handle,
             author_name=name,
@@ -3232,28 +3157,4 @@ class TripService:
         )
 
     def _resolve_badges(self, badge_ids: Sequence[str]) -> list[dict[str, Any]]:
-        resolved: list[dict[str, Any]] = []
-        with self._store.lock:
-            for bid in badge_ids:
-                badge: Badge | None = self._store.badges.get(bid)
-                if badge is None:
-                    continue
-                resolved.append(
-                    {
-                        "id": badge.id,
-                        "slug": badge.slug or badge.id,
-                        "quest_id": badge.quest_id,
-                        "name": badge.name,
-                        "subtitle": badge.subtitle,
-                        "description": badge.subtitle,
-                        "icon": badge.icon,
-                        "rarity": badge.rarity,
-                        "tier": badge.tier,
-                        "emblem_key": badge.emblem_key,
-                        "asset_key": badge.asset_key,
-                        "design_metadata_json": dict(badge.design_metadata_json),
-                        "accent_color": badge.accent_color,
-                        "track": badge.track,
-                    }
-                )
-        return resolved
+        return resolve_badges_from_store(self._store, badge_ids)

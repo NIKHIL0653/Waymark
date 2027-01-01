@@ -1437,8 +1437,10 @@ class ProfileService:
                         if resolved_list:
                             badges_by_trip[tid] = resolved_list
 
+        from app.domain.trips.projection import project_trip_feed_item
+
         trips = [
-            PrivacySanitizer.sanitize_trip_feed_item(
+            project_trip_feed_item(
                 t,
                 author_handle=profile.handle,
                 author_name=profile.display_name,
@@ -1446,11 +1448,7 @@ class ProfileService:
                 is_owner=is_self,
                 media_assets=media_by_trip.get(t.id, []),
                 earned_badges=badges_by_trip.get(t.id, []),
-                map_snapshot_url=(
-                    self._map_snapshot_url_resolver(t)
-                    if self._map_snapshot_url_resolver is not None
-                    else None
-                ),
+                map_snapshot_url_resolver=self._map_snapshot_url_resolver,
             )
             for t in visible_trips
         ]

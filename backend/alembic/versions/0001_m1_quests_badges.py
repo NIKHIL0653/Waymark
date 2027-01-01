@@ -46,8 +46,25 @@ def _bootstrap_legacy_baseline_if_fresh() -> None:
     has_baseline = bind.execute(sa.text("SELECT to_regclass('app.users_profile')")).scalar()
     if has_baseline is not None:
         return
+    has_badge_slug = bool(
+        bind.execute(
+            sa.text(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM information_schema.columns
+                    WHERE table_schema = 'app'
+                      AND table_name = 'badges'
+                      AND column_name = 'slug'
+                )
+                """
+            )
+        ).scalar()
+    )
     archive_dir = Path(__file__).resolve().parents[2] / "migrations" / "archive"
     for filename in _BASELINE_ARCHIVE_FILES:
+        if filename == "002_seed_catalog.sql" and has_badge_slug:
+            continue
         sql_path = archive_dir / filename
         if not sql_path.exists():
             raise FileNotFoundError(

@@ -1,9 +1,10 @@
 /**
- * 12-Factor Map Provider Configuration (MapLibre + MapTiler).
+ * 12-Factor Map Provider Configuration (MapLibre + Geoapify).
  *
  * Reads ONLY public Expo build-time environment variables.
- * Never hardcode API keys, never append cache-busting query params,
- * and never silently fall back to third-party public tile servers.
+ * Prefers EXPO_PUBLIC_GEOAPIFY_API_KEY (`osm-bright-smooth`), then
+ * EXPO_PUBLIC_MAP_STYLE_URL, falling back to Carto Positron only if both are empty.
+ * Never hardcode API keys or append cache-busting query params.
  */
 
 export const MIN_MAP_ZOOM = 3;
@@ -17,7 +18,7 @@ export interface MapProviderConfig {
   maxZoom: number;
 }
 
-const DEFAULT_MAPTILER_LIGHT_STYLE = 'https://api.maptiler.com/maps/streets-v2-light/style.json';
+const DEFAULT_GEOAPIFY_STYLE = 'https://maps.geoapify.com/v1/styles/osm-bright-smooth/style.json';
 const FREE_LIGHT_FALLBACK_STYLE = 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json';
 
 function normalizeEnvValue(value: string | undefined): string {
@@ -25,43 +26,34 @@ function normalizeEnvValue(value: string | undefined): string {
 }
 
 /**
- * Resolve the static MapLibre style URL from validated EXPO_PUBLIC_* env vars.
- * Returns `null` when required configuration is missing so callers can fall back
- * cleanly to the lightweight SVG `RoutePolyline` component.
+ * Resolve the MapLibre style URL from validated EXPO_PUBLIC_* env vars.
+ * Preference order:
+ * 1. EXPO_PUBLIC_GEOAPIFY_API_KEY -> Geoapify osm-bright-smooth
+ * 2. EXPO_PUBLIC_MAP_STYLE_URL -> custom style URL
+ * 3. Carto Positron fallback when both are empty
  */
 export function resolveMapStyleUrl(
   rawStyleUrl: string | undefined = process.env.EXPO_PUBLIC_MAP_STYLE_URL,
-  rawMapTilerKey: string | undefined = process.env.EXPO_PUBLIC_MAPTILER_KEY,
+  rawGeoapifyKey: string | undefined = process.env.EXPO_PUBLIC_GEOAPIFY_API_KEY,
 ): string | null {
-  const styleUrl = normalizeEnvValue(rawStyleUrl);
-  const key = normalizeEnvValue(rawMapTilerKey);
+  const geoapifyKey = normalizeEnvValue(rawGeoapifyKey);
+  if (geoapifyKey.length > 0) {
+    return `${DEFAULT_GEOAPIFY_STYLE}?apiKey=${encodeURIComponent(geoapifyKey)}`;
+  }
 
+  const styleUrl = normalizeEnvValue(rawStyleUrl);
   if (styleUrl.length > 0) {
     if (!/^https?:\/\//i.test(styleUrl)) {
       return null;
     }
-    if (styleUrl.includes('{key}')) {
-      return key.length > 0 ? styleUrl.replace('{key}', encodeURIComponent(key)) : null;
-    }
-    if (styleUrl.includes('api.maptiler.com') && !/[?&]key=/i.test(styleUrl)) {
-      if (key.length === 0) {
-        return null;
-      }
-      const sep = styleUrl.includes('?') ? '&' : '?';
-      return `${styleUrl}${sep}key=${encodeURIComponent(key)}`;
-    }
     return styleUrl;
-  }
-
-  if (key.length > 0) {
-    return `${DEFAULT_MAPTILER_LIGHT_STYLE}?key=${encodeURIComponent(key)}`;
   }
 
   return FREE_LIGHT_FALLBACK_STYLE;
 }
 
 export function getMapProviderConfig(): MapProviderConfig {
-  const key = normalizeEnvValue(process.env.EXPO_PUBLIC_MAPTILER_KEY);
+  const key = normalizeEnvValue(process.env.EXPO_PUBLIC_GEOAPIFY_API_KEY);
   return {
     styleUrl: resolveMapStyleUrl(),
     hasKey: key.length > 0,

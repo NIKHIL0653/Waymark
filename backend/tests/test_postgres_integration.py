@@ -162,7 +162,25 @@ def test_alembic_m1_migration_roundtrip() -> None:
         has_alembic_m1_schema = bool(row and row[0])
         if not has_alembic_m1_schema:
             for name in sql_files:
+                if name == "002_seed_catalog.sql":
+                    cur.execute(
+                        """
+                        SELECT EXISTS (
+                            SELECT 1
+                            FROM information_schema.columns
+                            WHERE table_schema = 'app'
+                              AND table_name = 'badges'
+                              AND column_name = 'slug'
+                              AND is_nullable = 'NO'
+                        )
+                        """
+                    )
+                    slug_nn = cur.fetchone()
+                    if slug_nn and slug_nn[0]:
+                        continue
                 cur.execute((migrations_dir / name).read_text(encoding="utf-8"))
+        else:
+            cur.execute("UPDATE app.badges SET slug = id WHERE slug IS NULL")
 
     alembic_cfg = Config(str(backend_dir / "alembic.ini"))
     alembic_cfg.set_main_option("script_location", str(backend_dir / "alembic"))

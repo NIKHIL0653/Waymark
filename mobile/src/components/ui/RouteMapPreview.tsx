@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
+import { AppText } from '@/components/ui/AppText';
 import { decodePolyline, RoutePolyline } from '@/components/ui/RoutePolyline';
 import { theme } from '@/theme/tokens';
 
@@ -106,6 +107,14 @@ export function RouteMapPreview({
           accessibilityIgnoresInvertColors
         />
       ) : null}
+
+      {usableSnapshotUrl && snapshotLoaded ? (
+        <View style={styles.attributionBadge} pointerEvents="none">
+          <AppText variant="caption" style={styles.attributionText}>
+            {'\u00A9 OpenStreetMap \u00B7 \u00A9 OpenMapTiles \u00B7 Geoapify'}
+          </AppText>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -128,5 +137,19 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
     backgroundColor: theme.colors.surfaceMuted,
+  },
+  attributionBadge: {
+    position: 'absolute',
+    right: theme.spacing[1],
+    bottom: theme.spacing[1],
+    backgroundColor: 'rgba(255, 255, 255, 0.85)',
+    borderRadius: theme.radius.sm,
+    paddingHorizontal: theme.spacing[1],
+    paddingVertical: 1,
+  },
+  attributionText: {
+    fontSize: 9,
+    lineHeight: 12,
+    color: theme.colors.textSecondary,
   },
 });
