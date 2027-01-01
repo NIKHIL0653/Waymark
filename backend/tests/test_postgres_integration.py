@@ -11,33 +11,115 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="DATABASE_URL not set")
 
 
-def test_postgres_snapshot_roundtrip_and_rls() -> None:
-    from app.infra.postgres import PostgresStore
+def test_postgres_relational_pool_follows_blocks_media_and_concurrency() -> None:
+    """Verify single SQLAlchemy pool, concurrent writes, follows/blocks, media_assets, and zero persist_lock."""
+    import uuid
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import UTC, datetime
+    from pathlib import Path
+
+    from alembic.config import Config
+    from sqlalchemy import select
+
+    from alembic import command
+    from app.domain.media import MediaService
+    from app.domain.models import UserProfile
+    from app.domain.social_services import SocialService
+    from app.infra.database import (
+        create_db_engine,
+        create_session_factory,
+        ensure_users_profile_row,
+        ping_db,
+        session_scope,
+    )
+    from app.infra.db_models import FollowRow, MediaAssetRow, UserBlockRow
     from app.infra.store import InMemoryStore
 
-    pg = PostgresStore(DATABASE_URL)
+    backend_dir = Path(__file__).resolve().parents[1]
+    alembic_cfg = Config(str(backend_dir / "alembic.ini"))
+    alembic_cfg.set_main_option("script_location", str(backend_dir / "alembic"))
+    alembic_cfg.set_main_option("sqlalchemy.url", DATABASE_URL)
+    command.upgrade(alembic_cfg, "head")
+
+    engine = create_db_engine(DATABASE_URL)
     try:
-        assert pg.ping() is True
-        source = InMemoryStore()
-        pg.save_from(source)
+        assert ping_db(engine) is True
+        factory = create_session_factory(engine)
+        store = InMemoryStore()
+        social = SocialService(store, session_factory=factory)
+        media = MediaService(session_factory=factory)
+        now = datetime.now(UTC)
 
-        restored = InMemoryStore()
-        pg.load_into(restored)
-        assert set(restored.quests.keys()) == set(source.quests.keys())
+        user_a = str(uuid.uuid4())
+        user_b = str(uuid.uuid4())
+        store.profiles_by_id[user_a] = UserProfile(id=user_a, handle=f"a{user_a[:6]}", display_name="User A", created_at=now, updated_at=now)
+        store.profiles_by_id[user_b] = UserProfile(id=user_b, handle=f"b{user_b[:6]}", display_name="User B", created_at=now, updated_at=now)
 
-        # Verify least-privilege app_user cannot read app.kv_snapshot.
-        import psycopg
+        # Concurrent multi-request writes without persist_lock
+        def _write_profile(idx: int) -> str:
+            uid = str(uuid.uuid4())
+            with session_scope(factory, actor_id=uid) as session:
+                ensure_users_profile_row(session, uid, f"Concurrent {idx}")
+            return uid
 
-        with psycopg.connect(DATABASE_URL) as conn, conn.cursor() as cur:
-            cur.execute(
-                """
-                    SELECT has_table_privilege('app_user', 'app.kv_snapshot', 'SELECT')
-                    """
-            )
-            row = cur.fetchone()
-            assert row is not None and row[0] is False
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            created = list(pool.map(_write_profile, range(6)))
+        assert len(created) == 6
+
+        # Follows & symmetric block cleanup in Postgres
+        follow_res = social.follow(user_a, user_b)
+        assert follow_res["following"] is True
+        with session_scope(factory) as session:
+            assert session.get(FollowRow, (uuid.UUID(user_a), uuid.UUID(user_b))) is not None
+
+        social.block(user_b, user_a)
+        with session_scope(factory) as session:
+            assert session.get(UserBlockRow, (uuid.UUID(user_b), uuid.UUID(user_a))) is not None
+            assert session.get(FollowRow, (uuid.UUID(user_a), uuid.UUID(user_b))) is None
+
+        # Verify fresh InMemoryStore (simulating second Cloud Run instance / restart) sees DB state
+        fresh_store = InMemoryStore()
+        fresh_social = SocialService(fresh_store, session_factory=factory)
+        assert fresh_social.list_following_handles(user_a) == []  # blocked edge removed follow
+
+        # Re-check DB-backed search hides blocked user
+        assert fresh_social.search_users("a" + user_a[:6], actor_id=user_b) == []
+
+        # MediaAssetRow persistence via MediaService
+        class _FakeObjStore:
+            def generate_presigned_put_url(self, **_: object) -> str:
+                return "https://example.invalid/put"
+
+            def object_exists(self, _: str) -> bool:
+                return True
+
+            def get_signed_read_url(self, key: str) -> str:
+                return f"https://example.invalid/{key}"
+
+        presign = media.create_presigned_upload(
+            store=store,
+            object_store=_FakeObjStore(),  # type: ignore[arg-type]
+            owner_user_id=user_a,
+            content_type="image/jpeg",
+            size_bytes=1024,
+        )
+        media_id = presign["media_id"]
+        with session_scope(factory) as session:
+            row = session.execute(select(MediaAssetRow).where(MediaAssetRow.id == media_id)).scalar_one_or_none()
+            assert row is not None
+            assert row.status == "pending_upload"
+
+        # Finalize from fresh_store (second instance) must succeed using Postgres row
+        asset, should_process = media.initiate_finalize(
+            store=fresh_store,
+            object_store=_FakeObjStore(),  # type: ignore[arg-type]
+            owner_user_id=user_a,
+            media_id=media_id,
+        )
+        assert should_process is True
+        assert asset.status == "processing"
     finally:
-        pg.close()
+        engine.dispose()
 
 
 def test_alembic_m1_migration_roundtrip() -> None:

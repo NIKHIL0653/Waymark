@@ -59,16 +59,30 @@ def ensure_users_profile_row(
     )
 
 
-def create_db_engine(database_url: str, *, pool_size: int = 5, max_overflow: int = 5) -> Engine:
-    """Create a pooled SQLAlchemy engine with conservative timeouts."""
+def create_db_engine(database_url: str, *, pool_size: int = 5, max_overflow: int = 2) -> Engine:
+    """Create a single pooled SQLAlchemy engine compatible with Supabase transaction pooler."""
     normalized_url = normalize_database_url(database_url)
     return create_engine(
         normalized_url,
         pool_pre_ping=True,
         pool_size=pool_size,
         max_overflow=max_overflow,
-        connect_args={"connect_timeout": 5, "options": "-c statement_timeout=5000"},
+        connect_args={
+            "connect_timeout": 5,
+            "options": "-c statement_timeout=5000",
+            "prepare_threshold": None,
+        },
     )
+
+
+def ping_db(engine: Engine) -> bool:
+    """Run a lightweight SELECT 1 health check against the consolidated SQLAlchemy pool."""
+    try:
+        with engine.connect() as conn:
+            row = conn.execute(text("SELECT 1")).fetchone()
+            return bool(row and row[0] == 1)
+    except Exception:  # noqa: BLE001 - health probe reports False when DB is unreachable
+        return False
 
 
 def create_session_factory(engine: Engine) -> sessionmaker[Session]:

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (M7.6 — Relational Persistence Unification & Single DB Pool)
+- Added idempotent Alembic migration `0011_m76_relational_unification` and SQLAlchemy 2.0 ORM models in `backend/app/infra/db_models.py` completing all v1.0 relational tables (`users_profile`, `auth_accounts`, `refresh_tokens`, `email_otps`, `media_assets`, `gallery_snaps`, `check_in_nonces`, `check_ins`, `quest_bookmarks`, `party_quests`, `activities`, `audit_logs`).
+- Retired `psycopg_pool.ConnectionPool` (`PostgresStore`), `app.kv_snapshot` `load_into`/`save_from`, and the global `asyncio.Lock` `persist_lock` middleware block from `backend/app/main.py`.
+- Consolidated database pooling into a single SQLAlchemy `Engine` (`pool_size=5`, `max_overflow=2`, `pool_pre_ping=True`, `prepare_threshold=None` for Supabase pooler compatibility) and wired `/readyz` to `ping_db(db_engine)`.
+- Added one-time idempotent backfill CLI `backend/app/cli/migrate_kv_snapshot.py` for any legacy `app.kv_snapshot` rows.
+- Persisted `MediaService`/`AsyncMediaProcessor` upload lifecycle rows to `app.media_assets` and `SocialService` `follow`/`unfollow`/`block`/`unblock`/`submit_report` mutations to PostgreSQL via per-request SQLAlchemy transactions.
+
 ### Changed (M7.5F — Perceived Speed, Virtualization, `expo-image`, Token Hygiene & Bundle Slimming)
 - Virtualized scrolling lists with `FlatList` (`initialNumToRender={5}`, `windowSize={5}`, `removeClippedSubviews` on native) across `PulseScreen`, `QuestsScreen`, `NotificationsScreen`, `CommentsSheet`, and `UserSearchModal`.
 - Memoized `TripFeedCard`, `PulseFeedCard`, `QuestGridCard`, `NotificationRow`, `RoutePolyline`, `Badge`, and `BadgeIcon` with `React.memo` to prevent full-list re-renders.

@@ -80,17 +80,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     logger = get_logger("http")
     _init_sentry_if_configured(cfg, logger)
 
-    db_store = None
     db_engine = None
     db_session_factory = None
-    if cfg.database_url and cfg.env in {"staging", "production"}:
-        from app.infra.database import create_db_engine, create_session_factory
-        from app.infra.postgres import PostgresStore
-
-        db_store = PostgresStore(cfg.database_url)
-        db_engine = create_db_engine(cfg.database_url)
-        db_session_factory = create_session_factory(db_engine)
-    elif cfg.database_url and cfg.env != "test":
+    if cfg.database_url and cfg.env != "test":
         from app.infra.database import create_db_engine, create_session_factory
 
         db_engine = create_db_engine(cfg.database_url)
@@ -101,8 +93,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
-            if db_store is not None:
-                db_store.close()
             if db_engine is not None:
                 db_engine.dispose()
 
@@ -117,13 +107,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     store = InMemoryStore()
     sqlite_store = None
-    if db_store is not None:
-        try:
-            db_store.load_into(store)
-        except Exception as exc:
-            logger.error("postgres_load_failed", error_code="db_load_failed", detail=str(exc))
-            raise RuntimeError("Failed to load state from PostgreSQL on startup.") from exc
-    elif cfg.env != "test" and cfg.sqlite_path.strip():
+    if db_engine is None and cfg.env != "test" and cfg.sqlite_path.strip():
         from app.infra.persistence import SQLitePersistence
 
         sqlite_store = SQLitePersistence(cfg.sqlite_path)
@@ -134,8 +118,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         presign_ttl_seconds=cfg.media_presign_ttl_seconds,
         raw_prefix=cfg.media_raw_prefix,
         processed_prefix=cfg.media_processed_prefix,
+        session_factory=db_session_factory,
     )
-    persist_lock = asyncio.Lock()
     rate_limiter = InMemorySlidingWindowRateLimiter(
         max_requests=cfg.rate_limit_requests,
         window_seconds=cfg.rate_limit_window_seconds,
@@ -161,8 +145,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.store = store
     app.state.media = media
     app.state.sqlite_store = sqlite_store
-    app.state.db = db_store
+    app.state.db = None
     app.state.db_engine = db_engine
+    app.state.db_session_factory = db_session_factory
     app.state.rate_limiter = rate_limiter
     is_hosted = cfg.env in {"staging", "production"} or bool(os.environ.get("K_SERVICE"))
     if cfg.resend_api_key.strip() and cfg.env != "test":
@@ -181,7 +166,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         from app.infra.email import DevLogEmailSender
 
         email_sender = DevLogEmailSender(log_code=cfg.env in {"development", "test"})
-    app.state.auth_service = AuthService(store, cfg, email_sender=email_sender)
+    app.state.auth_service = AuthService(
+        store,
+        cfg,
+        email_sender=email_sender,
+        session_factory=db_session_factory,
+    )
     object_store = None
     if cfg.gcs_bucket_name and cfg.env in {"staging", "production"}:
         from app.infra.gcs import GCSMediaStore
@@ -197,19 +187,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "database_url_missing_in_production",
             detail="Set DATABASE_URL so state survives container restarts.",
         )
-    def _persist_store_sync() -> None:
-        if db_store is not None:
-            db_store.save_from(store)
-        elif sqlite_store is not None:
+    def _persist_sqlite_sync() -> None:
+        if sqlite_store is not None:
             sqlite_store.save_from(store)
 
-    def _reload_store_sync() -> None:
-        if db_store is not None:
-            db_store.load_into(store)
-        elif sqlite_store is not None:
+    def _reload_sqlite_sync() -> None:
+        if sqlite_store is not None:
             sqlite_store.load_into(store)
 
-    has_persistent_store = db_store is not None or sqlite_store is not None
     app.state.object_store = object_store
     supabase_admin = None
     if cfg.env != "test" and cfg.supabase_url and cfg.supabase_service_role_key:
@@ -234,10 +219,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         store=store,
         media_service=media,
         object_store=object_store,
-        persist_lock=persist_lock,
-        persist_fn=_persist_store_sync if has_persistent_store else None,
-        reload_fn=_reload_store_sync if has_persistent_store else None,
+        persist_fn=_persist_sqlite_sync if sqlite_store is not None else None,
+        reload_fn=_reload_sqlite_sync if sqlite_store is not None else None,
         trip_repo=trip_repo,
+        session_factory=db_session_factory,
     )
     app.state.profile_service = ProfileService(
         store,
@@ -275,7 +260,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session_factory=db_session_factory,
     )
     app.state.pulse_service = PulseService(store, object_store=object_store)
-    app.state.party_service = PartyService(store)
+    app.state.party_service = PartyService(store, session_factory=db_session_factory)
     app.state.mystery_service = MysteryBuddyService(store, cfg)
     app.state.nomination_service = NominationService(store)
     app.state.relic_service = RelicService(store)
@@ -366,65 +351,51 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 headers=_security_headers(req_id),
             )
 
-        should_persist = request.method in {"POST", "DELETE", "PUT", "PATCH"} and (
-            db_store is not None or sqlite_store is not None
+        should_persist_sqlite = (
+            request.method in {"POST", "DELETE", "PUT", "PATCH"} and sqlite_store is not None
         )
-        if should_persist:
-            # Phase 0 temporary serialization: hold persist_lock across call_next, save_from,
-            # and rollback load_into so concurrent mutating requests cannot interleave with a
-            # rollback reload. Will be removed once InMemoryStore is replaced by per-request
-            # PostgreSQL transactions in M1/M2.
-            async with persist_lock:
-                response = await call_next(request)
-                if response.status_code < 400:
-                    try:
-                        if db_store is not None:
-                            await asyncio.to_thread(db_store.save_from, store)
-                        elif sqlite_store is not None:
-                            await asyncio.to_thread(sqlite_store.save_from, store)
-                    except Exception as exc:  # noqa: BLE001 - reload last durable state on any persistence failure
-                        try:
-                            if db_store is not None:
-                                await asyncio.to_thread(db_store.load_into, store)
-                            elif sqlite_store is not None:
-                                await asyncio.to_thread(sqlite_store.load_into, store)
-                        except Exception as reload_exc:  # noqa: BLE001 - still return 503 without masking failure
-                            logger.critical(
-                                "persistence_reload_failed",
-                                request_id=req_id,
-                                method=request.method,
-                                path=request.url.path,
-                                status_code=503,
-                                error_code="db_reload_failed",
-                                save_error=str(exc),
-                                reload_error=str(reload_exc),
-                            )
-                        latency_ms = round((time.perf_counter() - start) * 1000, 2)
-                        logger.error(
-                            "persistence_save_failed",
-                            request_id=req_id,
-                            method=request.method,
-                            path=request.url.path,
-                            status_code=503,
-                            latency_ms=latency_ms,
-                            error_code="db_save_failed",
-                            detail=str(exc),
-                        )
-                        return JSONResponse(
-                            status_code=503,
-                            content={
-                                "ok": False,
-                                "data": None,
-                                "error": {
-                                    "code": "db_save_failed",
-                                    "message": "Could not persist changes. Please retry.",
-                                },
-                                "request_id": req_id,
-                            },
-                            headers=_security_headers(req_id),
-                        )
-        else:
-            response = await call_next(request)
+        response = await call_next(request)
+        if should_persist_sqlite and response.status_code < 400 and sqlite_store is not None:
+            try:
+                await asyncio.to_thread(sqlite_store.save_from, store)
+            except Exception as exc:  # noqa: BLE001 - reload last durable local SQLite state
+                try:
+                    await asyncio.to_thread(sqlite_store.load_into, store)
+                except Exception as reload_exc:  # noqa: BLE001 - still return 503
+                    logger.critical(
+                        "persistence_reload_failed",
+                        request_id=req_id,
+                        method=request.method,
+                        path=request.url.path,
+                        status_code=503,
+                        error_code="db_reload_failed",
+                        save_error=str(exc),
+                        reload_error=str(reload_exc),
+                    )
+                latency_ms = round((time.perf_counter() - start) * 1000, 2)
+                logger.error(
+                    "persistence_save_failed",
+                    request_id=req_id,
+                    method=request.method,
+                    path=request.url.path,
+                    status_code=503,
+                    latency_ms=latency_ms,
+                    error_code="db_save_failed",
+                    detail=str(exc),
+                )
+                return JSONResponse(
+                    status_code=503,
+                    content={
+                        "ok": False,
+                        "data": None,
+                        "error": {
+                            "code": "db_save_failed",
+                            "message": "Could not persist changes. Please retry.",
+                        },
+                        "request_id": req_id,
+                    },
+                    headers=_security_headers(req_id),
+                )
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
         for header_name, header_val in _security_headers(req_id).items():
             response.headers[header_name] = header_val
@@ -528,8 +499,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/readyz", tags=["ops"])
     def readyz() -> dict[str, Any]:
         db_status = "in_memory"
-        if db_store is not None:
-            db_status = "ok" if db_store.ping() else "down"
+        if db_engine is not None:
+            from app.infra.database import ping_db
+
+            db_status = "ok" if ping_db(db_engine) else "down"
         return {
             "status": "ready" if db_status != "down" else "degraded",
             "service": cfg.service_name,

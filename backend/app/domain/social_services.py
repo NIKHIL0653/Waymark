@@ -417,30 +417,100 @@ class SocialService:
         recorded: tuple[str, datetime, dict[str, Any]] | None = None
         target_id = ""
         title = ""
-        with self._store.lock:
-            target_id = self._resolve_user_by_id_or_handle(raw_handle)
-            if actor_id == target_id:
-                raise ValidationDomainError("You cannot follow yourself.")
-            if target_id in get_symmetric_blocked_ids(self._store, actor_id):
-                raise ForbiddenError(
-                    "You cannot follow this explorer.",
-                    code="user_blocked",
+        if self._session_factory is not None:
+            from sqlalchemy import func, select
+            from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+            from app.infra.database import ensure_users_profile_row, session_scope
+            from app.infra.db_models import FollowRow, UserBlockRow, UsersProfileRow
+
+            with self._store.lock:
+                try:
+                    target_id = self._resolve_user_by_id_or_handle(raw_handle)
+                except NotFoundError:
+                    target_id = ""
+            with session_scope(self._session_factory, actor_id=actor_id) as session:
+                if not target_id:
+                    clean = raw_handle.strip().lstrip("@")
+                    row = session.execute(
+                        select(UsersProfileRow).where(
+                            UsersProfileRow.deleted_at.is_(None),
+                            func.lower(UsersProfileRow.handle) == clean.lower(),
+                        )
+                    ).scalar_one_or_none()
+                    if row is None:
+                        try:
+                            target_uuid_cand = uuid.UUID(clean)
+                        except ValueError as exc:
+                            raise NotFoundError("Explorer not found.") from exc
+                        row = session.get(UsersProfileRow, target_uuid_cand)
+                    if row is None or row.deleted_at is not None:
+                        raise NotFoundError("Explorer not found.")
+                    target_id = str(row.id)
+                if actor_id == target_id:
+                    raise ValidationDomainError("You cannot follow yourself.")
+                actor_uuid = uuid.UUID(actor_id)
+                target_uuid = uuid.UUID(target_id)
+                # Enforce bidirectional block check in Postgres BEFORE any state mutation.
+                blocked = session.execute(
+                    select(UserBlockRow.blocker_id).where(
+                        ((UserBlockRow.blocker_id == actor_uuid) & (UserBlockRow.blocked_id == target_uuid))
+                        | ((UserBlockRow.blocker_id == target_uuid) & (UserBlockRow.blocked_id == actor_uuid))
+                    )
+                ).first()
+                if blocked is not None:
+                    raise ForbiddenError("You cannot follow this explorer.", code="user_blocked")
+                ensure_users_profile_row(session, actor_id)
+                ensure_users_profile_row(session, target_id)
+                res = session.execute(
+                    pg_insert(FollowRow)
+                    .values(follower_id=actor_uuid, followee_id=target_uuid)
+                    .on_conflict_do_nothing(index_elements=["follower_id", "followee_id"])
                 )
-            following = self._store.follows_by_user.setdefault(actor_id, set())
-            added = target_id not in following
-            following.add(target_id)
-            if added:
-                actor = self._store.profiles_by_id.get(actor_id)
-                actor_label = f"@{actor.handle}" if actor and actor.handle else "Someone"
-                title = f"{actor_label} started following you"
-                recorded = self._record_notification_in_memory(
-                    recipient_id=target_id,
-                    actor_id=actor_id,
-                    kind="follow",
-                    title=title,
-                    entity_id=actor_id,
+                added = bool(getattr(res, "rowcount", 0))
+                follower_count = int(
+                    session.execute(
+                        select(func.count()).select_from(FollowRow).where(FollowRow.followee_id == target_uuid)
+                    ).scalar_one()
                 )
-            follower_count = sum(1 for s in self._store.follows_by_user.values() if target_id in s)
+            with self._store.lock:
+                self._store.follows_by_user.setdefault(actor_id, set()).add(target_id)
+                if added:
+                    actor = self._store.profiles_by_id.get(actor_id)
+                    actor_label = f"@{actor.handle}" if actor and actor.handle else "Someone"
+                    title = f"{actor_label} started following you"
+                    recorded = self._record_notification_in_memory(
+                        recipient_id=target_id,
+                        actor_id=actor_id,
+                        kind="follow",
+                        title=title,
+                        entity_id=actor_id,
+                    )
+        else:
+            with self._store.lock:
+                target_id = self._resolve_user_by_id_or_handle(raw_handle)
+                if actor_id == target_id:
+                    raise ValidationDomainError("You cannot follow yourself.")
+                if target_id in get_symmetric_blocked_ids(self._store, actor_id):
+                    raise ForbiddenError(
+                        "You cannot follow this explorer.",
+                        code="user_blocked",
+                    )
+                following = self._store.follows_by_user.setdefault(actor_id, set())
+                added = target_id not in following
+                following.add(target_id)
+                if added:
+                    actor = self._store.profiles_by_id.get(actor_id)
+                    actor_label = f"@{actor.handle}" if actor and actor.handle else "Someone"
+                    title = f"{actor_label} started following you"
+                    recorded = self._record_notification_in_memory(
+                        recipient_id=target_id,
+                        actor_id=actor_id,
+                        kind="follow",
+                        title=title,
+                        entity_id=actor_id,
+                    )
+                follower_count = sum(1 for s in self._store.follows_by_user.values() if target_id in s)
         if recorded is not None:
             notif_id, now, payload = recorded
             self._persist_and_send_notification(
@@ -454,15 +524,83 @@ class SocialService:
             )
         return {"following": True, "follower_count": follower_count}
 
+    def _resolve_target_user_id(self, session: Any, raw_identifier: str) -> str:
+        from sqlalchemy import func, select
+
+        from app.infra.db_models import UsersProfileRow
+
+        with self._store.lock:
+            try:
+                return self._resolve_user_by_id_or_handle(raw_identifier)
+            except NotFoundError:
+                pass
+        clean = raw_identifier.strip().lstrip("@")
+        row = session.execute(
+            select(UsersProfileRow).where(
+                UsersProfileRow.deleted_at.is_(None),
+                func.lower(UsersProfileRow.handle) == clean.lower(),
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            try:
+                target_uuid_cand = uuid.UUID(clean)
+            except ValueError as exc:
+                raise NotFoundError("Explorer not found.") from exc
+            row = session.get(UsersProfileRow, target_uuid_cand)
+        if row is None or row.deleted_at is not None:
+            raise NotFoundError("Explorer not found.")
+        return str(row.id)
+
     def unfollow(self, actor_id: str, raw_handle: str) -> dict[str, Any]:
+        if self._session_factory is not None:
+            from sqlalchemy import delete, func, select
+
+            from app.infra.database import session_scope
+            from app.infra.db_models import FollowRow
+
+            actor_uuid = uuid.UUID(actor_id)
+            with session_scope(self._session_factory, actor_id=actor_id) as session:
+                target_id = self._resolve_target_user_id(session, raw_handle)
+                target_uuid = uuid.UUID(target_id)
+                session.execute(
+                    delete(FollowRow).where(
+                        FollowRow.follower_id == actor_uuid,
+                        FollowRow.followee_id == target_uuid,
+                    )
+                )
+                follower_count = int(
+                    session.execute(
+                        select(func.count()).select_from(FollowRow).where(FollowRow.followee_id == target_uuid)
+                    ).scalar_one()
+                )
+            with self._store.lock:
+                self._store.follows_by_user.setdefault(actor_id, set()).discard(target_id)
+            return {"following": False, "follower_count": follower_count}
         with self._store.lock:
             target_id = self._resolve_user_by_id_or_handle(raw_handle)
             following = self._store.follows_by_user.setdefault(actor_id, set())
             following.discard(target_id)
             follower_count = sum(1 for s in self._store.follows_by_user.values() if target_id in s)
-            return {"following": False, "follower_count": follower_count}
+        return {"following": False, "follower_count": follower_count}
 
     def list_following_handles(self, actor_id: str) -> list[str]:
+        if self._session_factory is not None:
+            from sqlalchemy import select
+
+            from app.infra.database import session_scope
+            from app.infra.db_models import FollowRow, UsersProfileRow
+
+            with session_scope(self._session_factory, actor_id=actor_id) as session:
+                rows = session.execute(
+                    select(UsersProfileRow.handle)
+                    .join(FollowRow, FollowRow.followee_id == UsersProfileRow.id)
+                    .where(
+                        FollowRow.follower_id == uuid.UUID(actor_id),
+                        UsersProfileRow.deleted_at.is_(None),
+                        UsersProfileRow.handle.is_not(None),
+                    )
+                ).scalars().all()
+                return sorted(str(h) for h in rows if h)
         with self._store.lock:
             target_ids = self._store.follows_by_user.get(actor_id, set())
             handles: list[str] = []
@@ -476,6 +614,63 @@ class SocialService:
         needle = query.strip().lower().lstrip("@")
         if len(needle) < 1:
             return []
+        capped_limit = max(1, min(limit, 50))
+        if self._session_factory is not None:
+            from sqlalchemy import func, or_, select
+
+            from app.domain.models import UserProfile
+            from app.infra.database import session_scope
+            from app.infra.db_models import UserBlockRow, UsersProfileRow
+
+            with session_scope(self._session_factory, actor_id=actor_id) as session:
+                stmt = select(UsersProfileRow).where(
+                    UsersProfileRow.deleted_at.is_(None),
+                    UsersProfileRow.handle.is_not(None),
+                    or_(
+                        func.lower(UsersProfileRow.handle).contains(needle),
+                        func.lower(UsersProfileRow.display_name).contains(needle),
+                    ),
+                )
+                if actor_id:
+                    actor_uuid = uuid.UUID(actor_id)
+                    blocked_ids = set(
+                        session.execute(
+                            select(UserBlockRow.blocked_id).where(UserBlockRow.blocker_id == actor_uuid)
+                        ).scalars().all()
+                    ) | set(
+                        session.execute(
+                            select(UserBlockRow.blocker_id).where(UserBlockRow.blocked_id == actor_uuid)
+                        ).scalars().all()
+                    )
+                    if blocked_ids:
+                        stmt = stmt.where(UsersProfileRow.id.not_in(blocked_ids))
+                rows = session.execute(stmt.limit(capped_limit)).scalars().all()
+                return [
+                    PrivacySanitizer.sanitize_profile_public(
+                        UserProfile(
+                            id=str(r.id),
+                            handle=r.handle,
+                            display_name=r.display_name,
+                            avatar_preset_id=r.avatar_preset_id,
+                            avatar_data_url=r.avatar_object_key,
+                            bio=r.bio,
+                            macro_region=r.macro_region,
+                            terrain_pref=r.terrain_pref,  # type: ignore[arg-type]
+                            pulse_visibility=r.pulse_visibility,  # type: ignore[arg-type]
+                            total_points=r.total_points,
+                            explorer_level=r.explorer_level,
+                            xp=r.xp,
+                            level=r.level,
+                            country_code=r.country_code,
+                            current_streak_weeks=r.current_streak_weeks,
+                            onboarding_completed_at=r.onboarding_completed_at,
+                            created_at=r.created_at,
+                            updated_at=r.updated_at,
+                            deleted_at=r.deleted_at,
+                        )
+                    )
+                    for r in rows
+                ]
         with self._store.lock:
             blocked = get_symmetric_blocked_ids(self._store, actor_id)
             results: list[dict[str, Any]] = []
@@ -486,7 +681,7 @@ class SocialService:
                     continue
                 if needle in p.handle.lower() or needle in p.display_name.lower():
                     results.append(PrivacySanitizer.sanitize_profile_public(p))
-                    if len(results) >= max(1, min(limit, 50)):
+                    if len(results) >= capped_limit:
                         break
             return results
 
@@ -543,8 +738,28 @@ class SocialService:
         return comment_payload
 
     def list_comments(self, post_id: str, actor_id: str | None = None) -> list[dict[str, Any]]:
+        blocked: set[str] = set()
+        if self._session_factory is not None and actor_id:
+            from sqlalchemy import select
+
+            from app.infra.database import session_scope
+            from app.infra.db_models import UserBlockRow
+
+            actor_uuid = uuid.UUID(actor_id)
+            with session_scope(self._session_factory, actor_id=actor_id) as session:
+                blocked = {
+                    str(uid)
+                    for uid in session.execute(
+                        select(UserBlockRow.blocked_id).where(UserBlockRow.blocker_id == actor_uuid)
+                    ).scalars().all()
+                } | {
+                    str(uid)
+                    for uid in session.execute(
+                        select(UserBlockRow.blocker_id).where(UserBlockRow.blocked_id == actor_uuid)
+                    ).scalars().all()
+                }
         with self._store.lock:
-            blocked = get_symmetric_blocked_ids(self._store, actor_id)
+            blocked |= get_symmetric_blocked_ids(self._store, actor_id)
             items = self._store.comments_by_post.get(post_id, [])
             return [
                 PrivacySanitizer.sanitize_comment(
@@ -636,6 +851,37 @@ class SocialService:
             return {"unread_count": 0}
 
     def block(self, actor_id: str, raw_identifier: str) -> dict[str, Any]:
+        if self._session_factory is not None:
+            from sqlalchemy import delete
+            from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+            from app.infra.database import ensure_users_profile_row, session_scope
+            from app.infra.db_models import FollowRow, UserBlockRow
+
+            actor_uuid = uuid.UUID(actor_id)
+            with session_scope(self._session_factory, actor_id=actor_id) as session:
+                target_id = self._resolve_target_user_id(session, raw_identifier)
+                if actor_id == target_id:
+                    raise ValidationDomainError("You cannot block yourself.")
+                target_uuid = uuid.UUID(target_id)
+                ensure_users_profile_row(session, actor_id)
+                ensure_users_profile_row(session, target_id)
+                session.execute(
+                    pg_insert(UserBlockRow)
+                    .values(blocker_id=actor_uuid, blocked_id=target_uuid)
+                    .on_conflict_do_nothing(index_elements=["blocker_id", "blocked_id"])
+                )
+                session.execute(
+                    delete(FollowRow).where(
+                        ((FollowRow.follower_id == actor_uuid) & (FollowRow.followee_id == target_uuid))
+                        | ((FollowRow.follower_id == target_uuid) & (FollowRow.followee_id == actor_uuid))
+                    )
+                )
+            with self._store.lock:
+                self._store.blocks_by_user.setdefault(actor_id, set()).add(target_id)
+                self._store.follows_by_user.setdefault(actor_id, set()).discard(target_id)
+                self._store.follows_by_user.setdefault(target_id, set()).discard(actor_id)
+            return {"blocked": True, "target_user_id": target_id}
         with self._store.lock:
             target_id = self._resolve_user_by_id_or_handle(raw_identifier)
             if actor_id == target_id:
@@ -643,13 +889,30 @@ class SocialService:
             self._store.blocks_by_user.setdefault(actor_id, set()).add(target_id)
             self._store.follows_by_user.setdefault(actor_id, set()).discard(target_id)
             self._store.follows_by_user.setdefault(target_id, set()).discard(actor_id)
-            return {"blocked": True, "target_user_id": target_id}
+        return {"blocked": True, "target_user_id": target_id}
 
     def unblock(self, actor_id: str, raw_identifier: str) -> dict[str, Any]:
+        if self._session_factory is not None:
+            from sqlalchemy import delete
+
+            from app.infra.database import session_scope
+            from app.infra.db_models import UserBlockRow
+
+            with session_scope(self._session_factory, actor_id=actor_id) as session:
+                target_id = self._resolve_target_user_id(session, raw_identifier)
+                session.execute(
+                    delete(UserBlockRow).where(
+                        UserBlockRow.blocker_id == uuid.UUID(actor_id),
+                        UserBlockRow.blocked_id == uuid.UUID(target_id),
+                    )
+                )
+            with self._store.lock:
+                self._store.blocks_by_user.setdefault(actor_id, set()).discard(target_id)
+            return {"blocked": False, "target_user_id": target_id}
         with self._store.lock:
             target_id = self._resolve_user_by_id_or_handle(raw_identifier)
             self._store.blocks_by_user.setdefault(actor_id, set()).discard(target_id)
-            return {"blocked": False, "target_user_id": target_id}
+        return {"blocked": False, "target_user_id": target_id}
 
     def submit_report(
         self,
@@ -675,7 +938,25 @@ class SocialService:
                 created_at=_utcnow(),
             )
             self._store.reports.append(report)
-            return {"report_id": report.id, "status": report.status}
+        if self._session_factory is not None:
+            from app.infra.database import ensure_users_profile_row, session_scope
+            from app.infra.db_models import ContentReportRow
+
+            with session_scope(self._session_factory, actor_id=actor_id) as session:
+                ensure_users_profile_row(session, actor_id)
+                session.add(
+                    ContentReportRow(
+                        id=uuid.UUID(report.id),
+                        reporter_id=uuid.UUID(actor_id),
+                        target_kind=report.target_kind,
+                        target_id=report.target_id,
+                        reason=report.reason,
+                        details=report.details,
+                        status=report.status,
+                        created_at=report.created_at,
+                    )
+                )
+        return {"report_id": report.id, "status": report.status}
 
     def join_party_by_code(self, actor_id: str, invite_code: str) -> dict[str, Any]:
         code = invite_code.strip().upper()

@@ -183,10 +183,18 @@ def _resolve_media_url(value: str | None, object_store: Any | None) -> str | Non
 
 
 class AuthService:
-    def __init__(self, store: InMemoryStore, settings: Settings, email_sender: Any | None = None) -> None:
+    def __init__(
+        self,
+        store: InMemoryStore,
+        settings: Settings,
+        email_sender: Any | None = None,
+        *,
+        session_factory: Any | None = None,
+    ) -> None:
         self._store = store
         self._settings = settings
         self._email_sender = email_sender
+        self._session_factory = session_factory
 
     def _hash_otp(self, email: str, code: str) -> str:
         msg = f"{email.strip().lower()}:{code}".encode()
@@ -292,41 +300,202 @@ class AuthService:
             )
         return self._issue_token(profile.id), profile
 
+    def _persist_refresh_token_row(self, rec: RefreshTokenRecord) -> None:
+        if self._session_factory is None:
+            return
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        from app.infra.database import ensure_users_profile_row, session_scope
+        from app.infra.db_models import RefreshTokenRow
+
+        with session_scope(self._session_factory, actor_id=rec.user_id) as session:
+            ensure_users_profile_row(session, rec.user_id)
+            session.execute(
+                pg_insert(RefreshTokenRow)
+                .values(
+                    token_hash=rec.token_hash,
+                    user_id=uuid.UUID(rec.user_id),
+                    device_label=rec.device_label[:80],
+                    expires_at=rec.expires_at,
+                    revoked_at=rec.revoked_at,
+                    created_at=rec.created_at,
+                )
+                .on_conflict_do_nothing(index_elements=["token_hash"])
+            )
+
+    def _persist_account_and_profile(
+        self,
+        profile: UserProfile,
+        account: AuthAccount | None = None,
+        audit_entry: AuditLogEntry | None = None,
+    ) -> None:
+        if self._session_factory is None:
+            return
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        from app.infra.database import session_scope
+        from app.infra.db_models import AuditLogRow, AuthAccountRow, UsersProfileRow
+
+        with session_scope(self._session_factory, actor_id=profile.id) as session:
+            session.execute(
+                pg_insert(UsersProfileRow)
+                .values(
+                    id=uuid.UUID(profile.id),
+                    handle=profile.handle,
+                    display_name=profile.display_name[:40],
+                    avatar_preset_id=profile.avatar_preset_id[:40],
+                    avatar_object_key=profile.avatar_data_url,
+                    bio=profile.bio[:160],
+                    macro_region=profile.macro_region[:80],
+                    home_lat=profile.home_lat,
+                    home_lng=profile.home_lng,
+                    terrain_pref=profile.terrain_pref,
+                    birth_year=profile.birth_year,
+                    activity_interests=list(profile.activity_interests),
+                    pulse_visibility=profile.pulse_visibility,
+                    total_points=profile.total_points,
+                    explorer_level=profile.explorer_level,
+                    xp=profile.xp,
+                    level=profile.level,
+                    country_code=profile.country_code,
+                    current_streak_weeks=profile.current_streak_weeks,
+                    onboarding_completed_at=profile.onboarding_completed_at,
+                    created_at=profile.created_at,
+                    updated_at=profile.updated_at,
+                    deleted_at=profile.deleted_at,
+                )
+                .on_conflict_do_nothing(index_elements=["id"])
+            )
+            if account is not None:
+                session.execute(
+                    pg_insert(AuthAccountRow)
+                    .values(
+                        user_id=uuid.UUID(account.user_id),
+                        email=account.email.strip().lower(),
+                        password_hash=account.password_hash,
+                        email_verified=account.email_verified,
+                        created_at=account.created_at,
+                    )
+                    .on_conflict_do_nothing(index_elements=["user_id"])
+                )
+            if audit_entry is not None:
+                session.execute(
+                    pg_insert(AuditLogRow)
+                    .values(
+                        id=uuid.UUID(audit_entry.id),
+                        actor_user_id_hash=audit_entry.actor_user_id_hash,
+                        action=audit_entry.action,
+                        request_id=audit_entry.request_id,
+                        created_at=audit_entry.created_at,
+                    )
+                    .on_conflict_do_nothing(index_elements=["id"])
+                )
+
     def issue_refresh_token(self, user_id: str, device_label: str = "app") -> str:
         raw_token = secrets.token_urlsafe(32)
         token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
         now = _utcnow()
+        rec = RefreshTokenRecord(
+            token_hash=token_hash,
+            user_id=user_id,
+            device_label=device_label[:80],
+            expires_at=now + timedelta(days=30),
+            created_at=now,
+        )
         with self._store.lock:
-            self._store.refresh_tokens[token_hash] = RefreshTokenRecord(
-                token_hash=token_hash,
-                user_id=user_id,
-                device_label=device_label[:80],
-                expires_at=now + timedelta(days=30),
-                created_at=now,
-            )
+            self._store.refresh_tokens[token_hash] = rec
+        self._persist_refresh_token_row(rec)
         return raw_token
 
     def rotate_refresh_token(self, raw_token: str) -> tuple[str, str, UserProfile]:
         token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
         now = _utcnow()
-        with self._store.lock:
-            rec = self._store.refresh_tokens.get(token_hash)
-            if rec is None or rec.revoked_at is not None or now > rec.expires_at:
-                raise AuthenticationError("Invalid or expired refresh token.")
-            rec.revoked_at = now
-            profile = self._store.profiles_by_id.get(rec.user_id)
-            if profile is None or profile.deleted_at is not None:
-                raise AuthenticationError("Account is inactive or deleted.")
+        rec: RefreshTokenRecord | None = None
+        profile: UserProfile | None = None
+        if self._session_factory is not None:
+            from sqlalchemy import select
+
+            from app.infra.database import session_scope
+            from app.infra.db_models import RefreshTokenRow, UsersProfileRow
+
+            with session_scope(self._session_factory) as session:
+                db_rec = session.execute(
+                    select(RefreshTokenRow)
+                    .where(RefreshTokenRow.token_hash == token_hash)
+                    .with_for_update()
+                ).scalar_one_or_none()
+                if db_rec is not None:
+                    if db_rec.revoked_at is not None or now > db_rec.expires_at:
+                        raise AuthenticationError("Invalid or expired refresh token.")
+                    db_rec.revoked_at = now
+                    db_prof = session.get(UsersProfileRow, db_rec.user_id)
+                    if db_prof is None or db_prof.deleted_at is not None:
+                        raise AuthenticationError("Account is inactive or deleted.")
+                    rec = RefreshTokenRecord(
+                        token_hash=db_rec.token_hash,
+                        user_id=str(db_rec.user_id),
+                        device_label=db_rec.device_label,
+                        expires_at=db_rec.expires_at,
+                        revoked_at=now,
+                        created_at=db_rec.created_at,
+                    )
+                    profile = UserProfile(
+                        id=str(db_prof.id),
+                        handle=db_prof.handle,
+                        display_name=db_prof.display_name,
+                        avatar_preset_id=db_prof.avatar_preset_id,
+                        avatar_data_url=db_prof.avatar_object_key,
+                        bio=db_prof.bio,
+                        macro_region=db_prof.macro_region,
+                        home_lat=db_prof.home_lat,
+                        home_lng=db_prof.home_lng,
+                        terrain_pref=db_prof.terrain_pref,  # type: ignore[arg-type]
+                        birth_year=db_prof.birth_year,
+                        activity_interests=list(db_prof.activity_interests or []),
+                        pulse_visibility=db_prof.pulse_visibility,  # type: ignore[arg-type]
+                        total_points=db_prof.total_points,
+                        explorer_level=db_prof.explorer_level,
+                        xp=db_prof.xp,
+                        level=db_prof.level,
+                        country_code=db_prof.country_code,
+                        current_streak_weeks=db_prof.current_streak_weeks,
+                        onboarding_completed_at=db_prof.onboarding_completed_at,
+                        created_at=db_prof.created_at,
+                        updated_at=db_prof.updated_at,
+                        deleted_at=db_prof.deleted_at,
+                    )
+        if rec is None or profile is None:
+            with self._store.lock:
+                rec = self._store.refresh_tokens.get(token_hash)
+                if rec is None or rec.revoked_at is not None or now > rec.expires_at:
+                    raise AuthenticationError("Invalid or expired refresh token.")
+                rec.revoked_at = now
+                profile = self._store.profiles_by_id.get(rec.user_id)
+                if profile is None or profile.deleted_at is not None:
+                    raise AuthenticationError("Account is inactive or deleted.")
+        else:
+            with self._store.lock:
+                self._store.refresh_tokens[token_hash] = rec
+                self._store.profiles_by_id[profile.id] = profile
         new_access = self._issue_token(profile.id)
         new_refresh = self.issue_refresh_token(profile.id, rec.device_label)
         return new_access, new_refresh, profile
 
     def revoke_refresh_token(self, raw_token: str) -> None:
         token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        now = _utcnow()
         with self._store.lock:
             rec = self._store.refresh_tokens.get(token_hash)
             if rec is not None:
-                rec.revoked_at = _utcnow()
+                rec.revoked_at = now
+        if self._session_factory is not None:
+            from app.infra.database import session_scope
+            from app.infra.db_models import RefreshTokenRow
+
+            with session_scope(self._session_factory) as session:
+                db_rec = session.get(RefreshTokenRow, token_hash)
+                if db_rec is not None and db_rec.revoked_at is None:
+                    db_rec.revoked_at = now
 
     def reset_password_with_otp(self, email: str, code: str, new_password: str, request_id: str) -> None:
         if len(new_password) < 8:
@@ -418,14 +587,16 @@ class AuthService:
                 updated_at=now,
             )
             self._store.profiles_by_id[user_id] = profile
+            created_account: AuthAccount | None = None
             if email and email not in self._store.accounts_by_email:
-                self._store.accounts_by_email[email] = AuthAccount(
+                created_account = AuthAccount(
                     user_id=user_id,
                     email=email,
                     password_hash="supabase_managed",
                     email_verified=bool(payload.get("email_confirmed_at") or meta.get("email_verified", True)),
                     created_at=now,
                 )
+                self._store.accounts_by_email[email] = created_account
             self._store.activities.insert(
                 0,
                 ActivityItem(
@@ -438,6 +609,7 @@ class AuthService:
                     created_at=now,
                 ),
             )
+        self._persist_account_and_profile(profile, created_account)
         return user_id
 
     def verify_token(self, token: str, *, allow_pending_delete: bool = False) -> str:
@@ -461,15 +633,53 @@ class AuthService:
             raise AuthenticationError("Malformed session token.")
         with self._store.lock:
             profile = self._store.profiles_by_id.get(user_id)
-            if profile is None:
+        if profile is None and self._session_factory is not None:
+            from app.infra.database import session_scope
+            from app.infra.db_models import UsersProfileRow
+
+            try:
+                user_uuid = uuid.UUID(user_id)
+            except ValueError as exc:
+                raise AuthenticationError("Malformed session token.") from exc
+            with session_scope(self._session_factory, actor_id=user_id) as session:
+                db_prof = session.get(UsersProfileRow, user_uuid)
+                if db_prof is not None:
+                    profile = UserProfile(
+                        id=str(db_prof.id),
+                        handle=db_prof.handle,
+                        display_name=db_prof.display_name,
+                        avatar_preset_id=db_prof.avatar_preset_id,
+                        avatar_data_url=db_prof.avatar_object_key,
+                        bio=db_prof.bio,
+                        macro_region=db_prof.macro_region,
+                        home_lat=db_prof.home_lat,
+                        home_lng=db_prof.home_lng,
+                        terrain_pref=db_prof.terrain_pref,  # type: ignore[arg-type]
+                        birth_year=db_prof.birth_year,
+                        activity_interests=list(db_prof.activity_interests or []),
+                        pulse_visibility=db_prof.pulse_visibility,  # type: ignore[arg-type]
+                        total_points=db_prof.total_points,
+                        explorer_level=db_prof.explorer_level,
+                        xp=db_prof.xp,
+                        level=db_prof.level,
+                        country_code=db_prof.country_code,
+                        current_streak_weeks=db_prof.current_streak_weeks,
+                        onboarding_completed_at=db_prof.onboarding_completed_at,
+                        created_at=db_prof.created_at,
+                        updated_at=db_prof.updated_at,
+                        deleted_at=db_prof.deleted_at,
+                    )
+            if profile is not None:
+                with self._store.lock:
+                    self._store.profiles_by_id[user_id] = profile
+        if profile is None:
+            raise AuthenticationError("Account not found or deleted.")
+        if profile.deleted_at is not None:
+            user_id_hash = hash_user_id(user_id, self._settings.log_hash_secret)
+            with self._store.lock:
+                has_pending = _has_pending_auth_delete_for_store(self._store, user_id_hash)
+            if not (allow_pending_delete and has_pending):
                 raise AuthenticationError("Account not found or deleted.")
-            if profile.deleted_at is not None:
-                user_id_hash = hash_user_id(user_id, self._settings.log_hash_secret)
-                if not (
-                    allow_pending_delete
-                    and _has_pending_auth_delete_for_store(self._store, user_id_hash)
-                ):
-                    raise AuthenticationError("Account not found or deleted.")
         return user_id
 
     def signup(self, email: str, password: str, display_name: str, request_id: str) -> tuple[str, UserProfile]:
@@ -497,6 +707,22 @@ class AuthService:
             created_at=now,
             updated_at=now,
         )
+        audit_entry = AuditLogEntry(
+            id=str(uuid.uuid4()),
+            actor_user_id_hash=hash_user_id(user_id, self._settings.log_hash_secret),
+            action="account_created",
+            request_id=request_id,
+            created_at=now,
+        )
+        if self._session_factory is not None:
+            from sqlalchemy.exc import IntegrityError
+
+            try:
+                self._persist_account_and_profile(profile, account, audit_entry)
+            except IntegrityError as exc:
+                raise ConflictError(
+                    "An account with this email already exists.", code="email_taken"
+                ) from exc
         with self._store.lock:
             if normalized_email in self._store.accounts_by_email:
                 raise ConflictError("An account with this email already exists.", code="email_taken")
@@ -514,26 +740,72 @@ class AuthService:
                     created_at=now,
                 ),
             )
-            self._store.audit_logs.append(
-                AuditLogEntry(
-                    id=str(uuid.uuid4()),
-                    actor_user_id_hash=hash_user_id(user_id, self._settings.log_hash_secret),
-                    action="account_created",
-                    request_id=request_id,
-                    created_at=now,
-                )
-            )
+            self._store.audit_logs.append(audit_entry)
         return self._issue_token(user_id), profile
 
     def login(self, email: str, password: str) -> tuple[str, UserProfile]:
         normalized_email = email.strip().lower()
-        with self._store.lock:
-            account = self._store.accounts_by_email.get(normalized_email)
-            if account is None or not _verify_password(password, account.password_hash):
+        account: AuthAccount | None = None
+        profile: UserProfile | None = None
+        if self._session_factory is not None:
+            from sqlalchemy import func, select
+
+            from app.infra.database import session_scope
+            from app.infra.db_models import AuthAccountRow, UsersProfileRow
+
+            with session_scope(self._session_factory) as session:
+                db_acc = session.execute(
+                    select(AuthAccountRow).where(func.lower(AuthAccountRow.email) == normalized_email)
+                ).scalar_one_or_none()
+                if db_acc is not None:
+                    db_prof = session.get(UsersProfileRow, db_acc.user_id)
+                    if db_prof is not None and db_prof.deleted_at is None:
+                        account = AuthAccount(
+                            user_id=str(db_acc.user_id),
+                            email=str(db_acc.email),
+                            password_hash=db_acc.password_hash,
+                            email_verified=db_acc.email_verified,
+                            created_at=db_acc.created_at,
+                        )
+                        profile = UserProfile(
+                            id=str(db_prof.id),
+                            handle=db_prof.handle,
+                            display_name=db_prof.display_name,
+                            avatar_preset_id=db_prof.avatar_preset_id,
+                            avatar_data_url=db_prof.avatar_object_key,
+                            bio=db_prof.bio,
+                            macro_region=db_prof.macro_region,
+                            home_lat=db_prof.home_lat,
+                            home_lng=db_prof.home_lng,
+                            terrain_pref=db_prof.terrain_pref,  # type: ignore[arg-type]
+                            birth_year=db_prof.birth_year,
+                            activity_interests=list(db_prof.activity_interests or []),
+                            pulse_visibility=db_prof.pulse_visibility,  # type: ignore[arg-type]
+                            total_points=db_prof.total_points,
+                            explorer_level=db_prof.explorer_level,
+                            xp=db_prof.xp,
+                            level=db_prof.level,
+                            country_code=db_prof.country_code,
+                            current_streak_weeks=db_prof.current_streak_weeks,
+                            onboarding_completed_at=db_prof.onboarding_completed_at,
+                            created_at=db_prof.created_at,
+                            updated_at=db_prof.updated_at,
+                            deleted_at=db_prof.deleted_at,
+                        )
+        if account is None or profile is None:
+            with self._store.lock:
+                account = self._store.accounts_by_email.get(normalized_email)
+                if account is None or not _verify_password(password, account.password_hash):
+                    raise AuthenticationError("Invalid email or password.")
+                profile = self._store.profiles_by_id.get(account.user_id)
+                if profile is None or profile.deleted_at is not None:
+                    raise AuthenticationError("Account is inactive or deleted.")
+        else:
+            if not _verify_password(password, account.password_hash):
                 raise AuthenticationError("Invalid email or password.")
-            profile = self._store.profiles_by_id.get(account.user_id)
-            if profile is None or profile.deleted_at is not None:
-                raise AuthenticationError("Account is inactive or deleted.")
+            with self._store.lock:
+                self._store.accounts_by_email[normalized_email] = account
+                self._store.profiles_by_id[profile.id] = profile
         return self._issue_token(profile.id), profile
 
     def _verify_oauth_id_token(self, provider: str, id_token: str) -> dict[str, Any]:
@@ -2340,10 +2612,42 @@ class PulseService:
 
 
 class PartyService:
-    def __init__(self, store: InMemoryStore) -> None:
+    def __init__(
+        self,
+        store: InMemoryStore,
+        *,
+        session_factory: Any | None = None,
+    ) -> None:
         self._store = store
+        self._session_factory = session_factory
 
     def list_parties(self) -> list[dict[str, Any]]:
+        if self._session_factory is not None:
+            from sqlalchemy import select
+
+            from app.infra.database import session_scope
+            from app.infra.db_models import PartyQuestRow
+
+            with session_scope(self._session_factory) as session:
+                rows = session.execute(
+                    select(PartyQuestRow).order_by(PartyQuestRow.created_at.desc())
+                ).scalars().all()
+                return [
+                    PrivacySanitizer.sanitize_party(
+                        PartyQuest(
+                            id=str(r.id),
+                            title=r.title,
+                            quest_id=r.quest_id,
+                            region=r.region,
+                            mode="together" if r.mode == "together" else "async_relay",
+                            members=list(r.members or []),
+                            cleared_spots=r.cleared_spots,
+                            total_spots=r.total_spots,
+                            invite_code=r.invite_code,
+                        ).model_dump()
+                    )
+                    for r in rows
+                ]
         with self._store.lock:
             return [PrivacySanitizer.sanitize_party(p.model_dump()) for p in self._store.party_quests]
 
@@ -2368,5 +2672,24 @@ class PartyService:
                 total_spots=len(quest.spots),
                 invite_code=f"WAYMARK-{secrets.token_hex(2).upper()}",
             )
+        if self._session_factory is not None:
+            from app.infra.database import session_scope
+            from app.infra.db_models import PartyQuestRow
+
+            with session_scope(self._session_factory, actor_id=user_id) as session:
+                session.add(
+                    PartyQuestRow(
+                        id=uuid.UUID(party.id),
+                        title=party.title,
+                        quest_id=party.quest_id,
+                        region=party.region,
+                        mode=party.mode,
+                        members=list(party.members),
+                        cleared_spots=party.cleared_spots,
+                        total_spots=party.total_spots,
+                        invite_code=party.invite_code,
+                    )
+                )
+        with self._store.lock:
             self._store.party_quests.insert(0, party)
-            return PrivacySanitizer.sanitize_party(party.model_dump())
+        return PrivacySanitizer.sanitize_party(party.model_dump())

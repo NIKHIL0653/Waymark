@@ -73,6 +73,7 @@ class MediaService:
         presign_ttl_seconds: int = 300,
         raw_prefix: str = "raw/",
         processed_prefix: str = "processed/",
+        session_factory: Any | None = None,
     ) -> None:
         self._max_bytes = max_bytes
         self._max_dimension = max_dimension
@@ -80,6 +81,7 @@ class MediaService:
         self._presign_ttl_seconds = presign_ttl_seconds
         self._raw_prefix = raw_prefix.rstrip("/") + "/"
         self._processed_prefix = processed_prefix.rstrip("/") + "/"
+        self._session_factory = session_factory
 
     @property
     def processed_prefix(self) -> str:
@@ -211,6 +213,30 @@ class MediaService:
         )
         with store.lock:
             store.media_assets[media_id] = asset
+        if self._session_factory is not None:
+            from app.infra.database import ensure_users_profile_row, session_scope
+            from app.infra.db_models import MediaAssetRow
+
+            with session_scope(self._session_factory, actor_id=owner_user_id) as session:
+                ensure_users_profile_row(session, owner_user_id)
+                session.add(
+                    MediaAssetRow(
+                        id=asset.id,
+                        owner_user_id=uuid.UUID(owner_user_id),
+                        content_type=asset.content_type,
+                        size_bytes=asset.size_bytes,
+                        raw_object_key=asset.raw_object_key,
+                        trip_id=uuid.UUID(asset.trip_id) if asset.trip_id else None,
+                        spot_id=asset.spot_id,
+                        captured_at=asset.captured_at,
+                        status=asset.status,
+                        variants_json=dict(asset.variants),
+                        exif_stripped_at=asset.exif_stripped_at,
+                        error_code=asset.error_code,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
         return {
             "media_id": media_id,
             "upload_url": upload_url,
@@ -236,6 +262,31 @@ class MediaService:
                 code="media_storage_unconfigured",
                 status_code=503,
             )
+        if self._session_factory is not None:
+            from app.infra.database import session_scope
+            from app.infra.db_models import MediaAssetRow
+
+            with session_scope(self._session_factory, actor_id=owner_user_id) as session:
+                row = session.get(MediaAssetRow, media_id)
+                if row is not None:
+                    loaded_asset = MediaAsset(
+                        id=row.id,
+                        owner_user_id=str(row.owner_user_id),
+                        content_type=row.content_type,
+                        size_bytes=row.size_bytes,
+                        raw_object_key=row.raw_object_key,
+                        trip_id=str(row.trip_id) if row.trip_id else None,
+                        spot_id=row.spot_id,
+                        captured_at=row.captured_at,
+                        status=row.status,  # type: ignore[arg-type]
+                        variants=dict(row.variants_json or {}),
+                        exif_stripped_at=row.exif_stripped_at,
+                        error_code=row.error_code,
+                        created_at=row.created_at,
+                        updated_at=row.updated_at,
+                    )
+                    with store.lock:
+                        store.media_assets[media_id] = loaded_asset
         with store.lock:
             asset = store.media_assets.get(media_id)
             if asset is None:
@@ -263,7 +314,27 @@ class MediaService:
                 update={"status": "processing", "error_code": None, "updated_at": now}
             )
             store.media_assets[media_id] = updated
-            return updated, True
+        if self._session_factory is not None:
+            from sqlalchemy import update
+
+            from app.infra.database import session_scope
+            from app.infra.db_models import MediaAssetRow
+
+            with session_scope(self._session_factory, actor_id=owner_user_id) as session:
+                res = session.execute(
+                    update(MediaAssetRow)
+                    .where(
+                        MediaAssetRow.id == media_id,
+                        MediaAssetRow.owner_user_id == uuid.UUID(owner_user_id),
+                        MediaAssetRow.status.not_in({"processing", "ready"}),
+                    )
+                    .values(status="processing", error_code=None, updated_at=now)
+                    .returning(MediaAssetRow.id)
+                )
+                claimed = res.first() is not None
+            if not claimed:
+                return updated, False
+        return updated, True
 
     def get_media_asset_status(
         self,
@@ -273,22 +344,52 @@ class MediaService:
         owner_user_id: str,
         media_id: str,
     ) -> dict[str, Any]:
+        if self._session_factory is not None:
+            from app.infra.database import session_scope
+            from app.infra.db_models import MediaAssetRow
+
+            db_payload: dict[str, Any] | None = None
+            variants: dict[str, str] = {}
+            db_status: str = ""
+            with session_scope(self._session_factory, actor_id=owner_user_id) as session:
+                row = session.get(MediaAssetRow, media_id)
+                if row is not None:
+                    if str(row.owner_user_id) != owner_user_id:
+                        raise ForbiddenError("You do not have permission to view this media asset.")
+                    db_status = row.status
+                    variants = dict(row.variants_json or {})
+                    db_payload = {
+                        "media_id": row.id,
+                        "status": row.status,
+                        "variant_urls": {},
+                        "exif_stripped_at": (
+                            row.exif_stripped_at.isoformat() if row.exif_stripped_at else None
+                        ),
+                        "error_code": row.error_code,
+                    }
+            if db_payload is not None:
+                if db_status == "ready" and object_store is not None:
+                    db_payload["variant_urls"] = {
+                        name: object_store.get_signed_read_url(key)
+                        for name, key in variants.items()
+                    }
+                return db_payload
         with store.lock:
             asset = store.media_assets.get(media_id)
             if asset is None:
                 raise NotFoundError("Media asset not found.")
             if asset.owner_user_id != owner_user_id:
                 raise ForbiddenError("You do not have permission to view this media asset.")
-            variant_urls: dict[str, str] = {}
+            urls: dict[str, str] = {}
             if asset.status == "ready" and object_store is not None:
-                variant_urls = {
+                urls = {
                     name: object_store.get_signed_read_url(key)
                     for name, key in asset.variants.items()
                 }
             return {
                 "media_id": asset.id,
                 "status": asset.status,
-                "variant_urls": variant_urls,
+                "variant_urls": urls,
                 "exif_stripped_at": (
                     asset.exif_stripped_at.isoformat() if asset.exif_stripped_at else None
                 ),
@@ -309,6 +410,7 @@ class AsyncMediaProcessor:
         persist_fn: Callable[[], None] | None = None,
         reload_fn: Callable[[], None] | None = None,
         trip_repo: Any | None = None,
+        session_factory: Any | None = None,
     ) -> None:
         self._store = store
         self._media = media_service
@@ -317,6 +419,7 @@ class AsyncMediaProcessor:
         self._persist_fn = persist_fn
         self._reload_fn = reload_fn
         self._trip_repo = trip_repo
+        self._session_factory = session_factory
         self._logger = get_logger("media_processor")
 
     async def _commit_status(
@@ -372,19 +475,49 @@ class AsyncMediaProcessor:
                 object_key=raw_key,
             )
 
-    def _process_sync(self, media_id: str, request_id: str) -> tuple[str, dict[str, str]] | None:
+    def _process_sync(
+        self, media_id: str, request_id: str, *, owner_user_id: str | None = None
+    ) -> tuple[str, dict[str, str], str, str | None, str | None, datetime | None] | None:
         if self._object_store is None:
             raise DomainError(
                 "Media storage is not configured.",
                 code="media_storage_unconfigured",
                 status_code=503,
             )
-        with self._store.lock:
-            asset = self._store.media_assets.get(media_id)
-            if asset is None or asset.status == "ready":
-                return None
-            raw_key = asset.raw_object_key
-            owner_id = asset.owner_user_id
+        raw_key: str | None = None
+        owner_id: str | None = owner_user_id
+        trip_id: str | None = None
+        spot_id: str | None = None
+        captured_at: datetime | None = None
+        if owner_id is None:
+            with self._store.lock:
+                mem_asset = self._store.media_assets.get(media_id)
+                if mem_asset is not None:
+                    owner_id = mem_asset.owner_user_id
+        if self._session_factory is not None:
+            from app.infra.database import session_scope
+            from app.infra.db_models import MediaAssetRow
+
+            with session_scope(self._session_factory, actor_id=owner_id) as session:
+                row = session.get(MediaAssetRow, media_id)
+                if row is not None:
+                    if row.status == "ready":
+                        return None
+                    raw_key = row.raw_object_key
+                    owner_id = str(row.owner_user_id)
+                    trip_id = str(row.trip_id) if row.trip_id else None
+                    spot_id = row.spot_id
+                    captured_at = row.captured_at
+        if raw_key is None or owner_id is None:
+            with self._store.lock:
+                asset = self._store.media_assets.get(media_id)
+                if asset is None or asset.status == "ready":
+                    return None
+                raw_key = asset.raw_object_key
+                owner_id = asset.owner_user_id
+                trip_id = asset.trip_id
+                spot_id = asset.spot_id
+                captured_at = asset.captured_at
 
         obj_size = self._object_store.get_object_size(raw_key)
         if obj_size is None:
@@ -427,14 +560,25 @@ class AsyncMediaProcessor:
                     )
             raise
 
-        return raw_key, uploaded_keys
+        return raw_key, uploaded_keys, owner_id, trip_id, spot_id, captured_at
 
-    async def process_media(self, media_id: str, request_id: str = "") -> None:
+    async def process_media(
+        self, media_id: str, request_id: str = "", *, owner_user_id: str | None = None
+    ) -> None:
+        owner_id_ctx: str | None = owner_user_id
+        if owner_id_ctx is None:
+            with self._store.lock:
+                mem_asset = self._store.media_assets.get(media_id)
+                if mem_asset is not None:
+                    owner_id_ctx = mem_asset.owner_user_id
         try:
-            result = await asyncio.to_thread(self._process_sync, media_id, request_id)
+            result = await asyncio.to_thread(
+                self._process_sync, media_id, request_id, owner_user_id=owner_id_ctx
+            )
             if result is None:
                 return
-            raw_key, uploaded_keys = result
+            raw_key, uploaded_keys, owner_id, trip_id, spot_id, captured_at = result
+            owner_id_ctx = owner_id
             now = _utcnow()
 
             def _mark_ready() -> None:
@@ -457,22 +601,36 @@ class AsyncMediaProcessor:
             )
             if not persisted:
                 return
-            if self._trip_repo is not None:
-                with self._store.lock:
-                    ready_asset = self._store.media_assets.get(media_id)
-                if ready_asset is not None and ready_asset.trip_id:
-                    await asyncio.to_thread(
-                        self._trip_repo.upsert_trip_media_asset,
-                        media_id=ready_asset.id,
-                        trip_id=ready_asset.trip_id,
-                        owner_user_id=ready_asset.owner_user_id,
-                        spot_id=ready_asset.spot_id,
-                        thumb_url=uploaded_keys.get("thumb"),
-                        feed_url=uploaded_keys.get("feed"),
-                        full_url=uploaded_keys.get("full"),
-                        status="ready",
-                        captured_at=ready_asset.captured_at,
-                    )
+            if self._session_factory is not None:
+                from app.infra.database import session_scope
+                from app.infra.db_models import MediaAssetRow
+
+                sf = self._session_factory
+
+                def _persist_ready_row() -> None:
+                    with session_scope(sf, actor_id=owner_id) as session:
+                        row = session.get(MediaAssetRow, media_id)
+                        if row is not None:
+                            row.status = "ready"
+                            row.variants_json = dict(uploaded_keys)
+                            row.exif_stripped_at = now
+                            row.error_code = None
+                            row.updated_at = now
+
+                await asyncio.to_thread(_persist_ready_row)
+            if self._trip_repo is not None and trip_id:
+                await asyncio.to_thread(
+                    self._trip_repo.upsert_trip_media_asset,
+                    media_id=media_id,
+                    trip_id=trip_id,
+                    owner_user_id=owner_id,
+                    spot_id=spot_id,
+                    thumb_url=uploaded_keys.get("thumb"),
+                    feed_url=uploaded_keys.get("feed"),
+                    full_url=uploaded_keys.get("full"),
+                    status="ready",
+                    captured_at=captured_at,
+                )
             # Delete raw unstripped file only after ready variant keys are durably persisted.
             await asyncio.to_thread(self._best_effort_delete_raw, raw_key, media_id, request_id)
             self._logger.info(
@@ -499,6 +657,21 @@ class AsyncMediaProcessor:
                         )
 
             await self._commit_status(_mark_failed, media_id=media_id, request_id=request_id)
+            if self._session_factory is not None:
+                from app.infra.database import session_scope
+                from app.infra.db_models import MediaAssetRow
+
+                sf = self._session_factory
+
+                def _persist_failed_row() -> None:
+                    with session_scope(sf, actor_id=owner_id_ctx) as session:
+                        row = session.get(MediaAssetRow, media_id)
+                        if row is not None:
+                            row.status = "failed"
+                            row.error_code = str(error_code)
+                            row.updated_at = now
+
+                await asyncio.to_thread(_persist_failed_row)
             self._logger.error(
                 "media_processing_failed",
                 request_id=request_id,

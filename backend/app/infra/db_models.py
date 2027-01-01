@@ -25,7 +25,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -34,20 +34,375 @@ class Base(DeclarativeBase):
 
 
 class UsersProfileRow(Base):
-    """Minimal mapping for existing `app.users_profile` plus M1 hook columns."""
+    """Canonical profile model for `app.users_profile`."""
 
     __tablename__ = "users_profile"
     __table_args__ = (
         CheckConstraint("xp >= 0", name="ck_users_profile_xp_nonneg"),
         CheckConstraint("level >= 1", name="ck_users_profile_level_min1"),
+        CheckConstraint("total_points >= 0", name="ck_users_profile_total_points_nonneg"),
+        CheckConstraint("explorer_level >= 1", name="ck_users_profile_explorer_level_min1"),
+        CheckConstraint("current_streak_weeks >= 0", name="ck_users_profile_streak_nonneg"),
         {"schema": "app"},
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    handle: Mapped[str | None] = mapped_column(Text, unique=True, nullable=True)
+    display_name: Mapped[str] = mapped_column(String(40), nullable=False, default="Explorer")
+    avatar_preset_id: Mapped[str] = mapped_column(
+        String(40), nullable=False, server_default="pine_compass", default="pine_compass"
+    )
+    avatar_object_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    bio: Mapped[str] = mapped_column(String(160), nullable=False, server_default="", default="")
+    macro_region: Mapped[str] = mapped_column(
+        String(80),
+        nullable=False,
+        server_default="Global / Traveling",
+        default="Global / Traveling",
+    )
+    home_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    home_lng: Mapped[float | None] = mapped_column(Float, nullable=True)
+    terrain_pref: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default="both", default="both"
+    )
+    birth_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    activity_interests: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default="{}", default=list
+    )
+    pulse_visibility: Mapped[str] = mapped_column(
+        String(24), nullable=False, server_default="public_buffered", default="public_buffered"
+    )
+    total_points: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)
+    explorer_level: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1", default=1)
     # Server-managed M1/v1.1 hook columns (never writable via profile update endpoints).
     xp: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)
     level: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1", default=1)
     country_code: Mapped[str | None] = mapped_column(CHAR(2), nullable=True)
+    current_streak_weeks: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="0", default=0
+    )
+    onboarding_completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AuthAccountRow(Base):
+    """Email/password credentials mapped to `app.auth_accounts`."""
+
+    __tablename__ = "auth_accounts"
+    __table_args__ = ({"schema": "app"},)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("app.users_profile.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    email: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    email_verified: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="false", default=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class RefreshTokenRow(Base):
+    """Server-side refresh tokens (`app.refresh_tokens`)."""
+
+    __tablename__ = "refresh_tokens"
+    __table_args__ = (
+        Index("idx_refresh_tokens_user_id", "user_id"),
+        {"schema": "app"},
+    )
+
+    token_hash: Mapped[str] = mapped_column(Text, primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("app.users_profile.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    device_label: Mapped[str] = mapped_column(
+        String(80), nullable=False, server_default="app", default="app"
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class EmailOtpRow(Base):
+    """Email OTP records (`app.email_otps`)."""
+
+    __tablename__ = "email_otps"
+    __table_args__ = (
+        CheckConstraint(
+            "purpose IN ('verify_email', 'login', 'reset_password')",
+            name="ck_email_otps_purpose",
+        ),
+        {"schema": "app"},
+    )
+
+    email: Mapped[str] = mapped_column(Text, primary_key=True)
+    purpose: Mapped[str] = mapped_column(String(20), primary_key=True)
+    code_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)
+    consumed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="false", default=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_sent_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class MediaAssetRow(Base):
+    """Presigned GCS upload lifecycle (`app.media_assets`)."""
+
+    __tablename__ = "media_assets"
+    __table_args__ = (
+        CheckConstraint("size_bytes >= 1", name="ck_media_assets_size_pos"),
+        CheckConstraint(
+            "status IN ('pending_upload', 'processing', 'ready', 'failed')",
+            name="ck_media_assets_status",
+        ),
+        Index("idx_media_assets_owner_created", "owner_user_id", "created_at"),
+        Index("idx_media_assets_trip_id", "trip_id"),
+        {"schema": "app"},
+    )
+
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    owner_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("app.users_profile.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    content_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    raw_object_key: Mapped[str] = mapped_column(Text, nullable=False)
+    trip_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("app.trips.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    spot_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, server_default="pending_upload", default="pending_upload"
+    )
+    variants_json: Mapped[dict[str, str]] = mapped_column(
+        JSONB, nullable=False, server_default="{}", default=dict
+    )
+    exif_stripped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class GallerySnapRow(Base):
+    """User gallery snaps (`app.gallery_snaps`)."""
+
+    __tablename__ = "gallery_snaps"
+    __table_args__ = (
+        Index("idx_gallery_snaps_user_id", "user_id", "created_at"),
+        {"schema": "app"},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("app.users_profile.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    quest_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("app.quests.id"), nullable=False
+    )
+    quest_title: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    spot_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    spot_name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    badge_icon: Mapped[str] = mapped_column(String(40), nullable=False, default="compass")
+    badge_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    object_key: Mapped[str] = mapped_column(Text, nullable=False)
+    trip_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("app.trips.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    exif_stripped: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    captured_at_bucket: Mapped[str] = mapped_column(String(32), nullable=False, default="Recently")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class CheckInNonceRow(Base):
+    """Single-use anti-replay check-in nonces (`app.check_in_nonces`)."""
+
+    __tablename__ = "check_in_nonces"
+    __table_args__ = (
+        Index("idx_nonces_expires_at", "expires_at"),
+        {"schema": "app"},
+    )
+
+    nonce: Mapped[str] = mapped_column(String(128), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("app.users_profile.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    quest_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("app.quests.id"), nullable=False
+    )
+    spot_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
+
+
+class CheckInRow(Base):
+    """Verified waypoint check-ins (`app.check_ins`)."""
+
+    __tablename__ = "check_ins"
+    __table_args__ = (
+        UniqueConstraint("user_id", "spot_id", name="uq_check_ins_user_spot"),
+        Index("idx_check_ins_user_id", "user_id", "created_at"),
+        {"schema": "app"},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("app.users_profile.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    quest_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("app.quests.id"), nullable=False
+    )
+    spot_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    location: Mapped[Any] = mapped_column(
+        Geography(geometry_type="POINT", srid=4326, spatial_index=False),
+        nullable=False,
+    )
+    accuracy_meters: Mapped[float] = mapped_column(Float, nullable=False)
+    altitude_raw: Mapped[float | None] = mapped_column(Float, nullable=True)
+    points_awarded: Mapped[int] = mapped_column(Integer, nullable=False)
+    snap_bonus_points: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="0", default=0
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class QuestBookmarkRow(Base):
+    """Saved quest bookmarks (`app.quest_bookmarks`)."""
+
+    __tablename__ = "quest_bookmarks"
+    __table_args__ = ({"schema": "app"},)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("app.users_profile.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    quest_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("app.quests.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class PartyQuestRow(Base):
+    """Co-op party quests (`app.party_quests`)."""
+
+    __tablename__ = "party_quests"
+    __table_args__ = (
+        CheckConstraint("mode IN ('async_relay', 'together')", name="ck_party_quests_mode"),
+        {"schema": "app"},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    title: Mapped[str] = mapped_column(String(50), nullable=False)
+    quest_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("app.quests.id"), nullable=False
+    )
+    region: Mapped[str] = mapped_column(String(80), nullable=False)
+    mode: Mapped[str] = mapped_column(String(20), nullable=False)
+    members: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default="[]", default=list
+    )
+    cleared_spots: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="0", default=0
+    )
+    total_spots: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="0", default=0
+    )
+    invite_code: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class ActivityRow(Base):
+    """User activity timeline (`app.activities`)."""
+
+    __tablename__ = "activities"
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('check_in', 'badge', 'quest_complete', 'profile', 'streak')",
+            name="ck_activities_kind",
+        ),
+        Index("idx_activities_user_created", "user_id", "created_at"),
+        {"schema": "app"},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("app.users_profile.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    subtitle: Mapped[str] = mapped_column(String(200), nullable=False, server_default="", default="")
+    points_delta: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="0", default=0
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class AuditLogRow(Base):
+    """Append-only security & account lifecycle audit log (`app.audit_logs`)."""
+
+    __tablename__ = "audit_logs"
+    __table_args__ = (
+        Index("idx_audit_logs_actor_created", "actor_user_id_hash", "created_at"),
+        {"schema": "app"},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    actor_user_id_hash: Mapped[str] = mapped_column(String(32), nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    request_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class QuestRow(Base):
