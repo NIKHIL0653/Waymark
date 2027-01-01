@@ -14,7 +14,8 @@ function Assert-LastExit {
 
 Write-Host '=== Waymark Local Verification (PowerShell 5.1) ===' -ForegroundColor Cyan
 
-# Ensure DATABASE_URL is unset so local tests stay isolated from remote DBs
+# Ensure ENV=test and DATABASE_URL is unset so local tests ignore .env and stay isolated from remote DBs
+$env:ENV = 'test'
 Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
 $env:EXPO_NO_TELEMETRY = '1'
 

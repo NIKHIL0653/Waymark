@@ -144,6 +144,19 @@ def require_user_id(
     return user_id
 
 
+def require_user_id_for_delete(
+    request: Request,
+    authorization: str | None = Header(default=None),
+) -> str:
+    """Allow retrying DELETE /me when remote Supabase Auth deletion is still pending."""
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise AuthenticationError("Missing Bearer authentication token.")
+    token = authorization.split(" ", 1)[1].strip()
+    user_id = _auth_service(request).verify_token(token, allow_pending_delete=True)
+    request.state.user_id = user_id
+    return user_id
+
+
 def optional_user_id(
     request: Request,
     authorization: str | None = Header(default=None),
@@ -319,9 +332,11 @@ def export_my_data(request: Request, user_id: str = Depends(require_user_id)) ->
 
 
 @router.delete("/me", response_model=ApiEnvelope)
-def delete_my_account(request: Request, user_id: str = Depends(require_user_id)) -> ApiEnvelope:
-    _profile_service(request).delete_account(user_id, request_id=request.state.request_id)
-    return _ok(request, {"deleted": True})
+def delete_my_account(
+    request: Request, user_id: str = Depends(require_user_id_for_delete)
+) -> ApiEnvelope:
+    result = _profile_service(request).delete_account(user_id, request_id=request.state.request_id)
+    return _ok(request, result)
 
 
 @router.get("/quests/nearby", response_model=ApiEnvelope)
@@ -528,10 +543,10 @@ def update_my_profile(
 @router.delete("/users/me", response_model=ApiEnvelope)
 def delete_my_user_account(
     request: Request,
-    user_id: str = Depends(require_user_id),
+    user_id: str = Depends(require_user_id_for_delete),
 ) -> ApiEnvelope:
-    _profile_service(request).delete_account(user_id, request_id=request.state.request_id)
-    return _ok(request, {"deleted": True})
+    result = _profile_service(request).delete_account(user_id, request_id=request.state.request_id)
+    return _ok(request, result)
 
 
 @router.get("/users/{user_id_or_handle}/profile", response_model=ApiEnvelope[UserProfileDetailDto])

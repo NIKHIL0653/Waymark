@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from typing import Literal
 
@@ -13,7 +14,7 @@ class Settings(BaseSettings):
     """Environment-backed runtime settings; fails fast on invalid config."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=None if os.environ.get("ENV", "").strip().lower() == "test" else ".env",
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,

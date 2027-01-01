@@ -8,6 +8,7 @@ import hmac
 import math
 import re
 import secrets
+import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -18,6 +19,7 @@ from app.core.config import Settings
 from app.core.errors import (
     AuthenticationError,
     ConflictError,
+    DomainError,
     ForbiddenError,
     GeofenceMissedError,
     HandleTakenError,
@@ -62,9 +64,40 @@ from app.infra.store import InMemoryStore
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
 
+_JWKS_CACHE_LOCK = threading.Lock()
+_JWKS_CLIENT_CACHE: dict[str, jwt.PyJWKClient] = {}
+JWKS_CACHE_LIFESPAN_SECONDS = 300
+JWKS_TIMEOUT_SECONDS = 5
+
+
+def _get_jwks_client(jwks_url: str) -> jwt.PyJWKClient:
+    """Return a cached PyJWKClient per JWKS URL to avoid fetching keys on every request."""
+    key = jwks_url.strip()
+    with _JWKS_CACHE_LOCK:
+        client = _JWKS_CLIENT_CACHE.get(key)
+        if client is None:
+            client = jwt.PyJWKClient(
+                key,
+                lifespan=JWKS_CACHE_LIFESPAN_SECONDS,
+                timeout=JWKS_TIMEOUT_SECONDS,
+            )
+            _JWKS_CLIENT_CACHE[key] = client
+        return client
+
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def _has_pending_auth_delete_for_store(store: InMemoryStore, user_id_hash: str) -> bool:
+    """Return True if a deleted user still has an unresolved Supabase Auth deletion."""
+    latest_action = ""
+    for entry in store.audit_logs:
+        if entry.actor_user_id_hash != user_id_hash:
+            continue
+        if entry.action in {"account_auth_delete_pending", "account_auth_delete_completed"}:
+            latest_action = entry.action
+    return latest_action == "account_auth_delete_pending"
 
 
 def _is_quest_active_now(quest: Any, now: datetime) -> bool:
@@ -324,7 +357,9 @@ class AuthService:
         }
         return str(jwt.encode(payload, self._settings.app_secret_key, algorithm=self._settings.jwt_algorithm))
 
-    def _verify_supabase_token(self, token: str) -> str | None:
+    def _verify_supabase_token(
+        self, token: str, *, allow_pending_delete: bool = False
+    ) -> str | None:
         """Verify a Supabase Auth JWT (HS256 secret or JWKS) and auto-provision profile."""
         if not self._settings.supabase_jwt_secret and not self._settings.supabase_url:
             return None
@@ -341,9 +376,8 @@ class AuthService:
                 payload = None
         if payload is None and self._settings.supabase_url:
             try:
-                jwks_client = jwt.PyJWKClient(
-                    f"{self._settings.supabase_url}/auth/v1/.well-known/jwks.json",
-                    timeout=5,
+                jwks_client = _get_jwks_client(
+                    f"{self._settings.supabase_url}/auth/v1/.well-known/jwks.json"
                 )
                 signing_key = jwks_client.get_signing_key_from_jwt(token)
                 payload = jwt.decode(
@@ -370,6 +404,11 @@ class AuthService:
             existing = self._store.profiles_by_id.get(user_id)
             if existing is not None:
                 if existing.deleted_at is not None:
+                    user_id_hash = hash_user_id(user_id, self._settings.log_hash_secret)
+                    if allow_pending_delete and _has_pending_auth_delete_for_store(
+                        self._store, user_id_hash
+                    ):
+                        return user_id
                     raise AuthenticationError("Account not found or deleted.")
                 return user_id
             profile = UserProfile(
@@ -401,7 +440,7 @@ class AuthService:
             )
         return user_id
 
-    def verify_token(self, token: str) -> str:
+    def verify_token(self, token: str, *, allow_pending_delete: bool = False) -> str:
         try:
             payload = jwt.decode(
                 token,
@@ -410,7 +449,9 @@ class AuthService:
                 issuer=self._settings.service_name,
             )
         except jwt.PyJWTError as exc:
-            supabase_user_id = self._verify_supabase_token(token)
+            supabase_user_id = self._verify_supabase_token(
+                token, allow_pending_delete=allow_pending_delete
+            )
             if supabase_user_id is not None:
                 return supabase_user_id
             raise AuthenticationError("Invalid or expired session token.") from exc
@@ -420,8 +461,15 @@ class AuthService:
             raise AuthenticationError("Malformed session token.")
         with self._store.lock:
             profile = self._store.profiles_by_id.get(user_id)
-            if profile is None or profile.deleted_at is not None:
+            if profile is None:
                 raise AuthenticationError("Account not found or deleted.")
+            if profile.deleted_at is not None:
+                user_id_hash = hash_user_id(user_id, self._settings.log_hash_secret)
+                if not (
+                    allow_pending_delete
+                    and _has_pending_auth_delete_for_store(self._store, user_id_hash)
+                ):
+                    raise AuthenticationError("Account not found or deleted.")
         return user_id
 
     def signup(self, email: str, password: str, display_name: str, request_id: str) -> tuple[str, UserProfile]:
@@ -508,7 +556,7 @@ class AuthService:
             )
 
         try:
-            jwks_client = jwt.PyJWKClient(jwks_url, timeout=5)
+            jwks_client = _get_jwks_client(jwks_url)
             signing_key = jwks_client.get_signing_key_from_jwt(id_token)
             claims: dict[str, Any] = jwt.decode(
                 id_token,
@@ -1088,28 +1136,268 @@ class ProfileService:
     def export_my_data(self, user_id: str) -> dict[str, Any]:
         with self._store.lock:
             profile = self.get_me(user_id)
-            return {
-                "profile": PrivacySanitizer.sanitize_profile_public(profile),
-                "badges_count": sum(1 for b in self._store.user_badges if b.user_id == user_id),
-                "snaps_count": sum(1 for s in self._store.gallery_snaps if s.user_id == user_id),
-                "check_ins_count": sum(1 for c in self._store.check_ins if c.user_id == user_id),
-                "exported_at_bucket": bucket_relative_time(_utcnow()),
-            }
+            public_profile = PrivacySanitizer.sanitize_profile_public(profile)
+            store_trips = [
+                PrivacySanitizer.sanitize_trip_detail(
+                    t,
+                    author_handle=profile.handle,
+                    author_name=profile.display_name,
+                    author_avatar_preset=profile.avatar_preset_id,
+                    is_owner=True,
+                )
+                for t in self._store.trips.values()
+                if t.user_id == user_id
+            ]
+            check_ins = [
+                {
+                    "id": c.id,
+                    "quest_id": c.quest_id,
+                    "spot_id": c.spot_id,
+                    "points_awarded": c.points_awarded,
+                    "accuracy_meters": c.accuracy_meters,
+                    "created_at_bucket": bucket_relative_time(c.created_at),
+                }
+                for c in self._store.check_ins
+                if c.user_id == user_id
+            ]
+            store_badges = [b.model_dump() for b in self._store.user_badges if b.user_id == user_id]
+            pulse_comments = [
+                {
+                    "id": c.id,
+                    "kind": "pulse",
+                    "target_id": pid,
+                    "body": c.body,
+                    "created_at_bucket": bucket_relative_time(c.created_at),
+                }
+                for pid, items in self._store.comments_by_post.items()
+                for c in items
+                if c.user_id == user_id and c.deleted_at is None
+            ]
+            trip_comments = [
+                {
+                    "id": c.id,
+                    "kind": "trip",
+                    "target_id": tid,
+                    "body": c.body,
+                    "created_at_bucket": bucket_relative_time(c.created_at),
+                }
+                for tid, items in self._store.trip_comments_by_trip.items()
+                for c in items
+                if c.user_id == user_id and c.deleted_at is None
+            ]
+            gallery_meta = [
+                {
+                    "id": s.id,
+                    "quest_id": s.quest_id,
+                    "quest_title": s.quest_title,
+                    "spot_id": s.spot_id,
+                    "spot_name": s.spot_name,
+                    "badge_name": s.badge_name,
+                    "exif_stripped": s.exif_stripped,
+                    "captured_at_bucket": s.captured_at_bucket,
+                }
+                for s in self._store.gallery_snaps
+                if s.user_id == user_id
+            ]
 
-    def delete_account(self, user_id: str, request_id: str) -> None:
-        # Validate local account state first so stale/duplicate calls never trigger remote deletes.
+        trips = store_trips
+        if self._trip_repo is not None:
+            db_trips: list[Trip] = []
+            page_size = 50
+            offset = 0
+            while True:
+                page = self._trip_repo.list_user_trips(
+                    owner_id=user_id,
+                    include_private=True,
+                    include_followers=True,
+                    limit=page_size,
+                    offset=offset,
+                )
+                db_trips.extend(page)
+                if len(page) < page_size:
+                    break
+                offset += len(page)
+            trips = [
+                PrivacySanitizer.sanitize_trip_detail(
+                    t,
+                    author_handle=profile.handle,
+                    author_name=profile.display_name,
+                    author_avatar_preset=profile.avatar_preset_id,
+                    is_owner=True,
+                )
+                for t in db_trips
+            ]
+            if db_trips:
+                raw_media = self._trip_repo.get_media_assets_by_trips(
+                    trip_ids=[t.id for t in db_trips], viewer_id=user_id
+                )
+                if isinstance(raw_media, dict):
+                    seen_ids = {g["id"] for g in gallery_meta}
+                    for tid, assets in raw_media.items():
+                        for asset in assets:
+                            mid = str(asset.get("media_id", ""))
+                            if mid and mid not in seen_ids:
+                                gallery_meta.append(
+                                    {
+                                        "id": mid,
+                                        "trip_id": tid,
+                                        "spot_id": asset.get("spot_id"),
+                                        "exif_stripped": True,
+                                        "captured_at_bucket": asset.get("captured_at_bucket"),
+                                    }
+                                )
+                                seen_ids.add(mid)
+
+        db_badges = self._load_db_badges(user_id)
+        badges = db_badges if db_badges is not None else store_badges
+        comments = pulse_comments + trip_comments
+
+        if self._session_factory is not None:
+            from sqlalchemy import select
+
+            from app.infra.database import session_scope
+            from app.infra.db_models import TripCommentRow
+
+            try:
+                user_uuid = uuid.UUID(user_id)
+            except ValueError:
+                user_uuid = None
+            if user_uuid is not None:
+                with session_scope(self._session_factory, actor_id=user_id) as session:
+                    db_comment_rows = (
+                        session.execute(
+                            select(TripCommentRow)
+                            .where(
+                                TripCommentRow.user_id == user_uuid,
+                                TripCommentRow.deleted_at.is_(None),
+                            )
+                            .order_by(TripCommentRow.created_at.desc())
+                        )
+                        .scalars()
+                        .all()
+                    )
+                seen_comment_ids = {c["id"] for c in comments}
+                for row in db_comment_rows:
+                    cid = str(row.id)
+                    if cid not in seen_comment_ids:
+                        comments.append(
+                            {
+                                "id": cid,
+                                "kind": "trip",
+                                "target_id": str(row.trip_id),
+                                "body": row.body,
+                                "created_at_bucket": bucket_relative_time(row.created_at),
+                            }
+                        )
+                        seen_comment_ids.add(cid)
+
+        return {
+            "profile": public_profile,
+            "trips": trips,
+            "check_ins": check_ins,
+            "badges": badges,
+            "comments": comments,
+            "gallery": gallery_meta,
+            "badges_count": len(badges),
+            "snaps_count": len(gallery_meta),
+            "check_ins_count": len(check_ins),
+            "exported_at_bucket": bucket_relative_time(_utcnow()),
+        }
+
+    def _has_pending_auth_delete(self, user_id_hash: str) -> bool:
+        """Return True if a deleted user still has an unresolved Supabase Auth deletion."""
+        return _has_pending_auth_delete_for_store(self._store, user_id_hash)
+
+    def _delete_remote_auth_with_reconciliation(
+        self,
+        user_id: str,
+        user_id_hash: str,
+        *,
+        request_id: str,
+    ) -> dict[str, bool]:
+        if self._supabase_admin is None:
+            return {"deleted": True, "auth_deletion_pending": False}
+        try:
+            self._supabase_admin.delete_auth_user(user_id, request_id=request_id)
+        except DomainError as exc:
+            logger = get_logger("supabase_admin")
+            logger.error(
+                "supabase_auth_delete_pending_retry",
+                request_id=request_id,
+                user_id_hash=user_id_hash,
+                error_code=exc.code,
+                status_code=exc.status_code,
+            )
+            with self._store.lock:
+                self._store.audit_logs.append(
+                    AuditLogEntry(
+                        id=str(uuid.uuid4()),
+                        actor_user_id_hash=user_id_hash,
+                        action="account_auth_delete_pending",
+                        request_id=request_id,
+                        created_at=_utcnow(),
+                    )
+                )
+            return {"deleted": True, "auth_deletion_pending": True}
+
+        with self._store.lock:
+            self._store.audit_logs.append(
+                AuditLogEntry(
+                    id=str(uuid.uuid4()),
+                    actor_user_id_hash=user_id_hash,
+                    action="account_auth_delete_completed",
+                    request_id=request_id,
+                    created_at=_utcnow(),
+                )
+            )
+        return {"deleted": True, "auth_deletion_pending": False}
+
+    def delete_account(self, user_id: str, request_id: str) -> dict[str, bool]:
+        user_id_hash = hash_user_id(user_id, self._settings.log_hash_secret)
+        # Validate local account state first so stale/duplicate calls never trigger remote deletes,
+        # while allowing retries when a previous remote Supabase Auth delete is still pending.
         with self._store.lock:
             profile = self._store.profiles_by_id.get(user_id)
-            if profile is None or profile.deleted_at is not None:
+            if profile is None:
                 raise NotFoundError("Account not found.")
+            if profile.deleted_at is not None:
+                if (
+                    self._supabase_admin is not None
+                    and getattr(self._supabase_admin, "configured", True)
+                    and self._has_pending_auth_delete(user_id_hash)
+                ):
+                    pending_retry = True
+                else:
+                    raise NotFoundError("Account not found.")
+            else:
+                pending_retry = False
 
-        # Delete the remote Supabase Auth user before mutating durable domain state so failures
-        # never leave half-deleted accounts.
-        if self._supabase_admin is not None:
-            self._supabase_admin.delete_auth_user(user_id, request_id=request_id)
+        if pending_retry:
+            return self._delete_remote_auth_with_reconciliation(
+                user_id,
+                user_id_hash,
+                request_id=request_id,
+            )
+
+        # In production with Supabase Auth enabled, refuse to delete DB rows if remote auth
+        # deletion is unconfigured so deleted emails are never left stranded in auth.users.
+        if (
+            self._settings.env == "production"
+            and self._settings.supabase_url
+            and (
+                self._supabase_admin is None
+                or not getattr(self._supabase_admin, "configured", True)
+            )
+        ):
+            raise DomainError(
+                "Account deletion is temporarily unavailable because auth admin access is not configured.",
+                code="supabase_admin_unconfigured",
+                status_code=503,
+            )
 
         now = _utcnow()
-        # Clean up PostgreSQL/PostGIS domain rows outside the in-memory store lock.
+        # 1. Purge durable PostgreSQL/PostGIS domain rows FIRST so any DB failure aborts before
+        # touching remote auth state or in-memory state.
         if self._trip_repo is not None:
             self._trip_repo.delete_user_account_data(user_id=user_id, deleted_at=now)
 
@@ -1204,13 +1492,13 @@ class ProfileService:
             self._store.audit_logs.append(
                 AuditLogEntry(
                     id=str(uuid.uuid4()),
-                    actor_user_id_hash=hash_user_id(user_id, self._settings.log_hash_secret),
+                    actor_user_id_hash=user_id_hash,
                     action="account_deleted",
                     request_id=request_id,
                     created_at=now,
                 )
             )
-        # Perform remote object deletions outside the store lock so slow GCS calls never block other requests.
+        # 3. Perform remote GCS object deletions best-effort outside the store lock.
         if self._object_store is not None and keys_to_delete:
             logger = get_logger("media")
             for key in keys_to_delete:
@@ -1223,6 +1511,15 @@ class ProfileService:
                         error_code=exc.__class__.__name__,
                         object_key=key,
                     )
+
+        # 4. Call Supabase Admin hard-delete LAST so a failed DB purge never orphans domain state.
+        # Record a pending reconciliation entry instead of returning 502 so main.py persists the
+        # store state cleanly and retries can finish deleting the remote auth user without 404.
+        return self._delete_remote_auth_with_reconciliation(
+            user_id,
+            user_id_hash,
+            request_id=request_id,
+        )
 
 
 class QuestService:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 import urllib.error
 import urllib.request
@@ -54,8 +55,10 @@ class HttpSupabaseAdminClient:
         headers = {
             "Authorization": f"Bearer {self._service_role_key}",
             "apikey": self._service_role_key,
+            "Content-Type": "application/json",
         }
-        req = urllib.request.Request(url=url, headers=headers, method="DELETE")
+        payload = json.dumps({"should_soft_delete": False}).encode("utf-8")
+        req = urllib.request.Request(url=url, data=payload, headers=headers, method="DELETE")
         last_err: Exception | None = None
 
         for attempt in range(self._max_retries + 1):

@@ -795,46 +795,41 @@ export function BoardScreen(): React.ReactElement {
             <View style={styles.plainList}>
               <Pressable
                 onPress={() => {
-                  const payload = exportMyData();
-                  if (
-                    Platform.OS === 'web' &&
-                    typeof navigator !== 'undefined' &&
-                    typeof navigator.share !== 'function' &&
-                    typeof document !== 'undefined'
-                  ) {
-                    try {
-                      const blob = new Blob([payload], { type: 'application/json' });
-                      const url = URL.createObjectURL(blob);
-                      const anchor = document.createElement('a');
-                      anchor.href = url;
-                      anchor.download = 'waymark-export.json';
-                      document.body.appendChild(anchor);
-                      anchor.click();
-                      document.body.removeChild(anchor);
-                      setTimeout(() => URL.revokeObjectURL(url), 1000);
-                      showToast({
-                        kind: 'success',
-                        title: 'Export ready',
-                        description: 'Your data export was downloaded.',
-                      });
-                    } catch (err) {
-                      showToast({
-                        kind: 'error',
-                        title: 'Could not export data',
-                        description: err instanceof Error ? err.message : 'Please try again.',
-                      });
-                    }
-                    return;
-                  }
-                  void Share.share({ message: payload, title: 'Waymark data export' })
-                    .then((result) => {
-                      if (result.action === Share.sharedAction) {
+                  void exportMyData()
+                    .then((payload) => {
+                      if (
+                        Platform.OS === 'web' &&
+                        typeof navigator !== 'undefined' &&
+                        typeof navigator.share !== 'function' &&
+                        typeof document !== 'undefined'
+                      ) {
+                        const blob = new Blob([payload], { type: 'application/json' });
+                        const url = URL.createObjectURL(blob);
+                        const anchor = document.createElement('a');
+                        anchor.href = url;
+                        anchor.download = 'waymark-export.json';
+                        document.body.appendChild(anchor);
+                        anchor.click();
+                        document.body.removeChild(anchor);
+                        setTimeout(() => URL.revokeObjectURL(url), 1000);
                         showToast({
                           kind: 'success',
                           title: 'Export ready',
-                          description: 'Your data export was shared.',
+                          description: 'Your data export was downloaded.',
                         });
+                        return;
                       }
+                      return Share.share({ message: payload, title: 'Waymark data export' }).then(
+                        (result) => {
+                          if (result.action === Share.sharedAction) {
+                            showToast({
+                              kind: 'success',
+                              title: 'Export ready',
+                              description: 'Your data export was shared.',
+                            });
+                          }
+                        },
+                      );
                     })
                     .catch((err) => {
                       showToast({

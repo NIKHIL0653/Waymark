@@ -48,6 +48,7 @@ function Shell(): React.ReactElement {
     syncError,
     retrySync,
     demoMode,
+    setFeedPollingActive,
   } = useApp();
   const [authMode, setAuthMode] = useState<'welcome' | 'signup' | 'login'>('welcome');
   const [tab, setTab] = useState<TabKey>('pulse');
@@ -103,6 +104,10 @@ function Shell(): React.ReactElement {
       void flushAllPendingTrips();
     }
   }, [demoMode, profile?.id, resetSession, token]);
+
+  useEffect(() => {
+    setFeedPollingActive(tab === 'pulse');
+  }, [setFeedPollingActive, tab]);
 
   useEffect(() => {
     const stopLoop = startTripSyncLoop();

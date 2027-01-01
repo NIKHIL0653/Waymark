@@ -231,10 +231,10 @@ test('M6 P1 #4: BoardScreen preserves More sub-tab with Export my data, Sign out
   assert.match(boardSrc, /Delete account/);
 });
 
-// M6 P1 #3: BoardScreen Export my data must pass the exportMyData() payload to Share.share with web download fallback
+// M6 P1 #3: BoardScreen Export my data must await exportMyData() and share or download JSON
 test('M6 P1 #3: BoardScreen shares exportMyData() JSON payload with web download fallback', () => {
   const boardSrc = readMobileFile('src/screens/BoardScreen.tsx');
-  assert.match(boardSrc, /const payload = exportMyData\(\);/);
+  assert.match(boardSrc, /void exportMyData\(\)\s*\.then\(\(payload\) =>/);
   assert.match(boardSrc, /Share\.share\(\{\s*message:\s*payload,\s*title:\s*'Waymark data export'\s*\}\)/);
   assert.match(boardSrc, /anchor\.download\s*=\s*'waymark-export\.json'/);
   assert.match(boardSrc, /URL\.revokeObjectURL\(url\)/);
@@ -561,4 +561,50 @@ test('P1 fixes: CheckInModal guards pendingReviewEvent once per trip and surface
   assert.match(modalSrc, /\}, \[pendingReviewEvent\]\);/);
   assert.match(modalSrc, /pendingReviewTrips\.length > 0/);
   assert.match(modalSrc, /Review synced trip/);
+});
+
+// --- M7.5D Regressions: Export download, offline refresh preservation, paused 60s polling, signup fake-200/429 ---
+
+test('M7.5D: SettingsModal awaits exportMyData() with Blob download and Share fallback', () => {
+  const settingsSrc = readMobileFile('src/screens/SettingsModal.tsx');
+  const ctxSrc = readMobileFile('src/context/AppContext.tsx');
+
+  assert.match(ctxSrc, /apiRequest<Record<string, unknown>>\('\/v1\/me\/export'/);
+  assert.match(settingsSrc, /const payload = await exportMyData\(\);/);
+  assert.match(settingsSrc, /new Blob\(\[payload\], \{ type: 'application\/json' \}\)/);
+  assert.match(settingsSrc, /URL\.revokeObjectURL\(url\)/);
+  assert.match(settingsSrc, /Share\.share\(\{ message: payload, title: 'Waymark data export' \}\)/);
+});
+
+test('M7.5D: offline-safe token refresh only wipes session on explicit 401/403 revocation', () => {
+  const apiSrc = readMobileFile('src/services/api.ts');
+  const ctxSrc = readMobileFile('src/context/AppContext.tsx');
+
+  assert.match(apiSrc, /export function isExplicitAuthRevocationError/);
+  assert.match(apiSrc, /return err\.status === 401 \|\| err\.status === 403;/);
+  assert.doesNotMatch(apiSrc, /status === 400/);
+  assert.match(ctxSrc, /isExplicitAuthRevocationError\(refreshErr\)/);
+  assert.doesNotMatch(ctxSrc, /refreshErr\.status === 400/);
+});
+
+test('M7.5D: Feed polling pauses when off Feed tab, backgrounded, or hidden and uses 60s + jitter', () => {
+  const ctxSrc = readMobileFile('src/context/AppContext.tsx');
+  const appSrc = readMobileFile('App.tsx');
+
+  assert.doesNotMatch(ctxSrc, /15_000/);
+  assert.match(ctxSrc, /60_000 \+ jitterMs/);
+  assert.match(ctxSrc, /feedPollingActive/);
+  assert.match(ctxSrc, /AppState\.currentState === 'active'/);
+  assert.match(ctxSrc, /document\.visibilityState === 'visible'/);
+  assert.match(appSrc, /setFeedPollingActive\(tab === 'pulse'\)/);
+});
+
+test('M7.5D: supabase.ts detects fake-200 duplicate signup and 429 rate-limit errors', () => {
+  const supaSrc = readMobileFile('src/services/supabase.ts');
+  const authSrc = readMobileFile('src/screens/AuthScreen.tsx');
+
+  assert.match(supaSrc, /data\.user\.identities\.length === 0/);
+  assert.match(supaSrc, /res\.status === 429/);
+  assert.match(authSrc, /status === 409/);
+  assert.match(authSrc, /status === 429/);
 });

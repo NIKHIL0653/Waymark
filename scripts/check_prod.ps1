@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 
 $ServiceName = if ($env:WAYMARK_SERVICE_NAME) { $env:WAYMARK_SERVICE_NAME } else { 'waymark-api' }
 $Region = if ($env:WAYMARK_GCP_REGION) { $env:WAYMARK_GCP_REGION } else { 'us-central1' }
-$ApiUrl = if ($env:WAYMARK_API_URL) { $env:WAYMARK_API_URL } else { 'https://waymark-api-5ntvoxpjdq-uc.a.run.app' }
+$ApiUrl = if ($env:WAYMARK_API_URL) { $env:WAYMARK_API_URL } else { 'https://waymark-api-249594702657.us-central1.run.app' }
 $GcsBucket = if ($env:WAYMARK_GCS_BUCKET) { $env:WAYMARK_GCS_BUCKET } else { 'gs://waymark-media-project-f7dbacd9-8e41-418c-8f2' }
 
 Write-Host '=== Waymark Read-Only Production Diagnostics ===' -ForegroundColor Cyan

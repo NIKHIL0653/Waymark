@@ -10,6 +10,21 @@ export function setTokenRefreshHandler(handler: RefreshHandler | null): void {
   tokenRefreshHandler = handler;
 }
 
+export class TransientRefreshError extends Error {
+  constructor(message = 'Session refresh temporarily unavailable.') {
+    super(message);
+    this.name = 'TransientRefreshError';
+  }
+}
+
+export function isExplicitAuthRevocationError(err: unknown): boolean {
+  if (err instanceof ApiError) {
+    return err.status === 401 || err.status === 403;
+  }
+  const status = (err as { status?: unknown } | null)?.status;
+  return status === 401 || status === 403;
+}
+
 async function runSerializedTokenRefresh(): Promise<string | null> {
   if (!tokenRefreshHandler) return null;
   if (!refreshInFlight) {
