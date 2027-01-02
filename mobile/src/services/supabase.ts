@@ -26,12 +26,17 @@ export function isSupabaseAuthConfigured(): boolean {
   return Boolean(SUPABASE_URL && SUPABASE_KEY);
 }
 
-async function authFetch<T>(path: string, body?: Record<string, unknown>, bearer?: string): Promise<T> {
+async function authFetch<T>(
+  path: string,
+  body?: Record<string, unknown>,
+  bearer?: string,
+  method: 'POST' | 'PUT' = 'POST',
+): Promise<T> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
     const res = await fetch(`${SUPABASE_URL}${path}`, {
-      method: 'POST',
+      method,
       signal: controller.signal,
       headers: {
         apikey: SUPABASE_KEY,
@@ -127,4 +132,58 @@ export async function supabaseSignOut(accessToken: string): Promise<void> {
   } catch {
     // Best-effort remote logout; local session is always cleared.
   }
+}
+
+export async function supabaseVerifyOtp(
+  email: string,
+  token: string,
+  type: 'signup' | 'recovery',
+): Promise<SupabaseAuthSession> {
+  const data = await authFetch<{
+    access_token?: string;
+    refresh_token?: string;
+    user?: SupabaseAuthSession['user'];
+    session?: SupabaseAuthSession | null;
+  }>('/auth/v1/verify', {
+    email: email.trim().toLowerCase(),
+    token: token.trim(),
+    type,
+  });
+  const session: SupabaseAuthSession | null =
+    data.session ??
+    (data.access_token && data.refresh_token && data.user
+      ? { access_token: data.access_token, refresh_token: data.refresh_token, user: data.user }
+      : null);
+  if (!session) {
+    throw new SupabaseAuthError('Invalid or expired verification code.', 400);
+  }
+  return session;
+}
+
+export async function supabaseResendSignUpOtp(email: string): Promise<void> {
+  await authFetch('/auth/v1/resend', {
+    type: 'signup',
+    email: email.trim().toLowerCase(),
+  });
+}
+
+export async function supabaseResetPasswordForEmail(email: string): Promise<void> {
+  await authFetch('/auth/v1/recover', {
+    email: email.trim().toLowerCase(),
+  });
+}
+
+export async function supabaseUpdatePassword(
+  accessToken: string,
+  newPassword: string,
+): Promise<void> {
+  await authFetch('/auth/v1/user', { password: newPassword }, accessToken, 'PUT');
+}
+
+export function getSupabaseOAuthUrl(
+  provider: 'apple' | 'google',
+  redirectTo: string,
+): string | null {
+  if (!SUPABASE_URL) return null;
+  return `${SUPABASE_URL}/auth/v1/authorize?provider=${encodeURIComponent(provider)}&redirect_to=${encodeURIComponent(redirectTo)}`;
 }

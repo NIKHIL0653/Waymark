@@ -10,6 +10,7 @@ import {
 } from '@/services/api';
 import {
   isSupabaseAuthConfigured,
+  SupabaseAuthSession,
   supabaseRefresh,
   supabaseSignIn,
   supabaseSignOut,
@@ -93,6 +94,7 @@ interface AuthContextValue extends PersistedAuthState {
     code: string,
     purpose?: 'verify_email' | 'login',
   ) => Promise<void>;
+  hydrateSupabaseSession: (session: SupabaseAuthSession) => Promise<void>;
   continueWithDemo: (displayName: string) => Promise<void>;
   completeOnboarding: (payload: OnboardingRequestDto) => Promise<void>;
   updateProfile: (payload: UpdateProfileRequestDto) => Promise<void>;
@@ -546,6 +548,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     [hydrateMeAfterAuth, showToast],
   );
 
+  const hydrateSupabaseSession = useCallback(
+    async (session: SupabaseAuthSession) => {
+      setBackendOnline(true);
+      const nextBase: PersistedAuthState = {
+        ...stateRef.current,
+        token: session.access_token,
+        refreshToken: session.refresh_token,
+        authProvider: 'supabase',
+      };
+      await persist(nextBase);
+      await hydrateMeAfterAuth(session.access_token, nextBase);
+    },
+    [hydrateMeAfterAuth, persist],
+  );
+
   const continueWithDemo = useCallback(
     async (displayName: string) => {
       if (!DEMO_MODE_ENABLED) {
@@ -748,6 +765,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
         loginWithOAuth,
         sendEmailOtp,
         verifyEmailOtp,
+        hydrateSupabaseSession,
         continueWithDemo,
         completeOnboarding,
         updateProfile,

@@ -14,11 +14,21 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import { ShieldCheck, X } from 'lucide-react-native';
+import { ArrowLeft, ShieldCheck, X } from 'lucide-react-native';
 import { DEMO_MODE_ENABLED, useAuth } from '@/context/AuthContext';
 import { useToast } from '@/components/ui/ToastProvider';
+import { OtpVerificationView } from '@/components/auth/OtpVerificationView';
 import { isOAuthConfigured, OAuthProvider } from '@/services/oauth';
-import { isSupabaseAuthConfigured, SupabaseAuthError } from '@/services/supabase';
+import {
+  getSupabaseOAuthUrl,
+  isSupabaseAuthConfigured,
+  SupabaseAuthError,
+  supabaseResendSignUpOtp,
+  supabaseResetPasswordForEmail,
+  supabaseSignOut,
+  supabaseUpdatePassword,
+  supabaseVerifyOtp,
+} from '@/services/supabase';
 import { BrandSplashMark } from '@/screens/SplashScreen';
 import { PRIVACY_POLICY_URL, TERMS_URL } from '@/screens/SettingsModal';
 import { Button, InputField } from '@/components/ui/Primitives';
@@ -27,12 +37,31 @@ import { theme } from '@/theme/tokens';
 WebBrowser.maybeCompleteAuthSession();
 
 const EMAIL_REGEX = /^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/;
+const RESEND_COOLDOWN_SECONDS = 45;
+
+type AuthMode = 'signup' | 'login' | 'otp' | 'forgot_email' | 'reset_password';
 
 function getPasswordValidationError(value: string): string | null {
   if (value.length < 8) return 'Use at least 8 characters.';
   if (!/[A-Z]/.test(value)) return 'Include at least 1 uppercase letter.';
   if (!/[^A-Za-z0-9]/.test(value)) return 'Include at least 1 symbol (e.g. ! @ # $).';
   return null;
+}
+
+function PasswordChecklist({ value }: { value: string }): React.ReactElement {
+  return (
+    <View style={styles.pwChecklist}>
+      <Text style={[styles.pwCheckItem, value.length >= 8 && styles.pwCheckItemPass]}>
+        {value.length >= 8 ? '\u2713' : '\u2022'} At least 8 characters
+      </Text>
+      <Text style={[styles.pwCheckItem, /[A-Z]/.test(value) && styles.pwCheckItemPass]}>
+        {/[A-Z]/.test(value) ? '\u2713' : '\u2022'} 1 uppercase letter
+      </Text>
+      <Text style={[styles.pwCheckItem, /[^A-Za-z0-9]/.test(value) && styles.pwCheckItemPass]}>
+        {/[^A-Za-z0-9]/.test(value) ? '\u2713' : '\u2022'} 1 symbol (e.g. ! @ # $)
+      </Text>
+    </View>
+  );
 }
 
 function GoogleLogo(): React.ReactElement {
@@ -124,17 +153,24 @@ export function AuthScreen({
     loginWithOAuth,
     sendEmailOtp,
     verifyEmailOtp,
+    hydrateSupabaseSession,
     continueWithDemo,
     backendOnline,
   } = useAuth();
   const { showToast } = useToast();
-  const [mode, setMode] = useState<'signup' | 'login' | 'otp'>(initialMode);
-  const [otpPurpose, setOtpPurpose] = useState<'verify_email' | 'login'>('login');
+
+  const [mode, setMode] = useState<AuthMode>(initialMode);
+  const [otpPurpose, setOtpPurpose] = useState<'signup' | 'recovery'>('signup');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [otpCode, setOtpCode] = useState('');
-  const [otpSent, setOtpSent] = useState(false);
+  const [recoveryToken, setRecoveryToken] = useState<string | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [inlineError, setInlineError] = useState<string | null>(null);
+  const [inlineInfo, setInlineInfo] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [oauthLoading, setOauthLoading] = useState<OAuthProvider | null>(null);
 
@@ -147,10 +183,10 @@ export function AuthScreen({
   const googleConfigured = isOAuthConfigured('google');
   const googlePromptRef = useRef<(() => Promise<unknown>) | null>(null);
 
-  const webRedirectUri =
+  const oauthRedirectUri =
     Platform.OS === 'web' && typeof window !== 'undefined'
-      ? window.location.origin
-      : undefined;
+      ? `${window.location.origin}${window.location.pathname.startsWith('/Waymark') ? '/Waymark' : ''}`
+      : 'waymark://auth/callback';
 
   const handleGooglePromptReady = useCallback((prompt: (() => Promise<unknown>) | null) => {
     googlePromptRef.current = prompt;
@@ -162,7 +198,7 @@ export function AuthScreen({
         .catch(() => {})
         .finally(() => setOauthLoading(null));
     },
-    [loginWithOAuth]
+    [loginWithOAuth],
   );
 
   const handleGoogleError = useCallback(
@@ -170,7 +206,7 @@ export function AuthScreen({
       showToast({ kind: 'error', title: 'Google sign-in failed', description });
       setOauthLoading(null);
     },
-    [showToast]
+    [showToast],
   );
 
   const handleGoogleCancel = useCallback(() => {
@@ -178,13 +214,10 @@ export function AuthScreen({
   }, []);
 
   const handleOAuth = async (provider: OAuthProvider) => {
+    setInlineError(null);
     if (provider === 'google') {
       if (!googleConfigured || !googlePromptRef.current) {
-        showToast({
-          kind: 'warning',
-          title: 'Google sign-in not ready',
-          description: 'Verify EXPO_PUBLIC_GOOGLE_CLIENT_ID is set and reload.',
-        });
+        setInlineError('Google sign-in is not configured in this build.');
         return;
       }
       setOauthLoading('google');
@@ -192,113 +225,201 @@ export function AuthScreen({
         await googlePromptRef.current();
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Please try again.';
-        showToast({ kind: 'error', title: 'Google sign-in failed', description: msg });
+        setInlineError(msg);
         setOauthLoading(null);
       }
       return;
     }
 
-    // Apple Sign-In (native on iOS; honest message on Web/Android without Services ID)
-    if (Platform.OS !== 'ios') {
-      showToast({
-        kind: 'info',
-        title: 'Apple Sign-In is iOS native',
-        description: 'Use Google or Email + OTP on Web/Android.',
-      });
-      return;
-    }
-
+    // Apple Sign-In: native sheet on iOS; Supabase OAuth (`provider: 'apple'`) on web/Android.
     setOauthLoading('apple');
     try {
-      const cred = await AppleAuthentication.signInAsync({
-        requestedScopes: [
-          AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
-          AppleAuthentication.AppleAuthenticationScope.EMAIL,
-        ],
-      });
-      if (!cred.identityToken) {
-        showToast({ kind: 'error', title: 'Apple sign-in failed', description: 'No identity token returned.' });
+      if (Platform.OS === 'ios') {
+        const cred = await AppleAuthentication.signInAsync({
+          requestedScopes: [
+            AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+            AppleAuthentication.AppleAuthenticationScope.EMAIL,
+          ],
+        });
+        if (!cred.identityToken) {
+          setInlineError('Apple sign-in did not return an identity token.');
+          return;
+        }
+        const fullName = [cred.fullName?.givenName, cred.fullName?.familyName].filter(Boolean).join(' ');
+        await loginWithOAuth('apple', cred.identityToken, fullName || undefined);
         return;
       }
-      const fullName = [cred.fullName?.givenName, cred.fullName?.familyName].filter(Boolean).join(' ');
-      await loginWithOAuth('apple', cred.identityToken, fullName || undefined);
+
+      const appleUrl = getSupabaseOAuthUrl('apple', oauthRedirectUri);
+      if (!appleUrl) {
+        setInlineError('Apple sign-in is currently unavailable. Please use Google or Email.');
+        return;
+      }
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.location.assign(appleUrl);
+        return;
+      }
+      const result = await WebBrowser.openAuthSessionAsync(appleUrl, oauthRedirectUri);
+      if (result.type === 'cancel' || result.type === 'dismiss') {
+        return;
+      }
+      if (result.type !== 'success') {
+        setInlineError('Apple sign-in could not be completed. Please try again.');
+      }
     } catch (err) {
       const code = (err as { code?: string })?.code;
       if (code !== 'ERR_REQUEST_CANCELED') {
-        const msg = err instanceof Error ? err.message : 'Please try again.';
-        showToast({ kind: 'error', title: 'Apple sign-in failed', description: msg });
+        const msg = err instanceof Error ? err.message : 'Apple sign-in is not enabled yet.';
+        setInlineError(msg);
       }
     } finally {
       setOauthLoading(null);
     }
   };
 
-  const handleRequestOtp = async (purpose: 'verify_email' | 'login' = 'login') => {
-    if (!email.trim() || !email.includes('@')) {
-      showToast({ kind: 'warning', title: 'Enter a valid email first' });
+  const handleResendOtp = async () => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      setInlineError('Enter a valid email address first.');
       return;
     }
     setLoading(true);
+    setInlineError(null);
     try {
-      const { cooldownSeconds } = await sendEmailOtp(email.trim(), purpose);
-      setOtpPurpose(purpose);
-      setOtpCode('');
-      setOtpSent(true);
-      setResendCooldown(cooldownSeconds);
-      setMode('otp');
+      if (isSupabaseAuthConfigured()) {
+        if (otpPurpose === 'recovery') {
+          await supabaseResetPasswordForEmail(cleanEmail);
+        } else {
+          await supabaseResendSignUpOtp(cleanEmail);
+        }
+        setResendCooldown(RESEND_COOLDOWN_SECONDS);
+        setInlineInfo('A fresh 6-digit code has been sent to your email.');
+      } else {
+        const { cooldownSeconds } = await sendEmailOtp(cleanEmail, 'verify_email');
+        setResendCooldown(cooldownSeconds);
+        setInlineInfo('A fresh 6-digit code has been sent to your email.');
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not send code.';
-      showToast({ kind: 'error', title: msg });
+      const msg = err instanceof Error ? err.message : 'Could not send a new code.';
+      setInlineError(msg);
     } finally {
       setLoading(false);
     }
   };
 
   const handleVerifyOtp = async () => {
-    if (otpCode.trim().length !== 6) {
-      showToast({ kind: 'warning', title: 'Enter the 6-digit code' });
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanCode = otpCode.replace(/\D/g, '');
+    if (cleanCode.length !== 6) {
+      setInlineError('Please enter all 6 digits.');
       return;
     }
     setLoading(true);
+    setInlineError(null);
     try {
-      await verifyEmailOtp(email.trim(), otpCode.trim(), otpPurpose);
+      if (isSupabaseAuthConfigured()) {
+        const session = await supabaseVerifyOtp(cleanEmail, cleanCode, otpPurpose);
+        if (otpPurpose === 'recovery') {
+          setRecoveryToken(session.access_token);
+          setNewPassword('');
+          setConfirmPassword('');
+          setMode('reset_password');
+          return;
+        }
+        await hydrateSupabaseSession(session);
+        return;
+      }
+      await verifyEmailOtp(cleanEmail, cleanCode, 'verify_email');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Incorrect code.';
-      showToast({ kind: 'error', title: msg });
+      const msg = err instanceof Error ? err.message : 'Invalid or expired code. Please try again.';
+      setInlineError(msg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRequestPasswordReset = async () => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      setInlineError('Enter a valid email address.');
+      return;
+    }
+    setLoading(true);
+    setInlineError(null);
+    setInlineInfo(null);
+    try {
+      if (isSupabaseAuthConfigured()) {
+        await supabaseResetPasswordForEmail(cleanEmail);
+      } else {
+        await sendEmailOtp(cleanEmail, 'login');
+      }
+      setOtpPurpose('recovery');
+      setOtpCode('');
+      setResendCooldown(RESEND_COOLDOWN_SECONDS);
+      setMode('otp');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not send reset code.';
+      setInlineError(msg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleUpdatePassword = async () => {
+    const pwErr = getPasswordValidationError(newPassword);
+    if (pwErr) {
+      setInlineError(pwErr);
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setInlineError('Passwords do not match.');
+      return;
+    }
+    if (!recoveryToken) {
+      setInlineError('Your reset session expired. Please request a new code.');
+      setMode('forgot_email');
+      return;
+    }
+    setLoading(true);
+    setInlineError(null);
+    try {
+      await supabaseUpdatePassword(recoveryToken, newPassword);
+      await supabaseSignOut(recoveryToken);
+      setRecoveryToken(null);
+      setPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setInlineInfo('Password updated. Please log in with your new password.');
+      setMode('login');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not update password. Please try again.';
+      setInlineError(msg);
     } finally {
       setLoading(false);
     }
   };
 
   const handleSubmit = async () => {
-    if (mode === 'otp') {
-      await handleVerifyOtp();
-      return;
-    }
     const cleanEmail = email.trim().toLowerCase();
+    setInlineError(null);
+    setInlineInfo(null);
+
     if (!EMAIL_REGEX.test(cleanEmail)) {
-      showToast({
-        kind: 'warning',
-        title: 'Invalid email address',
-        description: 'Enter a valid email like name@example.com.',
-      });
+      setInlineError('Enter a valid email like name@example.com.');
       return;
     }
     if (!password.trim()) {
-      showToast({ kind: 'warning', title: 'Enter your password' });
+      setInlineError('Enter your password.');
       return;
     }
     if (mode === 'signup') {
       const pwError = getPasswordValidationError(password);
       if (pwError) {
-        showToast({
-          kind: 'warning',
-          title: 'Weak password',
-          description: pwError,
-        });
+        setInlineError(pwError);
         return;
       }
     }
+
     setLoading(true);
     try {
       if (mode === 'signup') {
@@ -310,48 +431,55 @@ export function AuthScreen({
           const status = err instanceof SupabaseAuthError ? err.status : (err as { status?: number })?.status;
           if (code === 'email_taken' || status === 409) {
             setPassword('');
+            setInlineInfo('Account already exists. Please log in with your password.');
             setMode('login');
-            showToast({
-              kind: 'info',
-              title: 'Account already exists',
-              description: 'Sign in with your password instead.',
-            });
             return;
           }
           if (status === 429) {
-            showToast({
-              kind: 'warning',
-              title: 'Email limit reached',
-              description: 'Too many signup emails were sent. Please wait a minute and retry.',
-            });
+            setInlineError('Too many signup emails sent. Please wait a minute and retry.');
             return;
           }
-          throw err;
-        }
-        if (isSupabaseAuthConfigured()) {
+          setInlineError(err instanceof Error ? err.message : 'Could not create account.');
           return;
         }
-        setOtpPurpose('verify_email');
-        setOtpCode('');
-        setOtpSent(false);
-        setMode('otp');
-        try {
-          const { cooldownSeconds } = await sendEmailOtp(cleanEmail, 'verify_email');
-          setOtpSent(true);
-          setResendCooldown(cooldownSeconds);
-        } catch (otpErr) {
-          const msg = otpErr instanceof Error ? otpErr.message : 'Could not send verification code. Tap Resend.';
-          showToast({ kind: 'error', title: 'Email delivery failed', description: msg });
+        if (!isSupabaseAuthConfigured()) {
+          try {
+            const { cooldownSeconds } = await sendEmailOtp(cleanEmail, 'verify_email');
+            setResendCooldown(cooldownSeconds);
+          } catch (otpErr) {
+            setInlineError(otpErr instanceof Error ? otpErr.message : 'Could not send code yet. Tap Get a new code.');
+          }
+        } else {
+          setResendCooldown(RESEND_COOLDOWN_SECONDS);
         }
+        setOtpPurpose('signup');
+        setOtpCode('');
+        setMode('otp');
       } else {
-        await login(cleanEmail, password);
+        try {
+          await login(cleanEmail, password);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Invalid email or password.';
+          const lower = msg.toLowerCase();
+          if (lower.includes('email not confirmed') || lower.includes('not verified')) {
+            setOtpPurpose('signup');
+            setOtpCode('');
+            setInlineInfo('Please verify your email with the 6-digit code first.');
+            setMode('otp');
+            return;
+          }
+          setInlineError(msg);
+        }
       }
-    } catch {
-      // Surfaced via toast
     } finally {
       setLoading(false);
     }
   };
+
+  const resetPwInvalid =
+    getPasswordValidationError(newPassword) !== null ||
+    confirmPassword.length === 0 ||
+    newPassword !== confirmPassword;
 
   return (
     <KeyboardAvoidingView
@@ -360,7 +488,7 @@ export function AuthScreen({
     >
       {googleConfigured ? (
         <GoogleAuthBridge
-          redirectUri={webRedirectUri}
+          redirectUri={Platform.OS === 'web' ? oauthRedirectUri : undefined}
           onPromptReady={handleGooglePromptReady}
           onToken={handleGoogleToken}
           onError={handleGoogleError}
@@ -377,90 +505,156 @@ export function AuthScreen({
         ]}
         keyboardShouldPersistTaps="handled"
       >
-        {/* Top Bar with Close button */}
-        <View style={styles.topRow}>
-          <View style={styles.brandChip}>
-            <BrandSplashMark size={16} />
-            <Text style={styles.brandChipText}>Waymark</Text>
-            <View
-              style={[
-                styles.statusDot,
-                { backgroundColor: backendOnline ? theme.colors.positive : theme.colors.gold },
-              ]}
-            />
-          </View>
-          {onClose ? (
+        {mode === 'otp' ? (
+          <OtpVerificationView
+            email={email}
+            mode={otpPurpose}
+            code={otpCode}
+            onChangeCode={(next) => {
+              setOtpCode(next);
+              if (inlineError) setInlineError(null);
+            }}
+            onSubmit={() => void handleVerifyOtp()}
+            onResend={() => void handleResendOtp()}
+            onBack={() => {
+              setInlineError(null);
+              setInlineInfo(null);
+              setMode(otpPurpose === 'recovery' ? 'forgot_email' : 'signup');
+            }}
+            resendCooldown={resendCooldown}
+            loading={loading}
+            errorMessage={inlineError}
+            infoMessage={inlineInfo}
+          />
+        ) : mode === 'forgot_email' ? (
+          <View style={styles.form}>
             <Pressable
-              onPress={onClose}
+              onPress={() => {
+                setInlineError(null);
+                setInlineInfo(null);
+                setMode('login');
+              }}
               style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.72 }]}
               hitSlop={10}
-              accessibilityLabel="Back to welcome"
+              accessibilityRole="button"
+              accessibilityLabel="Back to log in"
             >
-              <X size={20} color={theme.colors.textPrimary} strokeWidth={2} />
+              <ArrowLeft size={20} color={theme.colors.textPrimary} strokeWidth={2.2} />
             </Pressable>
-          ) : null}
-        </View>
-
-        {/* Bold Heading */}
-        <View style={styles.headerBlock}>
-          <Text style={styles.headline}>
-            {mode === 'otp'
-              ? 'Check your email'
-              : mode === 'signup'
-                ? 'Create an Account'
-                : 'Welcome back'}
-          </Text>
-          <Text style={styles.subhead}>
-            {mode === 'otp'
-              ? otpSent
-                ? `Enter the 6-digit code sent to ${email.trim().toLowerCase()}.`
-                : `Could not deliver a code to ${email.trim().toLowerCase()} yet. Tap Resend below.`
-              : mode === 'signup'
-                ? 'Save your quests, badges, and streaks securely.'
-                : Platform.OS === 'ios'
-                  ? 'Sign in with Google, Apple, password, or a 6-digit email code.'
-                  : 'Sign in with Google, password, or a 6-digit email code.'}
-          </Text>
-        </View>
-
-        {mode === 'otp' ? (
-          <View style={styles.form}>
+            <View style={styles.headerBlock}>
+              <Text style={styles.headline}>Reset your password</Text>
+              <Text style={styles.subhead}>
+                Enter your email address and we&apos;ll send a 6-digit recovery code.
+              </Text>
+            </View>
             <InputField
-              label="6-digit verification code"
-              placeholder="000000"
-              value={otpCode}
-              onChangeText={(t) => setOtpCode(t.replace(/\D/g, '').slice(0, 6))}
-              keyboardType="number-pad"
-              maxLength={6}
-              style={{ letterSpacing: 6, textAlign: 'center', fontSize: 20 }}
+              label="Email"
+              placeholder="you@example.com"
+              value={email}
+              onChangeText={setEmail}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoComplete="email"
             />
+            {inlineError ? <Text style={styles.errorText}>{inlineError}</Text> : null}
             <Button
-              label="Verify & Continue"
+              label="Send reset code"
               variant="accent"
-              onPress={() => void handleVerifyOtp()}
+              onPress={() => void handleRequestPasswordReset()}
               loading={loading}
-              disabled={otpCode.length !== 6}
               style={{ marginTop: 6 }}
             />
-            <View style={styles.switchRow}>
-              <Pressable
-                onPress={() => void handleRequestOtp(otpPurpose)}
-                disabled={resendCooldown > 0 || loading}
-                hitSlop={8}
-              >
-                <Text style={[styles.switchAccent, resendCooldown > 0 && { opacity: 0.45 }]}>
-                  {resendCooldown > 0 ? `Resend code (${resendCooldown}s)` : 'Resend code'}
-                </Text>
-              </Pressable>
-              <Text style={styles.switchMuted}>  ·  </Text>
-              <Pressable onPress={() => setMode('login')} hitSlop={8}>
-                <Text style={styles.switchMuted}>Change email</Text>
-              </Pressable>
+          </View>
+        ) : mode === 'reset_password' ? (
+          <View style={styles.form}>
+            <View style={styles.headerBlock}>
+              <Text style={styles.headline}>Create new password</Text>
+              <Text style={styles.subhead}>
+                Choose a strong password for {email.trim().toLowerCase()}.
+              </Text>
             </View>
+            <InputField
+              label="New password"
+              placeholder="8+ chars, 1 capital, 1 symbol"
+              value={newPassword}
+              onChangeText={setNewPassword}
+              secureTextEntry={!showNewPassword}
+            />
+            <PasswordChecklist value={newPassword} />
+            <InputField
+              label="Re-enter new password"
+              placeholder="Confirm new password"
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+              secureTextEntry={!showNewPassword}
+              hint={
+                confirmPassword.length > 0 && newPassword !== confirmPassword
+                  ? 'Passwords do not match.'
+                  : undefined
+              }
+              hintTone="danger"
+            />
+            <Pressable
+              onPress={() => setShowNewPassword((prev) => !prev)}
+              hitSlop={8}
+              style={styles.togglePwBtn}
+            >
+              <Text style={styles.switchAccent}>
+                {showNewPassword ? 'Hide passwords' : 'Show passwords'}
+              </Text>
+            </Pressable>
+            {inlineError ? <Text style={styles.errorText}>{inlineError}</Text> : null}
+            <Button
+              label="Update password"
+              variant="accent"
+              onPress={() => void handleUpdatePassword()}
+              loading={loading}
+              disabled={resetPwInvalid}
+              style={{ marginTop: 6 }}
+            />
           </View>
         ) : (
           <>
-            {/* Social SSO Pill Buttons */}
+            <View style={styles.topRow}>
+              <View style={styles.brandChip}>
+                <BrandSplashMark size={16} />
+                <Text style={styles.brandChipText}>Waymark</Text>
+                <View
+                  style={[
+                    styles.statusDot,
+                    { backgroundColor: backendOnline ? theme.colors.positive : theme.colors.gold },
+                  ]}
+                />
+              </View>
+              {onClose ? (
+                <Pressable
+                  onPress={onClose}
+                  style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.72 }]}
+                  hitSlop={10}
+                  accessibilityLabel="Back to welcome"
+                >
+                  <X size={20} color={theme.colors.textPrimary} strokeWidth={2} />
+                </Pressable>
+              ) : null}
+            </View>
+
+            <View style={styles.headerBlock}>
+              <Text style={styles.headline}>
+                {mode === 'signup' ? 'Create an Account' : 'Welcome back'}
+              </Text>
+              <Text style={styles.subhead}>
+                {mode === 'signup'
+                  ? 'Save your quests, badges, and streaks securely.'
+                  : 'Log in with your email and password, Google, or Apple.'}
+              </Text>
+            </View>
+
+            {inlineInfo ? (
+              <View style={styles.infoBanner}>
+                <Text style={styles.infoBannerText}>{inlineInfo}</Text>
+              </View>
+            ) : null}
+
             <View style={styles.socialGroup}>
               <Button
                 label="Continue with Google"
@@ -470,26 +664,22 @@ export function AuthScreen({
                 disabled={oauthLoading !== null}
                 onPress={() => void handleOAuth('google')}
               />
-              {Platform.OS === 'ios' ? (
-                <Button
-                  label="Continue with Apple"
-                  variant="social"
-                  icon={<AppleLogo />}
-                  loading={oauthLoading === 'apple'}
-                  disabled={oauthLoading !== null}
-                  onPress={() => void handleOAuth('apple')}
-                />
-              ) : null}
+              <Button
+                label="Continue with Apple"
+                variant="social"
+                icon={<AppleLogo />}
+                loading={oauthLoading === 'apple'}
+                disabled={oauthLoading !== null}
+                onPress={() => void handleOAuth('apple')}
+              />
             </View>
 
-            {/* Clean Divider */}
             <View style={styles.dividerRow}>
               <View style={styles.dividerLine} />
               <Text style={styles.dividerText}>or</Text>
               <View style={styles.dividerLine} />
             </View>
 
-            {/* Email Form */}
             <View style={styles.form}>
               <InputField
                 label="Email"
@@ -513,34 +703,8 @@ export function AuthScreen({
                 }
                 hintTone="danger"
               />
-              {mode === 'signup' ? (
-                <View style={styles.pwChecklist}>
-                  <Text
-                    style={[
-                      styles.pwCheckItem,
-                      password.length >= 8 && styles.pwCheckItemPass,
-                    ]}
-                  >
-                    {password.length >= 8 ? '\u2713' : '\u2022'} At least 8 characters
-                  </Text>
-                  <Text
-                    style={[
-                      styles.pwCheckItem,
-                      /[A-Z]/.test(password) && styles.pwCheckItemPass,
-                    ]}
-                  >
-                    {/[A-Z]/.test(password) ? '\u2713' : '\u2022'} 1 uppercase letter
-                  </Text>
-                  <Text
-                    style={[
-                      styles.pwCheckItem,
-                      /[^A-Za-z0-9]/.test(password) && styles.pwCheckItemPass,
-                    ]}
-                  >
-                    {/[^A-Za-z0-9]/.test(password) ? '\u2713' : '\u2022'} 1 symbol (e.g. ! @ # $)
-                  </Text>
-                </View>
-              ) : null}
+              {mode === 'signup' ? <PasswordChecklist value={password} /> : null}
+              {inlineError ? <Text style={styles.errorText}>{inlineError}</Text> : null}
               <Button
                 label={mode === 'signup' ? 'Sign Up' : 'Log In'}
                 variant="accent"
@@ -550,18 +714,26 @@ export function AuthScreen({
                 style={{ marginTop: 6 }}
               />
               {mode === 'login' ? (
-                <Button
-                  label="Send 6-digit email OTP instead"
-                  variant="ghost"
-                  onPress={() => void handleRequestOtp('login')}
-                  disabled={loading}
-                />
+                <Pressable
+                  onPress={() => {
+                    setInlineError(null);
+                    setInlineInfo(null);
+                    setMode('forgot_email');
+                  }}
+                  hitSlop={8}
+                  style={styles.forgotBtn}
+                >
+                  <Text style={styles.switchAccent}>Forgot password?</Text>
+                </Pressable>
               ) : null}
             </View>
 
-            {/* Mode Toggle */}
             <Pressable
-              onPress={() => setMode((m) => (m === 'signup' ? 'login' : 'signup'))}
+              onPress={() => {
+                setInlineError(null);
+                setInlineInfo(null);
+                setMode((m) => (m === 'signup' ? 'login' : 'signup'));
+              }}
               style={styles.switchRow}
               hitSlop={8}
             >
@@ -575,21 +747,14 @@ export function AuthScreen({
           </>
         )}
 
-        {/* Legal + Privacy Footnote */}
         <View style={styles.legalBlock}>
           <Text style={styles.legalText}>
             By continuing, you agree to our{' '}
-            <Text
-              style={styles.legalLink}
-              onPress={() => void Linking.openURL(TERMS_URL)}
-            >
+            <Text style={styles.legalLink} onPress={() => void Linking.openURL(TERMS_URL)}>
               Terms of Service
             </Text>{' '}
             and{' '}
-            <Text
-              style={styles.legalLink}
-              onPress={() => void Linking.openURL(PRIVACY_POLICY_URL)}
-            >
+            <Text style={styles.legalLink} onPress={() => void Linking.openURL(PRIVACY_POLICY_URL)}>
               Privacy Policy
             </Text>
             .
@@ -713,6 +878,35 @@ const styles = StyleSheet.create({
   },
   form: {
     gap: 14,
+  },
+  forgotBtn: {
+    alignSelf: 'center',
+    paddingVertical: 4,
+  },
+  togglePwBtn: {
+    alignSelf: 'flex-start',
+    paddingVertical: 2,
+  },
+  errorText: {
+    fontFamily: theme.font.family,
+    color: theme.colors.danger,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  infoBanner: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.accentSoft,
+    borderWidth: 1,
+    borderColor: theme.colors.accent,
+  },
+  infoBannerText: {
+    fontFamily: theme.font.family,
+    color: theme.colors.accent,
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '500',
   },
   switchRow: {
     flexDirection: 'row',
