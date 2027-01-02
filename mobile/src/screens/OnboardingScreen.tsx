@@ -17,17 +17,14 @@ import * as Location from 'expo-location';
 import { useAuth } from '@/context/AuthContext';
 import { apiRequest } from '@/services/api';
 import { StepProgressBar } from '@/components/ui/MagicUI';
+import { DateWheelPicker } from '@/components/ui/DateWheelPicker';
 import { Button, InputField } from '@/components/ui/Primitives';
 import { theme } from '@/theme/tokens';
 import { TerrainPref } from '@/types/domain';
 
-type StepIndex = 0 | 1 | 2;
+type StepIndex = 0 | 1 | 2 | 3;
+const TOTAL_STEPS = 4;
 const EASE_OUT = Easing.bezier(0.22, 1, 0.36, 1);
-
-const MONTHS = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
-] as const;
 
 const ACTIVITY_INTERESTS: ReadonlyArray<{
   key: string;
@@ -174,11 +171,11 @@ export function OnboardingScreen(): React.ReactElement {
 
   const canAdvanceStep0 =
     firstName.trim().length >= 1 &&
-    lastName.trim().length >= 1 &&
-    isDobValid &&
     handleValid &&
     handleState !== 'taken' &&
     handleState !== 'checking';
+
+  const canAdvanceStep1 = isDobValid;
 
   const requestOptionalLocation = async () => {
     try {
@@ -226,12 +223,12 @@ export function OnboardingScreen(): React.ReactElement {
         >
           <ArrowLeft size={20} color={theme.colors.textPrimary} strokeWidth={2.2} />
         </Pressable>
-        <Text style={styles.stepPill}>{step + 1} of 3</Text>
+        <Text style={styles.stepPill}>{step + 1} of {TOTAL_STEPS}</Text>
         <View style={{ width: 38 }} />
       </View>
 
       <View style={styles.progressWrap}>
-        <StepProgressBar progress={(step + 1) / 3} height={4} />
+        <StepProgressBar progress={(step + 1) / TOTAL_STEPS} height={4} />
       </View>
 
       <ScrollView
@@ -256,7 +253,7 @@ export function OnboardingScreen(): React.ReactElement {
                 autoCapitalize="words"
               />
               <InputField
-                label="Last name"
+                label="Last name (optional)"
                 placeholder="Lee"
                 value={lastName}
                 onChangeText={setLastName}
@@ -287,72 +284,34 @@ export function OnboardingScreen(): React.ReactElement {
                           : `@${normalizedHandle} is available`
                 }
               />
-
-              <View style={styles.dateCard}>
-                <Text style={styles.colLabel}>DATE OF BIRTH</Text>
-                <Text style={styles.datePreview}>
-                  {birthDay} {MONTHS[birthMonth]} {birthYear}
-                </Text>
-                <View style={styles.pickerCols}>
-                  <View style={styles.pickerCol}>
-                    <Text style={styles.colLabel}>DAY</Text>
-                    <Pressable
-                      onPress={() => setBirthDay((d) => (d >= 28 ? 1 : d + 1))}
-                      style={styles.stepperBtn}
-                    >
-                      <Text style={styles.stepperSymbol}>+</Text>
-                    </Pressable>
-                    <Text style={styles.pickerVal}>{String(birthDay).padStart(2, '0')}</Text>
-                    <Pressable
-                      onPress={() => setBirthDay((d) => (d <= 1 ? 28 : d - 1))}
-                      style={styles.stepperBtn}
-                    >
-                      <Text style={styles.stepperSymbol}>−</Text>
-                    </Pressable>
-                  </View>
-
-                  <View style={[styles.pickerCol, { flex: 1.4 }]}>
-                    <Text style={styles.colLabel}>MONTH</Text>
-                    <Pressable
-                      onPress={() => setBirthMonth((m) => (m + 1) % 12)}
-                      style={styles.stepperBtn}
-                    >
-                      <Text style={styles.stepperSymbol}>+</Text>
-                    </Pressable>
-                    <Text style={styles.pickerVal}>{MONTHS[birthMonth].slice(0, 3)}</Text>
-                    <Pressable
-                      onPress={() => setBirthMonth((m) => (m + 11) % 12)}
-                      style={styles.stepperBtn}
-                    >
-                      <Text style={styles.stepperSymbol}>−</Text>
-                    </Pressable>
-                  </View>
-
-                  <View style={styles.pickerCol}>
-                    <Text style={styles.colLabel}>YEAR</Text>
-                    <Pressable
-                      onPress={() => setBirthYear((y) => Math.min(2013, y + 1))}
-                      style={styles.stepperBtn}
-                    >
-                      <Text style={styles.stepperSymbol}>+</Text>
-                    </Pressable>
-                    <Text style={styles.pickerVal}>{birthYear}</Text>
-                    <Pressable
-                      onPress={() => setBirthYear((y) => Math.max(1940, y - 1))}
-                      style={styles.stepperBtn}
-                    >
-                      <Text style={styles.stepperSymbol}>−</Text>
-                    </Pressable>
-                  </View>
-                </View>
-              </View>
-              <Text style={styles.microNote}>
-                Your birthday is kept private. Location permission is only requested when you open the map to record.
-              </Text>
             </>
           ) : null}
 
           {step === 1 ? (
+            <>
+              <View style={styles.headingBlock}>
+                <Text style={styles.title}>
+                  {`Welcome, ${firstName.trim() || 'Explorer'}! When's your birthday?`}
+                </Text>
+                <Text style={styles.subtitle}>
+                  We&apos;ll use this for stats, leaderboards, and to keep younger explorers safe.
+                </Text>
+              </View>
+              <DateWheelPicker
+                day={birthDay}
+                month={birthMonth}
+                year={birthYear}
+                onChangeDay={setBirthDay}
+                onChangeMonth={setBirthMonth}
+                onChangeYear={setBirthYear}
+              />
+              <Text style={styles.microNote}>
+                Your birthday or age will not appear on your profile.
+              </Text>
+            </>
+          ) : null}
+
+          {step === 2 ? (
             <>
               <View style={styles.headingBlock}>
                 <Text style={styles.title}>What types of activities do you like?</Text>
@@ -395,7 +354,7 @@ export function OnboardingScreen(): React.ReactElement {
             </>
           ) : null}
 
-          {step === 2 ? (
+          {step === 3 ? (
             <>
               <View style={styles.headingBlock}>
                 <Text style={styles.title}>What type of explorer are you?</Text>
@@ -459,14 +418,15 @@ export function OnboardingScreen(): React.ReactElement {
       </ScrollView>
 
       <View style={[styles.footer, { paddingBottom: Math.max(20, insets.bottom + 12) }]}>
-        {step < 2 ? (
+        {step < 3 ? (
           <Button
             label="Continue"
             variant="accent"
             onPress={() => goTo((step + 1) as StepIndex)}
             disabled={
               (step === 0 && !canAdvanceStep0) ||
-              (step === 1 && selectedInterests.length === 0)
+              (step === 1 && !canAdvanceStep1) ||
+              (step === 2 && selectedInterests.length === 0)
             }
           />
         ) : (
@@ -475,7 +435,7 @@ export function OnboardingScreen(): React.ReactElement {
             variant="accent"
             onPress={() => void submit()}
             loading={saving}
-            disabled={!canAdvanceStep0}
+            disabled={!canAdvanceStep0 || !canAdvanceStep1}
           />
         )}
       </View>

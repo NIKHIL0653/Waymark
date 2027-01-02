@@ -25,6 +25,8 @@ test('Layer 3: Reusable 6-digit OTP view is shared by signup and recovery', () =
   assert.match(otpSrc, /Open email app/);
   assert.match(otpSrc, /mailto:/);
   assert.match(otpSrc, /OTP_LENGTH = 6/);
+  assert.match(otpSrc, /minWidth:\s*0/);
+  assert.match(otpSrc, /flexBasis:\s*0/);
 
   const authSrc = readSrc('screens/AuthScreen.tsx');
   assert.match(authSrc, /<OtpVerificationView/);
@@ -55,9 +57,12 @@ test('Layer 3: Continue with Apple button is present and wired to apple provider
   assert.match(authSrc, /handleOAuth\('apple'\)/);
 });
 
-test('Layer 3: OnboardingScreen shows 3 steps, exact username error message, and optional location skip', () => {
+test('Layer 3: OnboardingScreen shows 4 steps, optional last name, birthday wheel page, exact username error, and optional location skip', () => {
   const src = readSrc('screens/OnboardingScreen.tsx');
-  assert.match(src, /of 3/);
+  assert.match(src, /TOTAL_STEPS = 4/);
+  assert.match(src, /Last name \(optional\)/);
+  assert.match(src, /DateWheelPicker/);
+  assert.match(src, /When's your birthday\?/);
   assert.match(src, /username already exists/);
   assert.match(src, /What types of activities do you like\?/);
   assert.match(src, /What type of explorer are you\?/);
