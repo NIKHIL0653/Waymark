@@ -32,6 +32,17 @@ class ApiEnvelope(BaseModel, Generic[T]):
     request_id: str
 
 
+class SignupRequestOtpBody(BaseModel):
+    email: str = Field(min_length=5, max_length=160)
+
+
+class SignupVerifyOtpBody(BaseModel):
+    email: str = Field(min_length=5, max_length=160)
+    otp: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+    password: str = Field(min_length=8, max_length=128)
+    display_name: str = Field(default="", max_length=40)
+
+
 class SignupRequest(BaseModel):
     email: str = Field(min_length=5, max_length=120)
     password: str = Field(min_length=8, max_length=128)

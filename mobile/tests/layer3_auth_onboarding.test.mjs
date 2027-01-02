@@ -30,8 +30,9 @@ test('Layer 3: Reusable 6-digit OTP view is shared by signup and recovery', () =
 
   const authSrc = readSrc('screens/AuthScreen.tsx');
   assert.match(authSrc, /<OtpVerificationView/);
-  assert.match(authSrc, /supabaseVerifyOtp\(cleanEmail, cleanCode, otpPurpose\)/);
-  assert.match(authSrc, /supabaseResendSignUpOtp/);
+  assert.match(authSrc, /\/v1\/auth\/signup\/request-otp/);
+  assert.match(authSrc, /\/v1\/auth\/signup\/verify-otp/);
+  assert.match(authSrc, /supabaseVerifyOtp\(cleanEmail, cleanCode, 'recovery'\)/);
 });
 
 test('Layer 3: Login uses password without OTP button', () => {

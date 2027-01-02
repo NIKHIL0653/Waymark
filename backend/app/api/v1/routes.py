@@ -33,6 +33,8 @@ from app.api.v1.schemas import (
     RelicStampRequest,
     ReportCreateRequest,
     SignupRequest,
+    SignupRequestOtpBody,
+    SignupVerifyOtpBody,
     SpotNominationRequest,
     TripCommentCreateRequest,
     TripCompleteResponse,
@@ -182,6 +184,29 @@ def get_meta_options(request: Request) -> ApiEnvelope:
             "macro_regions": list(MACRO_REGIONS),
         },
     )
+
+
+@router.post("/auth/signup/request-otp", response_model=ApiEnvelope)
+def signup_request_otp(body: SignupRequestOtpBody, request: Request) -> ApiEnvelope:
+    res = _auth_service(request).request_signup_otp(
+        email=body.email,
+        request_id=request.state.request_id,
+    )
+    return _ok(request, res)
+
+
+@router.post("/auth/signup/verify-otp", response_model=ApiEnvelope)
+def signup_verify_otp(body: SignupVerifyOtpBody, request: Request) -> ApiEnvelope:
+    supabase_admin = getattr(request.app.state, "supabase_admin", None)
+    res = _auth_service(request).verify_signup_otp_and_create(
+        email=body.email,
+        otp=body.otp,
+        password=body.password,
+        display_name=body.display_name,
+        request_id=request.state.request_id,
+        supabase_admin=supabase_admin,
+    )
+    return _ok(request, res)
 
 
 @router.post("/auth/signup", response_model=ApiEnvelope)

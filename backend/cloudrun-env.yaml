@@ -1,0 +1,5 @@
+ENV: "production"
+CORS_ORIGINS: "https://waymark-app-pi.vercel.app,https://nikhil0653.github.io,http://localhost:8081"
+GCP_PROJECT_ID: "project-f7dbacd9-8e41-418c-8f2"
+SUPABASE_URL: "https://pypzczjsacchyudrkrsg.supabase.co"
+GCS_BUCKET_NAME: "waymark-media-project-f7dbacd9-8e41-418c-8f2"

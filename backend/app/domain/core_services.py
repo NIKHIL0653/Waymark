@@ -19,6 +19,7 @@ from app.core.config import Settings
 from app.core.errors import (
     AuthenticationError,
     ConflictError,
+    DomainError,
     ForbiddenError,
     GeofenceMissedError,
     MockLocationError,
@@ -189,6 +190,220 @@ class AuthService:
     def _hash_otp(self, email: str, code: str) -> str:
         msg = f"{email.strip().lower()}:{code}".encode()
         return hmac.new(self._settings.app_secret_key.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+
+    def request_signup_otp(self, email: str, request_id: str) -> dict[str, Any]:
+        """Generate and email a 6-digit OTP for pre-signup WITHOUT creating a user row."""
+        normalized_email = email.strip().lower()
+        if not EMAIL_PATTERN.match(normalized_email):
+            raise ValidationDomainError("Please provide a valid email address.")
+
+        now = _utcnow()
+        with self._store.lock:
+            existing = self._store.accounts_by_email.get(normalized_email)
+            if existing is not None:
+                profile = self._store.profiles_by_id.get(existing.user_id)
+                if profile is not None and profile.deleted_at is None:
+                    raise ConflictError(
+                        "An account with this email already exists. Please log in instead.",
+                        code="email_taken",
+                    )
+
+            prev = self._store.email_otps.get(normalized_email)
+            if (
+                prev is not None
+                and prev.purpose == "signup_pending"
+                and not prev.consumed
+                and prev.last_sent_at is not None
+            ):
+                elapsed = (now - prev.last_sent_at).total_seconds()
+                if elapsed < self._settings.email_otp_resend_cooldown_seconds:
+                    wait_s = max(1, int(self._settings.email_otp_resend_cooldown_seconds - elapsed))
+                    raise DomainError(
+                        f"Please wait {wait_s}s before requesting a new code.",
+                        code="otp_cooldown",
+                        status_code=429,
+                    )
+
+            code = f"{secrets.randbelow(1_000_000):06d}"
+            code_hash = self._hash_otp(normalized_email, code)
+            self._store.email_otps[normalized_email] = EmailOtpRecord(
+                email=normalized_email,
+                purpose="signup_pending",
+                code_hash=code_hash,
+                expires_at=now + timedelta(seconds=600),
+                attempts=0,
+                last_sent_at=now,
+                consumed=False,
+            )
+
+        if self._session_factory is not None:
+            from sqlalchemy import text
+
+            from app.infra.database import session_scope
+
+            with session_scope(self._session_factory) as session:
+                session.execute(
+                    text(
+                        """
+                        INSERT INTO app.pending_signups (email, otp_hash, expires_at, attempts, created_at)
+                        VALUES (:email, :otp_hash, :expires_at, 0, :created_at)
+                        ON CONFLICT (email) DO UPDATE SET
+                            otp_hash = EXCLUDED.otp_hash,
+                            expires_at = EXCLUDED.expires_at,
+                            attempts = 0,
+                            created_at = EXCLUDED.created_at
+                        """
+                    ),
+                    {
+                        "email": normalized_email,
+                        "otp_hash": code_hash,
+                        "expires_at": now + timedelta(seconds=600),
+                        "created_at": now,
+                    },
+                )
+
+        if self._email_sender is None:
+            raise DomainError(
+                "Email delivery is not configured on this server.",
+                code="email_not_configured",
+                status_code=503,
+            )
+        self._email_sender.send_otp(normalized_email, code, "verify_email", request_id)
+        return {
+            "sent": True,
+            "cooldown_seconds": self._settings.email_otp_resend_cooldown_seconds,
+        }
+
+    def verify_signup_otp_and_create(
+        self,
+        email: str,
+        otp: str,
+        password: str,
+        request_id: str,
+        *,
+        display_name: str = "",
+        supabase_admin: Any | None = None,
+    ) -> dict[str, Any]:
+        """Verify pre-signup OTP, then create the confirmed user and delete the pending OTP."""
+        normalized_email = email.strip().lower()
+        clean_otp = otp.strip()
+        if not EMAIL_PATTERN.match(normalized_email):
+            raise ValidationDomainError("Please provide a valid email address.")
+        if len(password) < 8:
+            raise ValidationDomainError("Password must be at least 8 characters.")
+        if not re.search(r"[A-Z]", password):
+            raise ValidationDomainError("Password must include at least 1 uppercase letter.")
+        if not re.search(r"[^A-Za-z0-9]", password):
+            raise ValidationDomainError("Password must include at least 1 symbol.")
+
+        now = _utcnow()
+        expected_hash = self._hash_otp(normalized_email, clean_otp)
+
+        with self._store.lock:
+            record = self._store.email_otps.get(normalized_email)
+            if record is not None and record.purpose == "signup_pending" and not record.consumed:
+                if now > record.expires_at:
+                    self._store.email_otps.pop(normalized_email, None)
+                    raise AuthenticationError("Verification code has expired. Please request a new one.")
+                if record.attempts >= self._settings.email_otp_max_attempts:
+                    self._store.email_otps.pop(normalized_email, None)
+                    raise AuthenticationError("Too many incorrect attempts. Please request a new code.")
+                if not hmac.compare_digest(record.code_hash, expected_hash):
+                    record.attempts += 1
+                    raise AuthenticationError("Invalid verification code.")
+                matched = True
+            else:
+                matched = False
+
+        if not matched and self._session_factory is not None:
+            from sqlalchemy import text
+
+            from app.infra.database import session_scope
+
+            with session_scope(self._session_factory) as session:
+                row = session.execute(
+                    text(
+                        "SELECT otp_hash, expires_at, attempts FROM app.pending_signups WHERE email = :email"
+                    ),
+                    {"email": normalized_email},
+                ).first()
+                if row is None:
+                    raise AuthenticationError("Invalid or expired verification code.")
+                db_hash, db_expires, db_attempts = str(row[0]), row[1], int(row[2])
+                if now > db_expires:
+                    session.execute(
+                        text("DELETE FROM app.pending_signups WHERE email = :email"),
+                        {"email": normalized_email},
+                    )
+                    raise AuthenticationError("Verification code has expired. Please request a new one.")
+                if db_attempts >= self._settings.email_otp_max_attempts:
+                    session.execute(
+                        text("DELETE FROM app.pending_signups WHERE email = :email"),
+                        {"email": normalized_email},
+                    )
+                    raise AuthenticationError("Too many incorrect attempts. Please request a new code.")
+                if not hmac.compare_digest(db_hash, expected_hash):
+                    session.execute(
+                        text(
+                            "UPDATE app.pending_signups SET attempts = attempts + 1 WHERE email = :email"
+                        ),
+                        {"email": normalized_email},
+                    )
+                    raise AuthenticationError("Invalid verification code.")
+                matched = True
+
+        if not matched:
+            raise AuthenticationError("Invalid or expired verification code.")
+
+        clean_name = (
+            display_name.strip()
+            or normalized_email.split("@")[0].replace(".", " ").replace("_", " ").strip()[:40]
+            or "Explorer"
+        )
+        supabase_user_id: str | None = None
+        if supabase_admin is not None and getattr(supabase_admin, "configured", False):
+            supabase_user_id = str(
+                supabase_admin.create_auth_user(
+                    normalized_email,
+                    password,
+                    clean_name,
+                    email_confirm=True,
+                    request_id=request_id,
+                )
+            )
+            created_token: str | None = None
+        else:
+            created_token, profile = self.signup(
+                normalized_email,
+                password,
+                clean_name,
+                request_id,
+            )
+            with self._store.lock:
+                acc = self._store.accounts_by_email.get(normalized_email)
+                if acc is not None:
+                    acc.email_verified = True
+            supabase_user_id = profile.id
+
+        with self._store.lock:
+            self._store.email_otps.pop(normalized_email, None)
+
+        if self._session_factory is not None:
+            from sqlalchemy import text
+
+            from app.infra.database import session_scope
+
+            with session_scope(self._session_factory) as session:
+                session.execute(
+                    text("DELETE FROM app.pending_signups WHERE email = :email"),
+                    {"email": normalized_email},
+                )
+
+        return {
+            "verified": True,
+            "user_id": supabase_user_id,
+            "access_token": created_token,
+        }
 
     def send_email_otp(self, email: str, purpose: str, request_id: str) -> dict[str, Any]:
         normalized_email = email.strip().lower()

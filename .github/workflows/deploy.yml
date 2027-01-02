@@ -125,24 +125,48 @@ jobs:
         id: build_env
         if: steps.check_gcp.outputs.mode != 'none'
         env:
-          CORS_ORIGINS_VALUE: ${{ vars.CORS_ORIGINS || 'https://nikhil0653.github.io,http://localhost:8081' }}
+          CORS_ORIGINS_VALUE: ${{ vars.CORS_ORIGINS || 'https://waymark-app-pi.vercel.app,https://nikhil0653.github.io,http://localhost:8081' }}
           GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID || vars.GCP_PROJECT_ID || 'project-f7dbacd9-8e41-418c-8f2' }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL || vars.SUPABASE_URL || 'https://pypzczjsacchyudrkrsg.supabase.co' }}
           SUPABASE_JWT_SECRET: ${{ secrets.SUPABASE_JWT_SECRET }}
           GCS_BUCKET_NAME: ${{ secrets.GCS_BUCKET_NAME || vars.GCS_BUCKET_NAME || 'waymark-media-project-f7dbacd9-8e41-418c-8f2' }}
+          GOOGLE_OAUTH_CLIENT_IDS: ${{ vars.GOOGLE_OAUTH_CLIENT_IDS || '' }}
         run: |
           python3 - <<'PY'
           import json, os
 
-          env_map = {
-              "ENV": "production",
-              "CORS_ORIGINS": os.environ["CORS_ORIGINS_VALUE"],
-          }
+          required_origins = [
+              "https://waymark-app-pi.vercel.app",
+              "https://nikhil0653.github.io",
+              "http://localhost:8081",
+          ]
+          env_map = {}
+          with open("backend/cloudrun-env.yaml", "r", encoding="utf-8") as base:
+              for line in base:
+                  line = line.strip()
+                  if not line or line.startswith("#") or ":" not in line:
+                      continue
+                  k, v = line.split(":", 1)
+                  val = v.strip()
+                  if val.startswith('"') and val.endswith('"'):
+                      val = json.loads(val)
+                  env_map[k.strip()] = val
+
+          merged_origins = []
+          raw_origins = os.environ.get("CORS_ORIGINS_VALUE", "")
+          for origin in list(required_origins) + raw_origins.split(","):
+              clean = origin.strip().rstrip("/")
+              if clean and clean not in merged_origins:
+                  merged_origins.append(clean)
+          env_map["ENV"] = "production"
+          env_map["CORS_ORIGINS"] = ",".join(merged_origins)
+
           for key in (
               "GCP_PROJECT_ID",
               "SUPABASE_URL",
               "SUPABASE_JWT_SECRET",
               "GCS_BUCKET_NAME",
+              "GOOGLE_OAUTH_CLIENT_IDS",
           ):
               val = os.environ.get(key, "").strip()
               if val:
@@ -152,9 +176,8 @@ jobs:
               for k, v in env_map.items():
                   fh.write(f"{k}: {json.dumps(v)}\n")
           os.chmod("cloudrun-env.yaml", 0o600)
-          has_db = "true"
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"has_db={has_db}\n")
+              out.write("has_db=true\n")
           PY
       - name: Stage quest catalog into Docker build context
         if: steps.check_gcp.outputs.mode != 'none'

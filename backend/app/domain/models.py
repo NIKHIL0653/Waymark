@@ -30,7 +30,7 @@ class AuthAccount(BaseModel):
 class EmailOtpRecord(BaseModel):
     email: str
     code_hash: str
-    purpose: Literal["verify_email", "login", "reset_password"]
+    purpose: Literal["verify_email", "login", "reset_password", "signup_pending"]
     expires_at: datetime
     attempts: int = 0
     consumed: bool = False

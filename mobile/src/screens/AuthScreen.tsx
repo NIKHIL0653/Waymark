@@ -18,12 +18,12 @@ import { ArrowLeft, ShieldCheck, X } from 'lucide-react-native';
 import { DEMO_MODE_ENABLED, useAuth } from '@/context/AuthContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { OtpVerificationView } from '@/components/auth/OtpVerificationView';
+import { ApiError, apiRequest } from '@/services/api';
 import { isOAuthConfigured, OAuthProvider } from '@/services/oauth';
 import {
   getSupabaseOAuthUrl,
   isSupabaseAuthConfigured,
   SupabaseAuthError,
-  supabaseResendSignUpOtp,
   supabaseResetPasswordForEmail,
   supabaseSignOut,
   supabaseUpdatePassword,
@@ -148,12 +148,10 @@ export function AuthScreen({
 }): React.ReactElement {
   const insets = useSafeAreaInsets();
   const {
-    signup,
     login,
     loginWithOAuth,
     sendEmailOtp,
     verifyEmailOtp,
-    hydrateSupabaseSession,
     continueWithDemo,
     backendOnline,
   } = useAuth();
@@ -286,17 +284,20 @@ export function AuthScreen({
     setLoading(true);
     setInlineError(null);
     try {
-      if (isSupabaseAuthConfigured()) {
-        if (otpPurpose === 'recovery') {
+      if (otpPurpose === 'recovery') {
+        if (isSupabaseAuthConfigured()) {
           await supabaseResetPasswordForEmail(cleanEmail);
         } else {
-          await supabaseResendSignUpOtp(cleanEmail);
+          await sendEmailOtp(cleanEmail, 'login');
         }
         setResendCooldown(RESEND_COOLDOWN_SECONDS);
         setInlineInfo('A fresh 6-digit code has been sent to your email.');
       } else {
-        const { cooldownSeconds } = await sendEmailOtp(cleanEmail, 'verify_email');
-        setResendCooldown(cooldownSeconds);
+        const res = await apiRequest<{ cooldown_seconds?: number }>('/v1/auth/signup/request-otp', {
+          method: 'POST',
+          body: { email: cleanEmail },
+        });
+        setResendCooldown(res.cooldown_seconds ?? RESEND_COOLDOWN_SECONDS);
         setInlineInfo('A fresh 6-digit code has been sent to your email.');
       }
     } catch (err) {
@@ -317,19 +318,36 @@ export function AuthScreen({
     setLoading(true);
     setInlineError(null);
     try {
-      if (isSupabaseAuthConfigured()) {
-        const session = await supabaseVerifyOtp(cleanEmail, cleanCode, otpPurpose);
-        if (otpPurpose === 'recovery') {
+      if (otpPurpose === 'recovery') {
+        if (isSupabaseAuthConfigured()) {
+          const session = await supabaseVerifyOtp(cleanEmail, cleanCode, 'recovery');
           setRecoveryToken(session.access_token);
           setNewPassword('');
           setConfirmPassword('');
           setMode('reset_password');
           return;
         }
-        await hydrateSupabaseSession(session);
+        await verifyEmailOtp(cleanEmail, cleanCode, 'verify_email');
         return;
       }
-      await verifyEmailOtp(cleanEmail, cleanCode, 'verify_email');
+      // Pre-signup OTP verification: creates confirmed user ONLY after OTP passes.
+      const res = await apiRequest<{ verified: boolean; access_token?: string | null }>(
+        '/v1/auth/signup/verify-otp',
+        {
+          method: 'POST',
+          body: {
+            email: cleanEmail,
+            otp: cleanCode,
+            password,
+            display_name: cleanEmail.split('@')[0]?.replace(/[._-]+/g, ' ') || 'Explorer',
+          },
+        },
+      );
+      if (res.verified) {
+        const enteredPassword = password;
+        setPassword('');
+        await login(cleanEmail, enteredPassword);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Invalid or expired code. Please try again.';
       setInlineError(msg);
@@ -423,12 +441,23 @@ export function AuthScreen({
     setLoading(true);
     try {
       if (mode === 'signup') {
-        const derivedName = cleanEmail.split('@')[0]?.replace(/[._-]+/g, ' ') || 'Explorer';
         try {
-          await signup(cleanEmail, password, derivedName);
+          const res = await apiRequest<{ cooldown_seconds?: number }>(
+            '/v1/auth/signup/request-otp',
+            {
+              method: 'POST',
+              body: { email: cleanEmail },
+            },
+          );
+          setResendCooldown(res.cooldown_seconds ?? RESEND_COOLDOWN_SECONDS);
         } catch (err) {
-          const code = (err as { code?: string })?.code;
-          const status = err instanceof SupabaseAuthError ? err.status : (err as { status?: number })?.status;
+          const code = err instanceof ApiError ? err.code : (err as { code?: string })?.code;
+          const status =
+            err instanceof ApiError
+              ? err.status
+              : err instanceof SupabaseAuthError
+                ? err.status
+                : (err as { status?: number })?.status;
           if (code === 'email_taken' || status === 409) {
             setPassword('');
             setInlineInfo('Account already exists. Please log in with your password.');
@@ -436,22 +465,13 @@ export function AuthScreen({
             return;
           }
           if (status === 429) {
-            setInlineError('Too many signup emails sent. Please wait a minute and retry.');
+            setInlineError(err instanceof Error ? err.message : 'Please wait a minute and retry.');
             return;
           }
-          setInlineError(err instanceof Error ? err.message : 'Could not create account.');
+          setInlineError(err instanceof Error ? err.message : 'Could not send verification code.');
           return;
         }
-        if (!isSupabaseAuthConfigured()) {
-          try {
-            const { cooldownSeconds } = await sendEmailOtp(cleanEmail, 'verify_email');
-            setResendCooldown(cooldownSeconds);
-          } catch (otpErr) {
-            setInlineError(otpErr instanceof Error ? otpErr.message : 'Could not send code yet. Tap Get a new code.');
-          }
-        } else {
-          setResendCooldown(RESEND_COOLDOWN_SECONDS);
-        }
+        // Keep password strictly in component state in memory until OTP verification succeeds.
         setOtpPurpose('signup');
         setOtpCode('');
         setMode('otp');
