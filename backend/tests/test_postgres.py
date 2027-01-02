@@ -429,7 +429,7 @@ def test_m76_signup_integrity_error_raises_conflict_without_mutating_store(monke
 
     monkeypatch.setattr(auth, "_persist_account_and_profile", _boom)
     with pytest.raises(ConflictError) as exc_info:
-        auth.signup("dup@example.com", "strongpass1", "Dup User", "req-dup")
+        auth.signup("dup@example.com", "StrongPass1!", "Dup User", "req-dup")
     assert exc_info.value.code == "email_taken"
     assert "dup@example.com" not in store.accounts_by_email
     assert store.profiles_by_id == {}
