@@ -3,12 +3,10 @@ import type { LinkingOptions } from '@react-navigation/native';
 import type { RootStackParamList } from '@/navigation/types';
 
 function getWebPrefixes(): string[] {
-  const prefixes = ['https://nikhil0653.github.io/Waymark', 'https://nikhil0653.github.io/Waymark/'];
   if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.origin) {
-    prefixes.push(window.location.origin);
-    prefixes.push(`${window.location.origin}/Waymark`);
+    return [window.location.origin];
   }
-  return prefixes;
+  return [];
 }
 
 export const navigationLinking: LinkingOptions<RootStackParamList> = {
